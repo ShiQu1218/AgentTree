@@ -19,7 +19,8 @@ import (
 )
 
 const (
-	Protocol = 1
+	// Protocol 2: snapshots carry node types and states; "state" and "types" events.
+	Protocol = 2
 
 	defaultPing  = 15 * time.Second
 	maxBodyBytes = 64 << 10
@@ -36,6 +37,8 @@ type Info struct {
 
 type Options struct {
 	Store   *store.Store
+	Types   TypeSource // nil: the built-in types
+	Engine  Resolver   // nil: nodes have no state and no actions
 	Info    func() Info
 	Metrics MetricsSource
 	Peers   Peers
@@ -49,6 +52,9 @@ func New(o Options) http.Handler {
 	if o.Ping <= 0 {
 		o.Ping = defaultPing
 	}
+	if o.Types == nil {
+		o.Types = fixedTypes(graph.SortedTypes(graph.Builtins()))
+	}
 	s := &server{o: o}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/local/info", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, http.StatusOK, o.Info()) })
@@ -56,6 +62,7 @@ func New(o Options) http.Handler {
 	mux.HandleFunc("POST /api/v1/local/nodes", s.createNode)
 	mux.HandleFunc("PATCH /api/v1/local/nodes/{id}", s.patchNode)
 	mux.HandleFunc("DELETE /api/v1/local/nodes/{id}", s.deleteNode)
+	mux.HandleFunc("POST /api/v1/local/nodes/{id}/call/{action}", s.callNode)
 	mux.HandleFunc("GET /api/v1/local/events", s.localEvents)
 	s.canvasRoutes(mux)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {

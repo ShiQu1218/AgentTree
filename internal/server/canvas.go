@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"regexp"
 
 	"github.com/ShiQu1218/AgentTree/internal/auth"
@@ -43,6 +44,7 @@ func (s *server) canvasRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/m/{machine}/nodes", s.onMachine(s.createNode))
 	mux.HandleFunc("PATCH /api/v1/m/{machine}/nodes/{id}", s.onMachine(s.patchNode))
 	mux.HandleFunc("DELETE /api/v1/m/{machine}/nodes/{id}", s.onMachine(s.deleteNode))
+	mux.HandleFunc("POST /api/v1/m/{machine}/nodes/{id}/call/{action}", s.onMachine(s.callNode))
 }
 
 func (s *server) machines() []Machine {
@@ -70,9 +72,13 @@ func (s *server) onMachine(local http.HandlerFunc) http.HandlerFunc {
 		if s.o.Peers != nil {
 			if forward, ok := s.o.Peers.Forward(machine); ok {
 				out := r.Clone(r.Context())
+				// Every /m/{machine}/... route has the same shape under /local/.
 				out.URL.Path = "/api/v1/local/nodes"
 				if id != "" {
 					out.URL.Path += "/" + id
+				}
+				if action := r.PathValue("action"); action != "" {
+					out.URL.Path += "/call/" + url.PathEscape(action)
 				}
 				out.URL.RawPath = ""
 				// The peer trusts this daemon by its Tailscale identity. The browser's
@@ -100,7 +106,7 @@ func (s *server) canvasEvents(w http.ResponseWriter, r *http.Request) {
 		defer stop()
 		peers = ch
 	}
-	local := s.localFeed(ctx)
+	local := s.localFeed(ctx, true)
 
 	out := make(chan event.Event)
 	go func() {

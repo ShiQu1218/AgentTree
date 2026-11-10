@@ -2,7 +2,14 @@ package server
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
+	"time"
+
+	"github.com/ShiQu1218/AgentTree/internal/auth"
+	"github.com/ShiQu1218/AgentTree/internal/resolve"
 
 	"github.com/ShiQu1218/AgentTree/internal/event"
 	"github.com/ShiQu1218/AgentTree/internal/graph"
@@ -13,6 +20,56 @@ import (
 // MetricsSource supplies load snapshots; nil means no metrics events.
 type MetricsSource interface {
 	Subscribe() (<-chan metrics.Snapshot, func())
+}
+
+// TypeSource supplies the node types installed on this machine.
+type TypeSource interface {
+	List() []graph.Type
+	Subscribe() (<-chan struct{}, func()) // signals after the set changes
+}
+
+// Resolver supplies the live state of this machine's nodes.
+type Resolver interface {
+	Subscribe() (map[string]resolve.State, <-chan resolve.Update, func())
+	Call(ctx context.Context, nodeID, action string, args json.RawMessage) (json.RawMessage, error)
+}
+
+const callTimeout = 30 * time.Second
+
+type fixedTypes []graph.Type
+
+func (f fixedTypes) List() []graph.Type                   { return f }
+func (f fixedTypes) Subscribe() (<-chan struct{}, func()) { return nil, func() {} }
+
+// callNode runs a named action of a node, such as listing the options of a select field.
+func (s *server) callNode(w http.ResponseWriter, r *http.Request) {
+	if s.o.Engine == nil {
+		auth.Error(w, http.StatusNotFound, "no_action", "This node has no such action.")
+		return
+	}
+	args, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	if err != nil || (len(args) > 0 && !json.Valid(args)) {
+		auth.Error(w, http.StatusBadRequest, "invalid", "The request body is not valid.")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), callTimeout)
+	defer cancel()
+	result, err := s.o.Engine.Call(ctx, r.PathValue("id"), r.PathValue("action"), args)
+	switch {
+	case errors.Is(err, resolve.ErrNotFound):
+		auth.Error(w, http.StatusNotFound, "not_found", "The node does not exist.")
+	case errors.Is(err, resolve.ErrNoCall):
+		auth.Error(w, http.StatusNotFound, "no_action", "This node has no such action.")
+	case err != nil:
+		// The message comes from the node's own plugin and is meant for the person at the canvas.
+		auth.Error(w, http.StatusBadGateway, "action_failed", err.Error())
+	default:
+		if len(result) == 0 || !json.Valid(result) {
+			result = json.RawMessage("null")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(result)
+	}
 }
 
 func (s *server) listNodes(w http.ResponseWriter, _ *http.Request) {
@@ -53,16 +110,25 @@ func (s *server) deleteNode(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// localFeed emits a snapshot of this machine's nodes, then every change. It
-// closes when ctx ends or when the consumer falls too far behind.
-func (s *server) localFeed(ctx context.Context) <-chan event.Event {
+// localFeed emits a snapshot of this machine's nodes, types and states, then
+// every change. It closes when ctx ends or when the consumer falls too far
+// behind. Load readings are included only when withMetrics is set, because
+// collecting them costs this machine work every second.
+func (s *server) localFeed(ctx context.Context, withMetrics bool) <-chan event.Event {
 	// Subscribe before the snapshot so no change is lost between the two.
 	changes, cancel := s.o.Store.Subscribe()
 	nodes := s.o.Store.List()
+	typesChanged, stopTypes := s.o.Types.Subscribe()
 	// A nil channel never delivers, so the loop below needs no special case.
+	states := map[string]resolve.State{}
+	var updates <-chan resolve.Update
+	stopStates := func() {}
+	if s.o.Engine != nil {
+		states, updates, stopStates = s.o.Engine.Subscribe()
+	}
 	var snapshots <-chan metrics.Snapshot
 	stopMetrics := func() {}
-	if s.o.Metrics != nil {
+	if s.o.Metrics != nil && withMetrics {
 		snapshots, stopMetrics = s.o.Metrics.Subscribe()
 	}
 	out := make(chan event.Event)
@@ -70,6 +136,8 @@ func (s *server) localFeed(ctx context.Context) <-chan event.Event {
 		defer close(out)
 		defer cancel()
 		defer stopMetrics()
+		defer stopStates()
+		defer stopTypes()
 		send := func(e event.Event) bool {
 			select {
 			case out <- e:
@@ -78,7 +146,7 @@ func (s *server) localFeed(ctx context.Context) <-chan event.Event {
 				return false
 			}
 		}
-		if !send(event.New("snapshot", map[string]any{"nodes": nodes})) {
+		if !send(event.New("snapshot", map[string]any{"nodes": nodes, "types": s.o.Types.List(), "states": states})) {
 			return
 		}
 		for {
@@ -90,6 +158,18 @@ func (s *server) localFeed(ctx context.Context) <-chan event.Event {
 					return
 				}
 				if !send(event.New("metrics", m)) {
+					return
+				}
+			case <-typesChanged:
+				if !send(event.New("types", map[string]any{"types": s.o.Types.List()})) {
+					return
+				}
+			case u, ok := <-updates:
+				if !ok {
+					return
+				}
+				// A deleted node's state goes with its "node.deleted" event.
+				if !u.Deleted && !send(event.New("state", map[string]any{"id": u.ID, "state": u.State})) {
 					return
 				}
 			case c, ok := <-changes:
@@ -110,5 +190,5 @@ func (s *server) localFeed(ctx context.Context) <-chan event.Event {
 }
 
 func (s *server) localEvents(w http.ResponseWriter, r *http.Request) {
-	s.serveEvents(w, r, s.localFeed(r.Context()), nil)
+	s.serveEvents(w, r, s.localFeed(r.Context(), r.URL.Query().Get("metrics") != "0"), nil)
 }

@@ -67,7 +67,7 @@ func (w *world) serve(id string, h http.Handler) *httptest.Server {
 
 // peer starts a real AgentTree server for the machine id.
 func (w *world) peer(id string, protocol int) (*httptest.Server, *store.Store) {
-	st, err := store.Open(w.t.TempDir(), id, "host-"+id)
+	st, err := store.Open(w.t.TempDir(), id, "host-"+id, graph.Builtins())
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -223,7 +223,7 @@ func TestIgnoresNonAgentTree(t *testing.T) {
 func TestIgnoresImpostor(t *testing.T) {
 	// A server that answers as a different machine must not be listed under this one.
 	w := newWorld(t)
-	st, _ := store.Open(t.TempDir(), "nOTHER", "x")
+	st, _ := store.Open(t.TempDir(), "nOTHER", "x", graph.Builtins())
 	w.serve("nB", server.New(server.Options{Store: st, Info: func() server.Info {
 		return server.Info{ID: "nOTHER", Protocol: server.Protocol}
 	}}))
@@ -294,7 +294,7 @@ func TestNoStreamWithoutSubscriber(t *testing.T) {
 
 func TestSilentStreamDetected(t *testing.T) {
 	w := newWorld(t)
-	st, _ := store.Open(t.TempDir(), "nB", "host-nB")
+	st, _ := store.Open(t.TempDir(), "nB", "host-nB", graph.Builtins())
 	real := server.New(server.Options{Store: st, Info: func() server.Info { return server.Info{ID: "nB", Protocol: server.Protocol} }})
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
