@@ -106,7 +106,7 @@ func Run(ctx context.Context, o Options) error {
 		Handler:           auth.Middleware(auth.Config{Mode: auth.Loopback, Hosts: d.loopbackHosts, Token: token})(api),
 		ReadHeaderTimeout: readHeaderTimeout,
 	}
-	tailnetHandler := auth.Middleware(auth.Config{Mode: auth.Tailnet, Hosts: d.tailnetHosts, Source: d.source, SelfUser: d.user})(api)
+	tailnetHandler := auth.Middleware(auth.Config{Mode: auth.Tailnet, Hosts: d.tailnetHosts, Source: d.source, SelfUser: d.user, SelfIP: d.selfIP})(api)
 
 	var wg sync.WaitGroup
 	wg.Add(3)
@@ -238,6 +238,12 @@ func (d *daemon) user() int64 {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.id.User
+}
+
+func (d *daemon) selfIP() string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.ip
 }
 
 func (d *daemon) loopbackHosts() []string {

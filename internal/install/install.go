@@ -90,6 +90,14 @@ func sameFile(a, b string) (bool, error) {
 	return os.SameFile(infoA, infoB), nil
 }
 
+// serviceHelp turns a systemd failure into something the user can act on. A
+// machine reached over SSH often has no systemd user session.
+func serviceHelp(err error, installed string) error {
+	return fmt.Errorf("%w\nAgentTree is installed but could not be set to start at sign-in.\n"+
+		"Start it now with: %s start\n"+
+		"To start it at boot on a computer with no screen, run once: loginctl enable-linger \"$USER\"", err, installed)
+}
+
 // unitFile is the systemd user unit that runs the daemon while the user is signed in.
 func unitFile(exe string) string {
 	if strings.ContainsAny(exe, " \t") {

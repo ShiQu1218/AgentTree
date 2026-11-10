@@ -1,6 +1,7 @@
 package install
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -75,5 +76,14 @@ func TestCopyCreatesFolder(t *testing.T) {
 	}
 	if err := copyFile(src, filepath.Join(dir, "a", "b", "agenttree")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestServiceHelpExplainsWhatToDo(t *testing.T) {
+	err := serviceHelp(errors.New("Failed to connect to bus"), "/home/u/.local/bin/agenttree")
+	for _, want := range []string{"Failed to connect to bus", "/home/u/.local/bin/agenttree start", "loginctl enable-linger"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("message lacks %q: %v", want, err)
+		}
 	}
 }

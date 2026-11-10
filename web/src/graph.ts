@@ -28,6 +28,7 @@ export type FlowEdge = Edge;
 
 const GIBIBYTE = 1024 ** 3;
 const MEBIBYTE = 1024 ** 2;
+const STUB_SPACING = 160;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -91,9 +92,20 @@ export function toFlow(state: State): { nodes: FlowNode[]; edges: FlowEdge[] } {
 
   const nodes: FlowNode[] = [];
   const edges: FlowEdge[] = [];
-  for (const machine of machines) {
+  machines.forEach((machine, index) => {
     const online = machine.state === "online";
-    for (const node of Object.values(state.nodes[machine.id] ?? {})) {
+    const known = Object.values(state.nodes[machine.id] ?? {});
+    if (known.length === 0) {
+      // No nodes are known for a machine on another version, or one that has not
+      // sent them yet. Show a stand-in so the machine and its notice are visible.
+      const stub: GraphNode = { id: "computer", type: "computer", title: machine.name, fields: {}, inputs: {}, position: { x: 0, y: index * STUB_SPACING } };
+      const data: NodeData = { machine, node: stub, offline: true, showDns: (nameCount.get(machine.name) ?? 0) > 1 };
+      if (machine.state === "incompatible" && self) {
+        data.update = machine.protocol > self.protocol ? "this" : "that";
+      }
+      nodes.push({ id: flowId(machine.id, stub.id), type: "computer", position: stub.position, data, draggable: false, deletable: false, connectable: false, className: "offline" });
+    }
+    for (const node of known) {
       const id = flowId(machine.id, node.id);
       const isComputer = node.type === "computer";
       const data: NodeData = { machine, node, offline: !online, showDns: isComputer && (nameCount.get(machine.name) ?? 0) > 1 };
@@ -127,7 +139,7 @@ export function toFlow(state: State): { nodes: FlowNode[]; edges: FlowEdge[] } {
         }
       }
     }
-  }
+  });
   return { nodes, edges };
 }
 

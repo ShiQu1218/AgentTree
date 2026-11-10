@@ -84,6 +84,12 @@ async function dragFromHostHandle(page: Page, machineId: string, to: { x: number
   await page.mouse.up();
 }
 
+async function dragHostTo(page: Page, fromMachine: string, toNode: string): Promise<void> {
+  const target = await page.locator(`[data-id="${toNode}"] .react-flow__handle.target`).boundingBox();
+  if (!target) throw new Error("no target handle");
+  await dragFromHostHandle(page, fromMachine, { x: target.x + target.width / 2, y: target.y + target.height / 2 });
+}
+
 const emptySpot = { x: 1100, y: 690 };
 
 test("shows one computer node per machine", async ({ page }) => {
@@ -155,6 +161,35 @@ test("dragging from a computer to empty canvas adds a load node on that computer
   expect(body.inputs.host).toEqual([{ machine: "nB", node: "computer", port: "host" }]);
   expect(Number.isFinite(body.position.x) && Number.isFinite(body.position.y)).toBe(true);
   await expect(page.getByRole("menu")).toHaveCount(0);
+});
+
+test("moving a load node creates it on the new computer, then deletes the old one", async ({ page }) => {
+  const seen = writes(page);
+  await page.route("**/api/v1/m/nA/nodes", (route) =>
+    route.fulfill({ status: 201, contentType: "application/json", body: JSON.stringify({ ...load("nA", 220), id: "cccc" }) }),
+  );
+  await page.route("**/api/v1/m/nB/nodes/aaaa", (route) => route.fulfill({ status: 204 }));
+  await open(page, twoMachines);
+  await dragHostTo(page, "nA", "nB/aaaa");
+  await expect.poll(() => seen.length).toBe(2);
+  expect(seen.map((r) => `${r.method()} ${new URL(r.url()).pathname}`)).toEqual(["POST /api/v1/m/nA/nodes", "DELETE /api/v1/m/nB/nodes/aaaa"]);
+  expect(seen[0].postDataJSON().inputs.host).toEqual([{ machine: "nA", node: "computer", port: "host" }]);
+});
+
+test("a move whose delete fails removes the new copy instead of leaving two", async ({ page }) => {
+  const seen = writes(page);
+  await page.route("**/api/v1/m/nA/nodes", (route) =>
+    route.fulfill({ status: 201, contentType: "application/json", body: JSON.stringify({ ...load("nA", 220), id: "cccc" }) }),
+  );
+  await page.route("**/api/v1/m/nB/nodes/aaaa", (route) =>
+    route.fulfill({ status: 502, contentType: "application/json", body: JSON.stringify({ error: { code: "offline", message: "Computer is offline" } }) }),
+  );
+  await page.route("**/api/v1/m/nA/nodes/cccc", (route) => route.fulfill({ status: 204 }));
+  await open(page, twoMachines);
+  await dragHostTo(page, "nA", "nB/aaaa");
+  await expect.poll(() => seen.length).toBe(3);
+  expect(`${seen[2].method()} ${new URL(seen[2].url()).pathname}`).toBe("DELETE /api/v1/m/nA/nodes/cccc");
+  await expect(page.getByTestId("error-bar")).toContainText("Computer is offline");
 });
 
 test("a failed request shows the server's message", async ({ page }) => {

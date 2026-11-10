@@ -24,7 +24,7 @@ func loopback() http.Handler {
 func tailnetHandler(f *tailnet.Fake) http.Handler {
 	return Middleware(Config{
 		Mode: Tailnet, Hosts: func() []string { return []string{"100.64.0.1:7717"} },
-		Source: f, SelfUser: func() int64 { return 7 },
+		Source: f, SelfUser: func() int64 { return 7 }, SelfIP: func() string { return "100.64.0.1" },
 	})(ok)
 }
 
@@ -200,5 +200,15 @@ func TestLoadOrCreateTokenReplacesShortFile(t *testing.T) {
 	got, err := LoadOrCreateToken(dir)
 	if err != nil || len(got) != 64 {
 		t.Fatalf("token = %q, err = %v", got, err)
+	}
+}
+
+func TestTailnetRejectsOwnAddress(t *testing.T) {
+	// Any local account can connect to this machine's own Tailscale address, and
+	// Tailscale reports such a caller as this user. Only the loopback token proves who it is.
+	f := &tailnet.Fake{Users: map[string]int64{"100.64.0.1": 7}}
+	expect(t, do(tailnetHandler(f), "GET", "/api/x", remote("100.64.0.1:5000")), 403, "identity")
+	if f.Calls() != 0 {
+		t.Fatal("the caller must be rejected before Tailscale is asked")
 	}
 }

@@ -130,9 +130,14 @@ func (m *Mesh) poll(ctx context.Context) {
 		return
 	}
 	var candidates []tailnet.Machine
+	onTailnet := map[string]bool{} // every device of this user, switched on or not
 	if err == nil {
 		for _, p := range st.Peers {
-			if p.UserID == st.Self.UserID && p.Online && p.IP != "" && p.ID != st.Self.ID {
+			if p.UserID != st.Self.UserID || p.ID == st.Self.ID {
+				continue
+			}
+			onTailnet[p.ID] = true
+			if p.Online && p.IP != "" {
 				candidates = append(candidates, p)
 			}
 		}
@@ -183,8 +188,10 @@ func (m *Mesh) poll(ctx context.Context) {
 		}
 		m.stopStream(p)
 		switch {
-		case !p.hasSnapshot:
-			delete(m.peers, id) // nothing worth showing
+		case !p.hasSnapshot, err == nil && !onTailnet[id]:
+			// Nothing worth showing, or the device was removed from the tailnet
+			// and would otherwise stay on the canvas forever.
+			delete(m.peers, id)
 			changed = true
 		case p.machine.State != server.StateOffline:
 			p.machine.State, changed = server.StateOffline, true

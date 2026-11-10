@@ -427,3 +427,34 @@ func TestForward(t *testing.T) {
 		t.Fatal("unexpected forwarder for an unknown machine")
 	}
 }
+
+func TestForgetsDeviceRemovedFromTailnet(t *testing.T) {
+	w := newWorld(t)
+	w.peer("nB", server.Protocol)
+	fake := fakeWith(machine("nB", 7))
+	m := w.start(fake, "")
+	ch, cancel := m.Subscribe()
+	defer cancel()
+	next(t, ch, "snapshot", "nB")
+	// Tailscale no longer lists the device at all, unlike a device that is only switched off.
+	fake.Set(tailnet.Status{Self: selfMachine}, nil)
+	eventually(t, "nB forgotten", func() bool { return len(m.Machines()) == 0 })
+}
+
+func TestKeepsSwitchedOffDevice(t *testing.T) {
+	w := newWorld(t)
+	w.peer("nB", server.Protocol)
+	fake := fakeWith(machine("nB", 7))
+	m := w.start(fake, "")
+	ch, cancel := m.Subscribe()
+	defer cancel()
+	next(t, ch, "snapshot", "nB")
+	off := machine("nB", 7)
+	off.Online = false
+	fake.Set(tailnet.Status{Self: selfMachine, Peers: []tailnet.Machine{off}}, nil)
+	eventually(t, "nB offline", func() bool { return state(m, "nB") == "offline" })
+	time.Sleep(5 * poll)
+	if state(m, "nB") != "offline" {
+		t.Fatalf("a switched-off device must stay listed: %+v", m.Machines())
+	}
+}

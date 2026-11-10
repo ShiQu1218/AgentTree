@@ -123,7 +123,13 @@ function Graph() {
       const { node, machine } = target.data;
       // Create first: if that fails, nothing has been deleted.
       createNode(to, { type: node.type, title: node.title, position: node.position, inputs: { host: [hostRef(to)] } })
-        .then(() => deleteNode(machine.id, node.id))
+        .then((created) =>
+          deleteNode(machine.id, node.id).catch((reason: unknown) => {
+            // The original could not be removed, so take the copy back rather than leave two.
+            void deleteNode(to, created.id).catch(() => undefined);
+            throw reason;
+          }),
+        )
         .catch(fail);
     },
     [find, fail],

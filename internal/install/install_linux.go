@@ -48,9 +48,12 @@ func register(path string) error {
 		return fmt.Errorf("write %s: %w", unit, err)
 	}
 	if err := systemctl("daemon-reload"); err != nil {
-		return err
+		return serviceHelp(err, path)
 	}
-	return systemctl("enable", "--now", unitName)
+	if err := systemctl("enable", "--now", unitName); err != nil {
+		return serviceHelp(err, path)
+	}
+	return nil
 }
 
 func unregister() error {

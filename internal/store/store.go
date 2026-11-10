@@ -151,13 +151,30 @@ func (s *Store) write(nodes map[string]graph.Node) error {
 		return fmt.Errorf("encode %s: %w", fileName, err)
 	}
 	tmp := s.path() + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+	if err := writeSynced(tmp, raw); err != nil {
 		return fmt.Errorf("write %s: %w", fileName, err)
 	}
 	if err := os.Rename(tmp, s.path()); err != nil {
 		return fmt.Errorf("replace %s: %w", fileName, err)
 	}
 	return nil
+}
+
+// writeSynced flushes to disk before the rename, so a power cut cannot leave an empty nodes.json.
+func writeSynced(path string, raw []byte) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(raw); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 // commit persists next, then swaps it in and notifies subscribers. The caller holds s.mu.

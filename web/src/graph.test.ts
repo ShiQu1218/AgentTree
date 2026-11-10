@@ -127,12 +127,27 @@ describe("toFlow", () => {
       { type: "machines", data: [machine("nA", { self: true, protocol: 2 }), machine("nB", { state: "incompatible", protocol: 1 })] },
       { type: "snapshot", machine: "nB", data: { nodes: [computer()] } },
     ]);
-    expect(toFlow(older).nodes[0].data.update).toBe("that");
+    expect(toFlow(older).nodes.find((n) => n.id === "nB/computer")?.data.update).toBe("that");
     const newer = apply([
       { type: "machines", data: [machine("nA", { self: true, protocol: 1 }), machine("nB", { state: "incompatible", protocol: 2 })] },
       { type: "snapshot", machine: "nB", data: { nodes: [computer()] } },
     ]);
-    expect(toFlow(newer).nodes[0].data.update).toBe("this");
+    expect(toFlow(newer).nodes.find((n) => n.id === "nB/computer")?.data.update).toBe("this");
+  });
+
+  test("a machine with no known nodes still appears, so its notice has somewhere to show", () => {
+    const state = apply([
+      { type: "machines", data: [machine("nA", { self: true, protocol: 1 }), machine("nB", { state: "incompatible", protocol: 2, name: "beta" })] },
+      { type: "snapshot", machine: "nA", data: { nodes: [computer()] } },
+    ]);
+    const stub = toFlow(state).nodes.find((n) => n.id === "nB/computer");
+    expect(stub).toBeDefined();
+    expect(stub?.type).toBe("computer");
+    expect(stub?.data.node.title).toBe("beta");
+    expect(stub?.data.update).toBe("this");
+    expect(stub?.data.offline).toBe(true);
+    expect(stub?.draggable).toBe(false);
+    expect(stub?.deletable).toBe(false);
   });
 
   test("a load node carries its machine's metrics", () => {

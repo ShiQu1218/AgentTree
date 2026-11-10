@@ -44,6 +44,7 @@ type Config struct {
 	Token    string          // Loopback only
 	Source   tailnet.Source  // Tailnet only
 	SelfUser func() int64    // Tailnet only
+	SelfIP   func() string   // Tailnet only: this machine's own Tailscale address
 }
 
 // Error writes the JSON error body used by every API response.
@@ -139,6 +140,12 @@ type whoIsCache struct {
 func (c *whoIsCache) sameUser(r *http.Request, cfg Config) bool {
 	ip, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil || cfg.Source == nil || cfg.SelfUser == nil {
+		return false
+	}
+	// A connection from this machine's own Tailscale address is a local program,
+	// possibly another account's. Tailscale would report it as this user, so it
+	// must use the loopback address and its token instead.
+	if cfg.SelfIP != nil && ip == cfg.SelfIP() {
 		return false
 	}
 	self := cfg.SelfUser()

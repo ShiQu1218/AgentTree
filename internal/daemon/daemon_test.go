@@ -403,3 +403,25 @@ func TestTokenExchangeOpensCanvas(t *testing.T) {
 		t.Fatalf("status = %d, cookies = %v", res.StatusCode, res.Cookies())
 	}
 }
+
+func TestOwnTailnetAddressIsNotABypass(t *testing.T) {
+	port := freePort(t)
+	fake := &tailnet.Fake{Users: users(7)}
+	fake.Set(tailnet.Status{Self: mach("nA", "alpha", "127.0.0.2")}, nil)
+	start(t, fake, port, "")
+	// Connect from the daemon's own address, as another account on this computer could.
+	local := &http.Client{Transport: &http.Transport{DialContext: (&net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP("127.0.0.2")}}).DialContext}}
+	var status int
+	eventually(t, "tailnet listener", func() bool {
+		res, err := local.Get(fmt.Sprintf("http://127.0.0.2:%d/api/v1/local/nodes", port))
+		if err != nil {
+			return false
+		}
+		res.Body.Close()
+		status = res.StatusCode
+		return true
+	})
+	if status != 403 {
+		t.Fatalf("a local caller reached the API without the token: status %d", status)
+	}
+}
