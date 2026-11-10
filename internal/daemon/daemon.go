@@ -1,0 +1,258 @@
+// Package daemon wires the store, mesh and HTTP servers into one running program.
+package daemon
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/ShiQu1218/AgentTree/internal/auth"
+	"github.com/ShiQu1218/AgentTree/internal/mesh"
+	"github.com/ShiQu1218/AgentTree/internal/metrics"
+	"github.com/ShiQu1218/AgentTree/internal/server"
+	"github.com/ShiQu1218/AgentTree/internal/store"
+	"github.com/ShiQu1218/AgentTree/internal/tailnet"
+)
+
+const (
+	DefaultPort = 7717
+
+	defaultRetry      = 5 * time.Second
+	metricsInterval   = time.Second
+	readHeaderTimeout = 10 * time.Second
+)
+
+type Options struct {
+	DataDir      string
+	Port         int            // default 7717
+	LoopbackAddr string         // default "127.0.0.1:<Port>"
+	Source       tailnet.Source // required
+	Web          fs.FS
+	Version      string
+	Retry        time.Duration // how often Tailscale is asked; default 5s
+	Poll         time.Duration // mesh poll; default 5s
+	Idle         time.Duration // peer stream idle limit; default 45s
+	Ping         time.Duration // event stream ping; default 15s
+	Ready        func(loopbackURL string)
+}
+
+type daemon struct {
+	o      Options
+	source *latest
+
+	mu       sync.Mutex
+	id       identity
+	ip       string // current Tailscale address, "" while unknown
+	tailnet  *http.Server
+	loopPort string
+}
+
+// Run serves until ctx ends. It returns an error only when it cannot start.
+func Run(ctx context.Context, o Options) error {
+	if o.Source == nil {
+		return errors.New("daemon: a Tailscale source is required")
+	}
+	if o.Port == 0 {
+		o.Port = DefaultPort
+	}
+	if o.LoopbackAddr == "" {
+		o.LoopbackAddr = net.JoinHostPort("127.0.0.1", strconv.Itoa(o.Port))
+	}
+	if o.Retry <= 0 {
+		o.Retry = defaultRetry
+	}
+	if err := os.MkdirAll(o.DataDir, 0o700); err != nil {
+		return fmt.Errorf("create data folder: %w", err)
+	}
+	token, err := auth.LoadOrCreateToken(o.DataDir)
+	if err != nil {
+		return err
+	}
+	d := &daemon{o: o, source: newLatest(o.Source)}
+	if !d.bootstrap(ctx) {
+		return nil // stopped while waiting for Tailscale
+	}
+
+	st, err := store.Open(o.DataDir, d.id.Machine, d.id.Name)
+	if err != nil {
+		return err
+	}
+	peers := mesh.New(mesh.Config{Source: d.source, Port: o.Port, Protocol: server.Protocol, CacheDir: o.DataDir, Poll: o.Poll, Idle: o.Idle})
+	api := server.New(server.Options{
+		Store:   st,
+		Info:    d.info,
+		Metrics: metrics.NewBroker(metrics.Collect, metricsInterval),
+		Peers:   peers,
+		Web:     o.Web,
+		Ping:    o.Ping,
+	})
+
+	listener, err := net.Listen("tcp", o.LoopbackAddr)
+	if err != nil {
+		return fmt.Errorf("AgentTree is already running or port %d is in use: %w", o.Port, err)
+	}
+	_, d.loopPort, _ = net.SplitHostPort(listener.Addr().String())
+	loopback := &http.Server{
+		Handler:           auth.Middleware(auth.Config{Mode: auth.Loopback, Hosts: d.loopbackHosts, Token: token})(api),
+		ReadHeaderTimeout: readHeaderTimeout,
+	}
+	tailnetHandler := auth.Middleware(auth.Config{Mode: auth.Tailnet, Hosts: d.tailnetHosts, Source: d.source, SelfUser: d.user})(api)
+
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() { defer wg.Done(); peers.Run(ctx) }()
+	go func() { defer wg.Done(); d.watch(ctx, tailnetHandler) }()
+	go func() {
+		defer wg.Done()
+		if err := loopback.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
+			log.Printf("daemon: loopback server stopped: %v", err)
+		}
+	}()
+	d.bind(tailnetHandler)
+	if o.Ready != nil {
+		o.Ready("http://" + listener.Addr().String())
+	}
+
+	<-ctx.Done()
+	_ = loopback.Close() // event streams never finish on their own
+	d.mu.Lock()
+	if d.tailnet != nil {
+		_ = d.tailnet.Close()
+	}
+	d.mu.Unlock()
+	wg.Wait()
+	return nil
+}
+
+// bootstrap settles this machine's identity. Without a cached identity it
+// waits for Tailscale; it returns false if ctx ends first.
+func (d *daemon) bootstrap(ctx context.Context) bool {
+	cached, haveCache := loadIdentity(d.o.DataDir)
+	waiting := false
+	for {
+		st, err := d.source.refresh(ctx)
+		if err == nil {
+			d.adopt(st.Self)
+			return true
+		}
+		if haveCache {
+			log.Printf("daemon: Tailscale is unavailable (%v); serving this computer's nodes on loopback only", err)
+			d.id = cached
+			return true
+		}
+		if !waiting {
+			waiting = true
+			log.Printf("daemon: waiting for Tailscale: %v", err)
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(d.o.Retry):
+		}
+	}
+}
+
+// adopt records what Tailscale says about this machine. The machine ID is
+// fixed for the life of the process because the store is keyed by it.
+func (d *daemon) adopt(self tailnet.Machine) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	next := identityOf(self)
+	if d.id.Machine != "" && next.Machine != d.id.Machine {
+		log.Printf("daemon: the Tailscale node ID changed; restart AgentTree to apply it")
+		return
+	}
+	d.ip = self.IP
+	if next != d.id {
+		d.id = next
+		if err := saveIdentity(d.o.DataDir, next); err != nil {
+			log.Printf("daemon: %v", err)
+		}
+	}
+}
+
+// watch keeps the identity and the tailnet listener in step with Tailscale.
+func (d *daemon) watch(ctx context.Context, handler http.Handler) {
+	ticker := time.NewTicker(d.o.Retry)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		if st, err := d.source.refresh(ctx); err == nil {
+			d.adopt(st.Self)
+			d.bind(handler)
+		}
+	}
+}
+
+// bind serves the tailnet handler on the current Tailscale address, replacing
+// a listener on an older address.
+func (d *daemon) bind(handler http.Handler) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.ip == "" {
+		return
+	}
+	addr := net.JoinHostPort(d.ip, strconv.Itoa(d.o.Port))
+	if d.tailnet != nil {
+		if d.tailnet.Addr == addr {
+			return
+		}
+		_ = d.tailnet.Close()
+		d.tailnet = nil
+	}
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		log.Printf("daemon: cannot listen on %s: %v", addr, err)
+		return
+	}
+	srv := &http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: readHeaderTimeout}
+	d.tailnet = srv
+	go func() {
+		if err := srv.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
+			log.Printf("daemon: tailnet server stopped: %v", err)
+		}
+	}()
+}
+
+func (d *daemon) info() server.Info {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return server.Info{ID: d.id.Machine, Name: d.id.Name, DNSName: d.id.DNSName, OS: runtime.GOOS, Version: d.o.Version, Protocol: server.Protocol}
+}
+
+func (d *daemon) user() int64 {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.id.User
+}
+
+func (d *daemon) loopbackHosts() []string {
+	return []string{"127.0.0.1:" + d.loopPort, "localhost:" + d.loopPort}
+}
+
+func (d *daemon) tailnetHosts() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	port := strconv.Itoa(d.o.Port)
+	hosts := []string{net.JoinHostPort(d.ip, port)}
+	for _, name := range []string{d.id.Name, d.id.DNSName} {
+		if name != "" {
+			hosts = append(hosts, strings.ToLower(name)+":"+port)
+		}
+	}
+	return hosts
+}

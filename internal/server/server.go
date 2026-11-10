@@ -8,6 +8,8 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"path"
+	"strings"
 	"time"
 
 	"github.com/ShiQu1218/AgentTree/internal/auth"
@@ -59,7 +61,47 @@ func New(o Options) http.Handler {
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		auth.Error(w, http.StatusNotFound, "not_found", "No such API route.")
 	})
+	mux.HandleFunc("/", s.web)
 	return mux
+}
+
+// web serves the canvas. Paths that are not files get index.html so the
+// canvas can own its routes; a missing asset is still a 404.
+func (s *server) web(w http.ResponseWriter, r *http.Request) {
+	if s.o.Web == nil {
+		http.NotFound(w, r)
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	name := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+	if info, err := fs.Stat(s.o.Web, name); name == "" || err != nil || info.IsDir() {
+		if path.Ext(name) != "" {
+			http.NotFound(w, r)
+			return
+		}
+		name = "index.html"
+	}
+	h := w.Header()
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("X-Frame-Options", "DENY")
+	h.Set("Referrer-Policy", "no-referrer")
+	// The graph library positions nodes with inline styles.
+	h.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'")
+	if name == "index.html" {
+		h.Set("Cache-Control", "no-cache")
+		raw, err := fs.ReadFile(s.o.Web, name)
+		if err != nil {
+			http.Error(w, "The canvas is not built. Run npm run build in the web folder.", http.StatusNotFound)
+			return
+		}
+		h.Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write(raw)
+		return
+	}
+	http.ServeFileFS(w, r, s.o.Web, name)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
