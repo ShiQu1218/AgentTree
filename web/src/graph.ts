@@ -1,15 +1,45 @@
 // Pure state for the canvas: what the daemon reported, and how it maps to the graph library.
 
 import type { Edge, Node } from "@xyflow/react";
-import type { GraphNode, Machine, Metrics, ServerEvent } from "./api";
+import type { GraphNode, Machine, Metrics, NodeState, NodeType, PortDef, Ref, ServerEvent } from "./api";
 
 export interface State {
   machines: Record<string, Machine>;
   nodes: Record<string, Record<string, GraphNode>>;
+  /** Node types by machine, then by name. Each machine has its own plugins. */
+  types: Record<string, Record<string, NodeType>>;
+  /** Live node states by machine, then by node ID. */
+  states: Record<string, Record<string, NodeState>>;
   metrics: Record<string, Metrics>;
 }
 
-export const empty: State = { machines: {}, nodes: {}, metrics: {} };
+export const empty: State = { machines: {}, nodes: {}, types: {}, states: {}, metrics: {} };
+
+/** Used for a machine whose types are not known, such as one cached by an older version. */
+export const BUILTIN_TYPES: Record<string, NodeType> = {
+  computer: { name: "computer", title: "Computer", face: "computer", inputs: [], outputs: [{ name: "host", type: "host" }], fields: [] },
+  load: { name: "load", title: "Load", face: "load", inputs: [{ name: "host", type: "host" }], outputs: [], fields: [] },
+};
+
+export function typesOf(state: State, machine: string): Record<string, NodeType> {
+  return state.types[machine] ?? BUILTIN_TYPES;
+}
+
+export function inputPort(type: NodeType | undefined, name: string | null | undefined): PortDef | undefined {
+  return type?.inputs?.find((p) => p.name === name);
+}
+
+export function outputPort(type: NodeType | undefined, name: string | null | undefined): PortDef | undefined {
+  return type?.outputs?.find((p) => p.name === name);
+}
+
+/** What a wire needs to be removed again. */
+export interface WireData extends Record<string, unknown> {
+  machine: string;
+  node: string;
+  port: string;
+  ref: Ref;
+}
 
 export interface NodeData extends Record<string, unknown> {
   machine: Machine;
@@ -21,10 +51,13 @@ export interface NodeData extends Record<string, unknown> {
   update?: "this" | "that";
   /** Load nodes: the latest reading of the machine they run on. */
   metrics?: Metrics;
+  /** Missing when the node's plugin is not installed on its machine. */
+  type?: NodeType;
+  state?: NodeState;
 }
 
 export type FlowNode = Node<NodeData>;
-export type FlowEdge = Edge;
+export type FlowEdge = Edge<WireData>;
 
 const GIBIBYTE = 1024 ** 3;
 const MEBIBYTE = 1024 ** 2;
@@ -36,6 +69,20 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isNode(value: unknown): value is GraphNode {
   return isRecord(value) && typeof value.id === "string" && typeof value.type === "string" && isRecord(value.position);
+}
+
+function isState(value: unknown): value is NodeState {
+  return isRecord(value) && isRecord(value.outputs) && isRecord(value.status) && typeof value.status.state === "string";
+}
+
+function typesByName(list: unknown): Record<string, NodeType> | undefined {
+  if (!Array.isArray(list)) return undefined;
+  const valid = list.filter((t): t is NodeType => isRecord(t) && typeof t.name === "string" && typeof t.title === "string");
+  return Object.fromEntries(valid.map((t) => [t.name, t]));
+}
+
+function set<T>(source: Record<string, T>, key: string, value: T | undefined): Record<string, T> {
+  return value === undefined ? pick(source, (k) => k !== key) : { ...source, [key]: value };
 }
 
 function pick<T>(source: Record<string, T>, keep: (key: string) => boolean): Record<string, T> {
@@ -51,6 +98,9 @@ export function reduce(state: State, event: ServerEvent): State {
     return {
       machines,
       nodes: pick(state.nodes, (id) => id in machines),
+      types: pick(state.types, (id) => id in machines),
+      // An unreachable machine's last states say nothing about now.
+      states: pick(state.states, (id) => machines[id]?.state === "online"),
       metrics: pick(state.metrics, (id) => machines[id]?.state === "online"),
     };
   }
@@ -59,7 +109,19 @@ export function reduce(state: State, event: ServerEvent): State {
     case "snapshot": {
       if (!Array.isArray(data.nodes)) return state;
       const nodes = Object.fromEntries(data.nodes.filter(isNode).map((n) => [n.id, n]));
-      return { ...state, nodes: { ...state.nodes, [machine]: nodes } };
+      const states = isRecord(data.states) ? pick(data.states, (id) => isState((data.states as Record<string, unknown>)[id])) : {};
+      return {
+        ...state,
+        nodes: { ...state.nodes, [machine]: nodes },
+        types: set(state.types, machine, typesByName(data.types)),
+        states: { ...state.states, [machine]: states as Record<string, NodeState> },
+      };
+    }
+    case "types":
+      return { ...state, types: set(state.types, machine, typesByName(data.types)) };
+    case "state": {
+      if (typeof data.id !== "string" || !isState(data.state)) return state;
+      return { ...state, states: { ...state.states, [machine]: { ...state.states[machine], [data.id]: data.state } } };
     }
     case "node": {
       if (!isNode(data.node)) return state;
@@ -68,7 +130,11 @@ export function reduce(state: State, event: ServerEvent): State {
     case "node.deleted": {
       const id = data.id;
       if (typeof id !== "string") return state;
-      return { ...state, nodes: { ...state.nodes, [machine]: pick(state.nodes[machine] ?? {}, (key) => key !== id) } };
+      return {
+        ...state,
+        nodes: { ...state.nodes, [machine]: pick(state.nodes[machine] ?? {}, (key) => key !== id) },
+        states: { ...state.states, [machine]: pick(state.states[machine] ?? {}, (key) => key !== id) },
+      };
     }
     case "metrics":
       return { ...state, metrics: { ...state.metrics, [machine]: data as unknown as Metrics } };
@@ -95,20 +161,25 @@ export function toFlow(state: State): { nodes: FlowNode[]; edges: FlowEdge[] } {
   machines.forEach((machine, index) => {
     const online = machine.state === "online";
     const known = Object.values(state.nodes[machine.id] ?? {});
+    const types = typesOf(state, machine.id);
     if (known.length === 0) {
       // No nodes are known for a machine on another version, or one that has not
       // sent them yet. Show a stand-in so the machine and its notice are visible.
       const stub: GraphNode = { id: "computer", type: "computer", title: machine.name, fields: {}, inputs: {}, position: { x: 0, y: index * STUB_SPACING } };
-      const data: NodeData = { machine, node: stub, offline: true, showDns: (nameCount.get(machine.name) ?? 0) > 1 };
+      const data: NodeData = { machine, node: stub, offline: true, showDns: (nameCount.get(machine.name) ?? 0) > 1, type: BUILTIN_TYPES.computer };
       if (machine.state === "incompatible" && self) {
         data.update = machine.protocol > self.protocol ? "this" : "that";
       }
-      nodes.push({ id: flowId(machine.id, stub.id), type: "computer", position: stub.position, data, draggable: false, deletable: false, connectable: false, className: "offline" });
+      nodes.push({ id: flowId(machine.id, stub.id), type: "node", position: stub.position, data, draggable: false, deletable: false, connectable: false, className: "offline" });
     }
     for (const node of known) {
       const id = flowId(machine.id, node.id);
       const isComputer = node.type === "computer";
-      const data: NodeData = { machine, node, offline: !online, showDns: isComputer && (nameCount.get(machine.name) ?? 0) > 1 };
+      const type = types[node.type];
+      const data: NodeData = { machine, node, offline: !online, showDns: isComputer && (nameCount.get(machine.name) ?? 0) > 1, type };
+      if (online) {
+        data.state = state.states[machine.id]?.[node.id];
+      }
       if (isComputer && machine.state === "incompatible" && self) {
         data.update = machine.protocol > self.protocol ? "this" : "that";
       }
@@ -117,7 +188,7 @@ export function toFlow(state: State): { nodes: FlowNode[]; edges: FlowEdge[] } {
       }
       nodes.push({
         id,
-        type: node.type,
+        type: "node",
         position: node.position,
         data,
         draggable: online,
@@ -126,6 +197,7 @@ export function toFlow(state: State): { nodes: FlowNode[]; edges: FlowEdge[] } {
         className: online ? undefined : "offline",
       });
       for (const [port, refs] of Object.entries(node.inputs ?? {})) {
+        const portType = inputPort(type, port)?.type ?? port;
         for (const ref of refs) {
           edges.push({
             id: `${flowId(ref.machine, ref.node)}:${ref.port}>${id}:${port}`,
@@ -133,8 +205,10 @@ export function toFlow(state: State): { nodes: FlowNode[]; edges: FlowEdge[] } {
             sourceHandle: ref.port,
             target: id,
             targetHandle: port,
-            className: `wire-${port}`,
-            deletable: false,
+            className: `wire-${portType}`,
+            // A host wire is where the node lives; it goes only when the node does.
+            deletable: online && portType !== "host",
+            data: { machine: machine.id, node: node.id, port, ref },
           });
         }
       }

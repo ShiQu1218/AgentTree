@@ -34,6 +34,45 @@ export interface GraphNode {
   position: Position;
 }
 
+export interface PortDef {
+  name: string;
+  /** A wire joins ports of equal type. */
+  type: string;
+  /** Inputs only: accepts more than one wire. */
+  many?: boolean;
+}
+
+export interface FieldDef {
+  name: string;
+  widget: string;
+  label?: string;
+  default?: unknown;
+  /** A list of strings, or {call: "<action>"} to ask the node. */
+  options?: unknown;
+  secret?: boolean;
+}
+
+export interface NodeType {
+  name: string;
+  title: string;
+  plugin?: string;
+  inputs: PortDef[] | null;
+  outputs: PortDef[] | null;
+  fields: FieldDef[] | null;
+  /** A built-in component that draws the node body instead of the field form. */
+  face?: string;
+}
+
+export interface Offer {
+  type: string;
+  value: unknown;
+}
+
+export interface NodeState {
+  outputs: Record<string, Offer>;
+  status: { state: string; message?: string };
+}
+
 export interface Gpu {
   name: string;
   usagePercent: number | null;
@@ -55,10 +94,12 @@ export interface ServerEvent {
   data: unknown;
 }
 
-export const EVENT_TYPES = ["machines", "snapshot", "node", "node.deleted", "metrics"] as const;
+export const EVENT_TYPES = ["machines", "snapshot", "node", "node.deleted", "state", "types", "metrics"] as const;
 
-export type NewNode = Pick<GraphNode, "type" | "title" | "position" | "inputs">;
-export type NodePatch = Partial<Pick<GraphNode, "title" | "position">>;
+export type NewNode = Pick<GraphNode, "type" | "title" | "position" | "inputs"> & { fields?: Record<string, unknown> };
+
+/** Fields merge by name (null returns a field to its default). Inputs replace port by port ([] removes the wires). */
+export type NodePatch = Partial<Pick<GraphNode, "title" | "position" | "fields" | "inputs">>;
 
 /** An error whose message is safe to show to the person using the canvas. */
 export class ApiError extends Error {}
@@ -100,6 +141,11 @@ export function patchNode(machine: string, id: string, patch: NodePatch): Promis
 
 export function deleteNode(machine: string, id: string): Promise<void> {
   return request("DELETE", nodesPath(machine, id));
+}
+
+/** Runs a named action of a node, such as listing the options of a select field. */
+export function callNode<T>(machine: string, id: string, action: string, args?: unknown): Promise<T> {
+  return request("POST", `${nodesPath(machine, id)}/call/${encodeURIComponent(action)}`, args);
 }
 
 /**

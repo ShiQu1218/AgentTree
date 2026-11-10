@@ -255,3 +255,170 @@ test.describe("in Traditional Chinese", () => {
     await expect(page.getByRole("menuitem", { name: "負載" })).toBeVisible();
   });
 });
+
+// Plugin nodes: drawn from their type alone, with no code written for them.
+
+const engineType = {
+  name: "test.engine",
+  title: "Engine",
+  plugin: "test",
+  inputs: [{ name: "host", type: "host" }],
+  outputs: [{ name: "llm", type: "llm" }],
+  fields: [
+    { name: "enabled", widget: "toggle", default: false },
+    { name: "model", widget: "select", options: ["m1", "m2"] },
+    { name: "context", widget: "number", default: 64000 },
+  ],
+};
+const agentType = {
+  name: "test.agent",
+  title: "Agent",
+  plugin: "test",
+  inputs: [
+    { name: "host", type: "host" },
+    { name: "model", type: "llm" },
+  ],
+  outputs: [{ name: "session", type: "session" }],
+  fields: [],
+};
+const builtins = [
+  { name: "computer", title: "Computer", face: "computer", inputs: [], outputs: [{ name: "host", type: "host" }], fields: [] },
+  { name: "load", title: "Load", face: "load", inputs: [{ name: "host", type: "host" }], outputs: [], fields: [] },
+];
+
+function hosted(machineId: string, id: string, type: string, x: number, y: number, inputs: Record<string, unknown> = {}) {
+  return { id, type, title: type === "test.engine" ? "Engine" : "Agent", fields: {}, inputs: { host: [{ machine: machineId, node: "computer", port: "host" }], ...inputs }, position: { x, y } };
+}
+
+const wire = { machine: "nB", node: "en", port: "llm" };
+
+function plugins(agentInputs: Record<string, unknown> = {}, typesOnB: unknown[] = [...builtins, engineType]) {
+  return [
+    { type: "machines", data: [machine("nA", { self: true, name: "alpha" }), machine("nB", { name: "beta" })] },
+    { type: "snapshot", machine: "nA", data: { nodes: [computer(0), hosted("nA", "ag", "test.agent", 700, 0, agentInputs)], types: [...builtins, agentType], states: {} } },
+    {
+      type: "snapshot",
+      machine: "nB",
+      data: {
+        nodes: [computer(260), hosted("nB", "en", "test.engine", 340, 260)],
+        types: typesOnB,
+        states: { en: { outputs: {}, status: { state: "error", message: "lms is not installed" } } },
+      },
+    },
+  ];
+}
+
+async function echoPatch(page: Page, path: string, node: unknown): Promise<void> {
+  await page.route(path, (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(node) }));
+}
+
+test("a plugin node shows its ports, fields and status", async ({ page }) => {
+  await open(page, plugins());
+  const engine = page.locator('[data-id="nB/en"]');
+  await expect(engine.getByTestId("node-plugin")).toContainText("llm");
+  await expect(engine.getByRole("checkbox", { name: "enabled" })).not.toBeChecked();
+  await expect(engine.getByRole("spinbutton", { name: "context" })).toHaveValue("64000");
+  await expect(engine.getByTestId("node-status")).toContainText("lms is not installed");
+  await emit(page, { type: "state", machine: "nB", data: { id: "en", state: { outputs: {}, status: { state: "ok" } } } });
+  await expect(engine.getByTestId("node-status")).toHaveCount(0);
+});
+
+test("editing a field sends only that field", async ({ page }) => {
+  const seen = writes(page);
+  await echoPatch(page, "**/api/v1/m/nB/nodes/en", { ...hosted("nB", "en", "test.engine", 340, 260), fields: { model: "m2" } });
+  await open(page, plugins());
+  const engine = page.locator('[data-id="nB/en"]');
+  await engine.getByRole("combobox", { name: "model" }).selectOption("m2");
+  await expect.poll(() => seen.length).toBe(1);
+  expect(seen[0].method()).toBe("PATCH");
+  expect(seen[0].postDataJSON()).toEqual({ fields: { model: "m2" } });
+  await expect(engine.getByRole("combobox", { name: "model" })).toHaveValue("m2");
+
+  await engine.getByRole("spinbutton", { name: "context" }).fill("8000");
+  await engine.getByRole("spinbutton", { name: "context" }).press("Enter");
+  await expect.poll(() => seen.length).toBe(2);
+  expect(seen[1].postDataJSON()).toEqual({ fields: { context: 8000 } });
+  await expect(page.locator('[data-id="nB/en"]')).toHaveCount(1); // typing did not delete the node
+});
+
+async function centerOf(page: Page, node: string, port: string): Promise<{ x: number; y: number }> {
+  const box = await page.locator(`[data-id="${node}"] .react-flow__handle[data-handleid="${port}"]`).boundingBox();
+  if (!box) throw new Error(`no handle ${node}:${port}`);
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
+async function dragPort(page: Page, fromNode: string, fromPort: string, to: { x: number; y: number }): Promise<void> {
+  const from = await centerOf(page, fromNode, fromPort);
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 12 });
+  await page.mouse.up();
+}
+
+test("wiring an output to an input of the same type stores the wire on the receiving node", async ({ page }) => {
+  const seen = writes(page);
+  await echoPatch(page, "**/api/v1/m/nA/nodes/ag", hosted("nA", "ag", "test.agent", 700, 0, { model: [wire] }));
+  await open(page, plugins());
+  await expect(page.locator(".react-flow__edge")).toHaveCount(2);
+  await dragPort(page, "nB/en", "llm", await centerOf(page, "nA/ag", "model"));
+  await expect.poll(() => seen.length).toBe(1);
+  expect(`${seen[0].method()} ${new URL(seen[0].url()).pathname}`).toBe("PATCH /api/v1/m/nA/nodes/ag");
+  expect(seen[0].postDataJSON()).toEqual({ inputs: { model: [wire] } });
+  await expect(page.locator(".react-flow__edge.wire-llm")).toHaveCount(1);
+});
+
+test("ports of different types cannot be wired", async ({ page }) => {
+  const seen = writes(page);
+  await open(page, plugins());
+  // The engine's only input is host, so a session wire has nowhere to land.
+  await dragPort(page, "nA/ag", "session", await centerOf(page, "nB/en", "host"));
+  await page.waitForTimeout(200);
+  expect(seen).toHaveLength(0);
+});
+
+test("deleting a wire removes it from the receiving node", async ({ page }) => {
+  const seen = writes(page);
+  await echoPatch(page, "**/api/v1/m/nA/nodes/ag", hosted("nA", "ag", "test.agent", 700, 0));
+  await open(page, plugins({ model: [wire] }));
+  await page.locator(".react-flow__edge.wire-llm").click({ force: true });
+  await page.keyboard.press("Delete");
+  await expect.poll(() => seen.length).toBe(1);
+  expect(seen[0].postDataJSON()).toEqual({ inputs: { model: [] } });
+  await expect(page.locator(".react-flow__edge.wire-llm")).toHaveCount(0);
+
+  // A host wire says where the node lives and cannot be removed.
+  await page.locator(".react-flow__edge.wire-host").first().click({ force: true });
+  await page.keyboard.press("Delete");
+  await page.waitForTimeout(200);
+  expect(seen).toHaveLength(1);
+});
+
+test("dropping a wire on empty canvas offers the nodes that can take it, already wired", async ({ page }) => {
+  const seen = writes(page);
+  const both = plugins({}, [...builtins, engineType, agentType]);
+  await page.route("**/api/v1/m/nB/nodes", (route) =>
+    route.fulfill({ status: 201, contentType: "application/json", body: JSON.stringify(hosted("nB", "new", "test.agent", 600, 500, { model: [wire] })) }),
+  );
+  await open(page, both);
+  // From a computer, every hosted type of that computer is offered.
+  await dragFromHostHandle(page, "nB", emptySpot);
+  await expect(page.getByRole("menuitem")).toHaveText(["Agent", "Engine", "Load"]);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+
+  await dragPort(page, "nB/en", "llm", emptySpot);
+  await expect(page.getByRole("menuitem")).toHaveText(["Agent"]);
+  await page.getByRole("menuitem", { name: "Agent" }).click();
+  await expect.poll(() => seen.length).toBe(1);
+  const body = seen[0].postDataJSON();
+  expect(body.type).toBe("test.agent");
+  expect(body.inputs).toEqual({ host: [{ machine: "nB", node: "computer", port: "host" }], model: [wire] });
+});
+
+test("a node whose plugin is missing says so and keeps its place", async ({ page }) => {
+  await open(page, plugins({}, builtins));
+  const engine = page.locator('[data-id="nB/en"]');
+  await expect(engine).toContainText("The plugin for this node is not installed");
+  await expect(engine.locator(".react-flow__handle.source")).toHaveCount(0);
+  await expect(page.locator(".react-flow__edge")).toHaveCount(2); // its host wire is still drawn
+});

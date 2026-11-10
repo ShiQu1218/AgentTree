@@ -142,7 +142,7 @@ describe("toFlow", () => {
     ]);
     const stub = toFlow(state).nodes.find((n) => n.id === "nB/computer");
     expect(stub).toBeDefined();
-    expect(stub?.type).toBe("computer");
+    expect(stub?.data.type?.face).toBe("computer");
     expect(stub?.data.node.title).toBe("beta");
     expect(stub?.data.update).toBe("this");
     expect(stub?.data.offline).toBe(true);
@@ -154,6 +154,78 @@ describe("toFlow", () => {
     const state = apply([...twoMachines, { type: "metrics", machine: "nB", data: { cpuPercent: 37 } }]);
     const loadNode = toFlow(state).nodes.find((n) => n.id === "nB/aaaa");
     expect(loadNode?.data.metrics?.cpuPercent).toBe(37);
+  });
+});
+
+const engineType = {
+  name: "engine",
+  title: "Engine",
+  plugin: "test",
+  inputs: [{ name: "host", type: "host" }],
+  outputs: [{ name: "llm", type: "llm" }],
+  fields: [{ name: "model", widget: "text" }],
+};
+const agentType = { name: "agent", title: "Agent", inputs: [{ name: "host", type: "host" }, { name: "model", type: "llm" }], outputs: [], fields: [] };
+
+function hosted(machineId: string, id: string, type: string, inputs: GraphNode["inputs"] = {}): GraphNode {
+  return { ...load(machineId, id), type, title: type, inputs: { ...load(machineId).inputs, ...inputs } };
+}
+
+const wired: ServerEvent[] = [
+  { type: "machines", data: [machine("nA", { self: true }), machine("nB")] },
+  { type: "snapshot", machine: "nA", data: { nodes: [computer(), hosted("nA", "ag", "agent", { model: [{ machine: "nB", node: "en", port: "llm" }] })], types: [agentType] } },
+  {
+    type: "snapshot",
+    machine: "nB",
+    data: {
+      nodes: [computer(), hosted("nB", "en", "engine")],
+      types: [engineType],
+      states: { en: { outputs: { llm: { type: "llm", value: { model: "m1" } } }, status: { state: "ok" } }, junk: 5 },
+    },
+  },
+];
+
+describe("types and states", () => {
+  test("each machine has its own types, and nodes carry theirs", () => {
+    const state = apply(wired);
+    const byId = Object.fromEntries(toFlow(state).nodes.map((n) => [n.id, n]));
+    expect(byId["nB/en"].data.type?.title).toBe("Engine");
+    expect(byId["nA/ag"].data.type?.title).toBe("Agent");
+    expect(byId["nA/ag"].type).toBe("node");
+  });
+
+  test("a node whose plugin is missing has no type", () => {
+    const state = apply([...wired, { type: "types", machine: "nB", data: { types: [] } }]);
+    expect(toFlow(state).nodes.find((n) => n.id === "nB/en")?.data.type).toBeUndefined();
+  });
+
+  test("a machine that sent no types gets the built-in ones", () => {
+    const { nodes } = toFlow(apply(twoMachines));
+    expect(nodes.find((n) => n.id === "nB/aaaa")?.data.type?.face).toBe("load");
+  });
+
+  test("states arrive in snapshots and one by one, and leave with the node", () => {
+    let state = apply(wired);
+    expect(Object.keys(state.states.nB)).toEqual(["en"]);
+    expect(toFlow(state).nodes.find((n) => n.id === "nB/en")?.data.state?.status.state).toBe("ok");
+    state = reduce(state, { type: "state", machine: "nB", data: { id: "en", state: { outputs: {}, status: { state: "error", message: "no gpu" } } } });
+    expect(toFlow(state).nodes.find((n) => n.id === "nB/en")?.data.state?.status.message).toBe("no gpu");
+    state = reduce(state, { type: "node.deleted", machine: "nB", data: { id: "en" } });
+    expect(state.states.nB.en).toBeUndefined();
+  });
+
+  test("an offline machine's states are dropped", () => {
+    const state = apply([...wired, { type: "machines", data: [machine("nA", { self: true }), machine("nB", { state: "offline" })] }]);
+    expect(state.states.nB).toBeUndefined();
+    expect(toFlow(state).nodes.find((n) => n.id === "nB/en")?.data.state).toBeUndefined();
+  });
+
+  test("a wire is styled by its port type and can be removed, a host wire cannot", () => {
+    const { edges } = toFlow(apply(wired));
+    const wire = edges.find((e) => e.target === "nA/ag" && e.targetHandle === "model");
+    expect(wire).toMatchObject({ source: "nB/en", sourceHandle: "llm", className: "wire-llm", deletable: true });
+    expect(wire?.data).toEqual({ machine: "nA", node: "ag", port: "model", ref: { machine: "nB", node: "en", port: "llm" } });
+    expect(edges.find((e) => e.target === "nA/ag" && e.targetHandle === "host")?.deletable).toBe(false);
   });
 });
 

@@ -6,6 +6,7 @@
   --muted: #626a78;
   --accent: #2f6fed;
   --wire-host: #2f6fed;
+  --wire: #7a8494;
   --ok: #1f9d55;
   --warn: #b7791f;
   --off: #9aa1ad;
@@ -24,6 +25,7 @@
     --muted: #9aa1ad;
     --accent: #6c9bff;
     --wire-host: #6c9bff;
+    --wire: #8b94a3;
     --ok: #48bb78;
     --warn: #ecc94b;
     --off: #6b7280;
@@ -142,9 +144,102 @@ body {
   border: 2px solid var(--wire-host);
 }
 
+.react-flow__edge .react-flow__edge-path {
+  stroke: var(--wire);
+  stroke-width: 2;
+}
+
 .react-flow__edge.wire-host .react-flow__edge-path {
   stroke: var(--wire-host);
-  stroke-width: 2;
+}
+
+.react-flow__edge.selected .react-flow__edge-path {
+  stroke: var(--accent);
+  stroke-width: 3;
+}
+
+/* Ports other than host sit in labelled rows; their handles hang on the node's edge. */
+
+.react-flow__handle:not(.port-host) {
+  border-color: var(--wire);
+}
+
+.port-row {
+  position: relative;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.port-row.out {
+  text-align: right;
+}
+
+.port-row .react-flow__handle-left {
+  left: -13px;
+}
+
+.port-row .react-flow__handle-right {
+  right: -13px;
+}
+
+/* Field form */
+
+.fields {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.field {
+  display: grid;
+  grid-template-columns: minmax(60px, auto) 1fr;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.field > span {
+  color: var(--muted);
+}
+
+.field input:not([type="checkbox"]),
+.field select {
+  min-width: 0;
+  width: 100%;
+  padding: 3px 6px;
+  font: inherit;
+  color: inherit;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+.field input[type="checkbox"] {
+  justify-self: start;
+  accent-color: var(--accent);
+}
+
+.field input:focus-visible,
+.field select:focus-visible {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.status {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.status.error {
+  color: var(--danger);
+}
+
+.status.offline-input,
+.status.plugin-missing {
+  color: var(--warn);
 }
 
 /* Meters */

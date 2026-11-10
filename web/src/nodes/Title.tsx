@@ -4,9 +4,11 @@ import { text } from "../i18n";
 /** What a node may ask the canvas to do. */
 export interface Actions {
   rename: (machine: string, node: string, title: string) => void;
+  /** Stores one field; null returns it to its default. */
+  setField: (machine: string, node: string, name: string, value: unknown) => void;
 }
 
-export const ActionsContext = createContext<Actions>({ rename: () => {} });
+export const ActionsContext = createContext<Actions>({ rename: () => {}, setField: () => {} });
 
 interface TitleProps {
   machine: string;

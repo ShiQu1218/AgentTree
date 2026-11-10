@@ -1,7 +1,5 @@
-import { Handle, Position, type NodeProps } from "@xyflow/react";
-import { formatBytes, type FlowNode } from "../graph";
+import { formatBytes, type NodeData } from "../graph";
 import { text } from "../i18n";
-import { Title } from "./Title";
 
 interface MeterProps {
   id: string;
@@ -33,18 +31,15 @@ function usage(used: number | null | undefined, total: number | null | undefined
   return { value: `${formatBytes(used)} / ${formatBytes(total)}`, fraction: used / total };
 }
 
-export function LoadNode({ data }: NodeProps<FlowNode>) {
-  const { machine, node, offline, metrics } = data;
+/** The body of a Load node. */
+export function LoadFace({ data }: { data: NodeData }) {
+  const { metrics } = data;
   return (
-    <div className="node load" data-testid="node-load">
-      <Handle type="target" position={Position.Left} id="host" />
-      <header>
-        <Title machine={machine.id} node={node.id} title={node.title} locked={offline} />
-      </header>
+    <>
       <Meter id="cpu" label={text.cpu} {...percent(metrics?.cpuPercent)} />
       <Meter id="memory" label={text.memory} {...usage(metrics?.memoryUsedBytes, metrics?.memoryTotalBytes)} />
       <Meter id="gpu" label={text.gpu} {...percent(metrics?.gpu?.usagePercent)} />
       <Meter id="vram" label={text.vram} {...usage(metrics?.gpu?.vramUsedBytes, metrics?.gpu?.vramTotalBytes)} />
-    </div>
+    </>
   );
 }
