@@ -3,9 +3,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -13,8 +15,10 @@ import (
 	"runtime"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/ShiQu1218/AgentTree/internal/daemon"
+	"github.com/ShiQu1218/AgentTree/internal/install"
 	"github.com/ShiQu1218/AgentTree/internal/tailnet"
 	"github.com/ShiQu1218/AgentTree/internal/web"
 )
@@ -25,13 +29,17 @@ var version = "dev"
 const (
 	logFile     = "agenttree.log"
 	maxLogBytes = 10 << 20
+	startWait   = 10 * time.Second
 )
 
 const usage = `AgentTree wires your computers, engines and agents together on one canvas.
 
 Usage:
-  agenttree run        run in this terminal
+  agenttree install    install for this user, start at sign-in, open the canvas
+  agenttree uninstall  stop and remove it (your settings are kept)
   agenttree open       open the canvas in your browser
+  agenttree run        run in this terminal
+  agenttree start      run in the background
   agenttree version    print the version
 `
 
@@ -52,6 +60,20 @@ func dispatch(args []string) error {
 		return runDaemon()
 	case "open":
 		return openCanvas()
+	case "start":
+		exe, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		return install.StartDetached(exe)
+	case "install":
+		return installSelf()
+	case "uninstall":
+		if err := install.Uninstall(); err != nil {
+			return err
+		}
+		fmt.Println("AgentTree is removed. Your settings are kept in the data folder.")
+		return nil
 	case "version":
 		fmt.Println(version)
 		return nil
@@ -112,6 +134,46 @@ func canvasURL() (string, error) {
 		return "", fmt.Errorf("AgentTree has not run on this computer yet; start it with \"agenttree run\"")
 	}
 	return fmt.Sprintf("http://127.0.0.1:%d/?token=%s", daemon.DefaultPort, strings.TrimSpace(string(raw))), nil
+}
+
+// installSelf installs this binary, waits for the daemon to answer and opens the canvas.
+func installSelf() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := tailnet.NewCLI().Status(ctx); err != nil {
+		return errors.New("Tailscale is not signed in. Sign in, then run this command again.")
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	installed, err := install.Install(exe)
+	if err != nil {
+		return err
+	}
+	fmt.Println("Installed to", installed)
+	if !waitUntilServing(startWait) {
+		dir, _ := daemon.DefaultDataDir()
+		return fmt.Errorf("AgentTree was installed but is not answering yet; see %s", filepath.Join(dir, logFile))
+	}
+	fmt.Println("AgentTree is running and will start when you sign in.")
+	return openCanvas()
+}
+
+func waitUntilServing(limit time.Duration) bool {
+	client := &http.Client{Timeout: time.Second}
+	deadline := time.Now().Add(limit)
+	for time.Now().Before(deadline) {
+		if url, err := canvasURL(); err == nil {
+			// Any answer from the token exchange means the daemon is up.
+			if res, err := client.Get(url); err == nil {
+				res.Body.Close()
+				return true
+			}
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	return false
 }
 
 func openCanvas() error {
