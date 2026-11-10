@@ -13,6 +13,7 @@ import (
 
 	"github.com/ShiQu1218/AgentTree/internal/event"
 	"github.com/ShiQu1218/AgentTree/internal/graph"
+	"github.com/ShiQu1218/AgentTree/internal/metrics"
 	"github.com/ShiQu1218/AgentTree/internal/store"
 )
 
@@ -237,5 +238,23 @@ func TestUnknownAPIPath(t *testing.T) {
 	status, raw := f.do("GET", "/api/v1/nope", "")
 	if status != 404 || errCode(t, raw) != "not_found" {
 		t.Fatalf("status = %d, body = %s", status, raw)
+	}
+}
+
+type fakeMetrics struct{ ch chan metrics.Snapshot }
+
+func (f fakeMetrics) Subscribe() (<-chan metrics.Snapshot, func()) { return f.ch, func() {} }
+
+func TestEventsMetrics(t *testing.T) {
+	src := fakeMetrics{ch: make(chan metrics.Snapshot, 1)}
+	f := newFixture(t, func(o *Options) { o.Metrics = src })
+	ch := f.stream("/api/v1/local/events")
+	nextEvent(t, ch, "snapshot")
+	cpu := 37.0
+	src.ch <- metrics.Snapshot{CPUPercent: &cpu}
+	var got metrics.Snapshot
+	_ = json.Unmarshal(nextEvent(t, ch, "metrics").Data, &got)
+	if got.CPUPercent == nil || *got.CPUPercent != 37 {
+		t.Fatalf("metrics = %+v", got)
 	}
 }

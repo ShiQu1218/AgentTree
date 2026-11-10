@@ -6,11 +6,14 @@ import (
 
 	"github.com/ShiQu1218/AgentTree/internal/event"
 	"github.com/ShiQu1218/AgentTree/internal/graph"
+	"github.com/ShiQu1218/AgentTree/internal/metrics"
 	"github.com/ShiQu1218/AgentTree/internal/store"
 )
 
-// MetricsSource is added in a later change; nil means no metrics events.
-type MetricsSource interface{}
+// MetricsSource supplies load snapshots; nil means no metrics events.
+type MetricsSource interface {
+	Subscribe() (<-chan metrics.Snapshot, func())
+}
 
 // Peers is added in a later change; nil means this daemon knows no peers.
 type Peers interface{}
@@ -59,10 +62,17 @@ func (s *server) localFeed(ctx context.Context) <-chan event.Event {
 	// Subscribe before the snapshot so no change is lost between the two.
 	changes, cancel := s.o.Store.Subscribe()
 	nodes := s.o.Store.List()
+	// A nil channel never delivers, so the loop below needs no special case.
+	var snapshots <-chan metrics.Snapshot
+	stopMetrics := func() {}
+	if s.o.Metrics != nil {
+		snapshots, stopMetrics = s.o.Metrics.Subscribe()
+	}
 	out := make(chan event.Event)
 	go func() {
 		defer close(out)
 		defer cancel()
+		defer stopMetrics()
 		send := func(e event.Event) bool {
 			select {
 			case out <- e:
@@ -78,6 +88,13 @@ func (s *server) localFeed(ctx context.Context) <-chan event.Event {
 			select {
 			case <-ctx.Done():
 				return
+			case m, ok := <-snapshots:
+				if !ok {
+					return
+				}
+				if !send(event.New("metrics", m)) {
+					return
+				}
 			case c, ok := <-changes:
 				if !ok {
 					return

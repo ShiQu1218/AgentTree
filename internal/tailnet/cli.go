@@ -6,6 +6,8 @@ import (
 	"net/netip"
 	"os/exec"
 	"time"
+
+	"github.com/ShiQu1218/AgentTree/internal/proc"
 )
 
 const cliTimeout = 5 * time.Second
@@ -19,7 +21,7 @@ func (c *cli) run(ctx context.Context, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, cliTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, c.bin, args...)
-	hideWindow(cmd)
+	proc.HideWindow(cmd)
 	return cmd.Output()
 }
 
