@@ -1,0 +1,465 @@
+// Package mesh finds the other AgentTree daemons of the same Tailscale user,
+// relays their events and forwards writes to them.
+package mesh
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/ShiQu1218/AgentTree/internal/auth"
+	"github.com/ShiQu1218/AgentTree/internal/event"
+	"github.com/ShiQu1218/AgentTree/internal/graph"
+	"github.com/ShiQu1218/AgentTree/internal/server"
+	"github.com/ShiQu1218/AgentTree/internal/tailnet"
+)
+
+const (
+	defaultPoll      = 5 * time.Second
+	defaultIdle      = 45 * time.Second
+	probeTimeout     = 2 * time.Second
+	headerTimeout    = 5 * time.Second
+	saveInterval     = time.Second
+	subscriberBuffer = 256
+	maxInfoBytes     = 64 << 10
+)
+
+type Config struct {
+	Source   tailnet.Source
+	Port     int
+	Protocol int
+	CacheDir string
+	Poll     time.Duration                    // default 5s
+	Idle     time.Duration                    // default 45s
+	BaseURL  func(m tailnet.Machine) string   // default "http://<IP>:<Port>"
+	Client   *http.Client                     // default: 2s dial timeout, no overall timeout
+	Log      func(format string, args ...any) // default log.Printf
+}
+
+type peer struct {
+	machine     server.Machine
+	address     tailnet.Machine // where to reach it; set while Tailscale lists it
+	nodes       map[string]graph.Node
+	hasSnapshot bool
+	stop        context.CancelFunc // non-nil while a stream is running
+}
+
+type Mesh struct {
+	cfg Config
+
+	mu        sync.Mutex
+	ctx       context.Context // set by Run
+	peers     map[string]*peer
+	subs      map[chan event.Event]struct{}
+	notPeer   map[string]bool // devices already reported as not running AgentTree
+	dirty     bool
+	lastSaved time.Time
+}
+
+func New(c Config) *Mesh {
+	if c.Poll <= 0 {
+		c.Poll = defaultPoll
+	}
+	if c.Idle <= 0 {
+		c.Idle = defaultIdle
+	}
+	if c.BaseURL == nil {
+		port := c.Port
+		c.BaseURL = func(m tailnet.Machine) string {
+			return fmt.Sprintf("http://%s", net.JoinHostPort(m.IP, fmt.Sprint(port)))
+		}
+	}
+	if c.Client == nil {
+		c.Client = &http.Client{Transport: &http.Transport{
+			Proxy:                 nil, // tailnet addresses must never go through a system proxy
+			DialContext:           (&net.Dialer{Timeout: probeTimeout}).DialContext,
+			ResponseHeaderTimeout: headerTimeout,
+		}}
+	}
+	if c.Log == nil {
+		c.Log = log.Printf
+	}
+	m := &Mesh{cfg: c, peers: map[string]*peer{}, subs: map[chan event.Event]struct{}{}, notPeer: map[string]bool{}}
+	m.loadCache()
+	return m
+}
+
+// Run polls Tailscale until ctx ends, then stops every stream and saves the cache.
+func (m *Mesh) Run(ctx context.Context) {
+	m.mu.Lock()
+	m.ctx = ctx
+	m.mu.Unlock()
+	ticker := time.NewTicker(m.cfg.Poll)
+	defer ticker.Stop()
+	for {
+		m.poll(ctx)
+		m.mu.Lock()
+		if m.dirty && time.Since(m.lastSaved) >= saveInterval {
+			m.saveCache()
+		}
+		m.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			m.mu.Lock()
+			for _, p := range m.peers {
+				m.stopStream(p)
+			}
+			if m.dirty {
+				m.saveCache()
+			}
+			m.mu.Unlock()
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (m *Mesh) poll(ctx context.Context) {
+	st, err := m.cfg.Source.Status(ctx)
+	if ctx.Err() != nil {
+		return
+	}
+	var candidates []tailnet.Machine
+	onTailnet := map[string]bool{} // every device of this user, switched on or not
+	if err == nil {
+		for _, p := range st.Peers {
+			if p.UserID != st.Self.UserID || p.ID == st.Self.ID {
+				continue
+			}
+			onTailnet[p.ID] = true
+			if p.Online && p.IP != "" {
+				candidates = append(candidates, p)
+			}
+		}
+	}
+	found := m.probeAll(ctx, candidates)
+	if ctx.Err() != nil {
+		return
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	changed := false
+	listed := map[string]bool{}
+	for _, c := range candidates {
+		listed[c.ID] = true
+		res := found[c.ID]
+		if res.err != nil {
+			if !m.notPeer[c.ID] {
+				m.notPeer[c.ID] = true
+				m.cfg.Log("mesh: %s (%s) is not answering as an AgentTree peer: %v", c.Name, c.ID, res.err)
+			}
+			continue
+		}
+		delete(m.notPeer, c.ID)
+		p := m.peers[c.ID]
+		if p == nil {
+			p = &peer{}
+			m.peers[c.ID] = p
+		}
+		state := server.StateOnline
+		if res.info.Protocol != m.cfg.Protocol {
+			state = server.StateIncompatible
+		}
+		next := server.Machine{ID: c.ID, Name: c.Name, DNSName: c.DNSName, OS: c.OS, State: state, Version: res.info.Version, Protocol: res.info.Protocol}
+		if p.machine != next {
+			p.machine, changed = next, true
+		}
+		p.address = c
+	}
+	for id := range m.notPeer {
+		if !listed[id] {
+			delete(m.notPeer, id)
+		}
+	}
+	for id, p := range m.peers {
+		if listed[id] && !m.notPeer[id] {
+			continue
+		}
+		m.stopStream(p)
+		switch {
+		case !p.hasSnapshot, err == nil && !onTailnet[id]:
+			// Nothing worth showing, or the device was removed from the tailnet
+			// and would otherwise stay on the canvas forever.
+			delete(m.peers, id)
+			changed = true
+		case p.machine.State != server.StateOffline:
+			p.machine.State, changed = server.StateOffline, true
+		}
+	}
+	if changed {
+		m.dirty = true
+		m.emit(event.New("machines", m.machinesLocked()))
+	}
+	m.ensureStreams()
+}
+
+type probeResult struct {
+	info server.Info
+	err  error
+}
+
+func (m *Mesh) probeAll(ctx context.Context, candidates []tailnet.Machine) map[string]probeResult {
+	results := make(map[string]probeResult, len(candidates))
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for _, c := range candidates {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			info, err := m.probe(ctx, c)
+			mu.Lock()
+			results[c.ID] = probeResult{info: info, err: err}
+			mu.Unlock()
+		}()
+	}
+	wg.Wait()
+	return results
+}
+
+func (m *Mesh) probe(ctx context.Context, c tailnet.Machine) (server.Info, error) {
+	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.cfg.BaseURL(c)+"/api/v1/local/info", nil)
+	if err != nil {
+		return server.Info{}, err
+	}
+	res, err := m.cfg.Client.Do(req)
+	if err != nil {
+		return server.Info{}, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return server.Info{}, fmt.Errorf("status %d", res.StatusCode)
+	}
+	var info server.Info
+	if err := json.NewDecoder(io.LimitReader(res.Body, maxInfoBytes)).Decode(&info); err != nil {
+		return server.Info{}, errors.New("the reply is not AgentTree information")
+	}
+	// The ID check stops another program, or another machine, from being listed under this name.
+	if info.ID != c.ID || info.Protocol <= 0 {
+		return server.Info{}, errors.New("the reply names a different machine")
+	}
+	return info, nil
+}
+
+// ensureStreams keeps one event stream per online peer while a canvas is
+// listening, and none otherwise. The caller holds m.mu.
+func (m *Mesh) ensureStreams() {
+	if m.ctx == nil {
+		return
+	}
+	for id, p := range m.peers {
+		wanted := len(m.subs) > 0 && p.machine.State == server.StateOnline
+		switch {
+		case !wanted:
+			m.stopStream(p)
+		case p.stop == nil:
+			ctx, cancel := context.WithCancel(m.ctx)
+			p.stop = cancel
+			go m.stream(ctx, id, m.cfg.BaseURL(p.address))
+		}
+	}
+}
+
+func (m *Mesh) stopStream(p *peer) {
+	if p.stop != nil {
+		p.stop()
+		p.stop = nil
+	}
+}
+
+func (m *Mesh) stream(ctx context.Context, id, base string) {
+	err := m.readStream(ctx, id, base)
+	if ctx.Err() != nil {
+		return // stopped on purpose
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p := m.peers[id]
+	if p == nil {
+		return
+	}
+	p.stop = nil
+	if p.machine.State == server.StateOnline {
+		// The next poll probes the peer again and reconnects if it answers.
+		p.machine.State = server.StateOffline
+		m.dirty = true
+		m.cfg.Log("mesh: lost the event stream of %s (%s): %v", p.machine.Name, id, err)
+		m.emit(event.New("machines", m.machinesLocked()))
+	}
+}
+
+func (m *Mesh) readStream(ctx context.Context, id, base string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/v1/local/events", nil)
+	if err != nil {
+		return err
+	}
+	res, err := m.cfg.Client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return fmt.Errorf("status %d", res.StatusCode)
+	}
+	return event.Read(res.Body, m.cfg.Idle, func(e event.Event) { m.handle(id, e) })
+}
+
+// handle applies one peer event to the cache and relays it.
+func (m *Mesh) handle(id string, e event.Event) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p := m.peers[id]
+	if p == nil {
+		return
+	}
+	e.Machine = id
+	switch e.Type {
+	case "snapshot":
+		var data struct{ Nodes []graph.Node }
+		if json.Unmarshal(e.Data, &data) != nil {
+			return
+		}
+		p.nodes = make(map[string]graph.Node, len(data.Nodes))
+		for _, n := range data.Nodes {
+			p.nodes[n.ID] = n.Clone()
+		}
+		p.hasSnapshot = true
+		e = snapshotEvent(id, p, false)
+	case "node":
+		var data struct{ Node graph.Node }
+		if json.Unmarshal(e.Data, &data) != nil || data.Node.ID == "" || !p.hasSnapshot {
+			return
+		}
+		p.nodes[data.Node.ID] = data.Node.Clone()
+	case "node.deleted":
+		var data struct{ ID string }
+		if json.Unmarshal(e.Data, &data) != nil || !p.hasSnapshot {
+			return
+		}
+		delete(p.nodes, data.ID)
+	case "metrics":
+		m.emit(e)
+		return
+	default:
+		return
+	}
+	m.dirty = true
+	m.emit(e)
+}
+
+func sortedNodes(nodes map[string]graph.Node) []graph.Node {
+	out := make([]graph.Node, 0, len(nodes))
+	for _, n := range nodes {
+		out = append(out, n.Clone())
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+func snapshotEvent(id string, p *peer, stale bool) event.Event {
+	e := event.New("snapshot", map[string]any{"nodes": sortedNodes(p.nodes), "stale": stale})
+	e.Machine = id
+	return e
+}
+
+// emit delivers to every subscriber without blocking. The caller holds m.mu.
+func (m *Mesh) emit(e event.Event) {
+	for ch := range m.subs {
+		select {
+		case ch <- e:
+		default:
+			// A canvas that cannot keep up is disconnected; it reconnects and starts from a snapshot.
+			delete(m.subs, ch)
+			close(ch)
+		}
+	}
+}
+
+func (m *Mesh) machinesLocked() []server.Machine {
+	list := make([]server.Machine, 0, len(m.peers))
+	for _, p := range m.peers {
+		list = append(list, p.machine)
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
+	return list
+}
+
+// Machines lists the known peers, sorted by ID.
+func (m *Mesh) Machines() []server.Machine {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.machinesLocked()
+}
+
+// Subscribe returns the peer list, the last known nodes of every peer, then live events.
+func (m *Mesh) Subscribe() (<-chan event.Event, func()) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ch := make(chan event.Event, subscriberBuffer)
+	ch <- event.New("machines", m.machinesLocked())
+	ids := make([]string, 0, len(m.peers))
+	for id, p := range m.peers {
+		if p.hasSnapshot {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		if len(ch) == cap(ch)-1 {
+			break // far more peers than a canvas can show; the rest arrive as live snapshots
+		}
+		p := m.peers[id]
+		ch <- snapshotEvent(id, p, p.machine.State != server.StateOnline)
+	}
+	m.subs[ch] = struct{}{}
+	m.ensureStreams()
+	return ch, func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if _, ok := m.subs[ch]; ok {
+			delete(m.subs, ch)
+			close(ch)
+		}
+		m.ensureStreams()
+	}
+}
+
+// Forward returns a handler that sends a request to the peer, if it is online.
+func (m *Mesh) Forward(machine string) (http.Handler, bool) {
+	m.mu.Lock()
+	p := m.peers[machine]
+	if p == nil || p.machine.State != server.StateOnline {
+		m.mu.Unlock()
+		return nil, false
+	}
+	base := m.cfg.BaseURL(p.address)
+	m.mu.Unlock()
+	target, err := url.Parse(base)
+	if err != nil {
+		return nil, false
+	}
+	return &httputil.ReverseProxy{
+		Transport:     m.cfg.Client.Transport,
+		FlushInterval: -1,
+		Rewrite: func(r *httputil.ProxyRequest) {
+			r.SetURL(target)
+			r.Out.Host = target.Host
+		},
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+			m.cfg.Log("mesh: forward to %s: %v", machine, err)
+			auth.Error(w, http.StatusBadGateway, "offline", "That computer is offline.")
+		},
+	}, true
+}

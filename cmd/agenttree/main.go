@@ -1,0 +1,197 @@
+// Command agenttree runs the AgentTree daemon and manages its installation.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/ShiQu1218/AgentTree/internal/daemon"
+	"github.com/ShiQu1218/AgentTree/internal/install"
+	"github.com/ShiQu1218/AgentTree/internal/tailnet"
+	"github.com/ShiQu1218/AgentTree/internal/web"
+)
+
+// version is set at build time with -ldflags "-X main.version=...".
+var version = "dev"
+
+const (
+	logFile     = "agenttree.log"
+	maxLogBytes = 10 << 20
+	startWait   = 10 * time.Second
+)
+
+const usage = `AgentTree wires your computers, engines and agents together on one canvas.
+
+Usage:
+  agenttree install    install for this user, start at sign-in, open the canvas
+  agenttree uninstall  stop and remove it (your settings are kept)
+  agenttree open       open the canvas in your browser
+  agenttree run        run in this terminal
+  agenttree start      run in the background
+  agenttree version    print the version
+`
+
+func main() {
+	if err := dispatch(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, "agenttree:", err)
+		os.Exit(1)
+	}
+}
+
+func dispatch(args []string) error {
+	if len(args) != 1 {
+		fmt.Fprint(os.Stderr, usage)
+		return fmt.Errorf("expected one command")
+	}
+	switch args[0] {
+	case "run":
+		return runDaemon()
+	case "open":
+		return openCanvas()
+	case "start":
+		exe, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		return install.StartDetached(exe)
+	case "install":
+		return installSelf()
+	case "uninstall":
+		if err := install.Uninstall(); err != nil {
+			return err
+		}
+		fmt.Println("AgentTree is removed. Your settings are kept in the data folder.")
+		return nil
+	case "version":
+		fmt.Println(version)
+		return nil
+	default:
+		fmt.Fprint(os.Stderr, usage)
+		return fmt.Errorf("unknown command %q", args[0])
+	}
+}
+
+func runDaemon() error {
+	dir, err := daemon.DefaultDataDir()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("create data folder: %w", err)
+	}
+	logs, err := openLog(filepath.Join(dir, logFile))
+	if err != nil {
+		return err
+	}
+	defer logs.Close()
+	// The file comes first: with no console, writing to stderr fails and must not lose the line.
+	log.SetOutput(io.MultiWriter(logs, os.Stderr))
+	log.Printf("agenttree %s starting", version)
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return daemon.Run(ctx, daemon.Options{
+		DataDir: dir,
+		Source:  tailnet.NewCLI(),
+		Web:     web.FS(),
+		Version: version,
+		Ready:   func(url string) { log.Printf("serving on %s; run \"agenttree open\" to open the canvas", url) },
+	})
+}
+
+// openLog appends to the log, starting it over once it grows past the limit.
+func openLog(path string) (*os.File, error) {
+	flags := os.O_CREATE | os.O_WRONLY | os.O_APPEND
+	if info, err := os.Stat(path); err == nil && info.Size() > maxLogBytes {
+		flags = os.O_CREATE | os.O_WRONLY | os.O_TRUNC
+	}
+	f, err := os.OpenFile(path, flags, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open log: %w", err)
+	}
+	return f, nil
+}
+
+func canvasURL() (string, error) {
+	dir, err := daemon.DefaultDataDir()
+	if err != nil {
+		return "", err
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "token"))
+	if err != nil {
+		return "", fmt.Errorf("AgentTree has not run on this computer yet; start it with \"agenttree run\"")
+	}
+	return fmt.Sprintf("http://127.0.0.1:%d/?token=%s", daemon.DefaultPort, strings.TrimSpace(string(raw))), nil
+}
+
+// installSelf installs this binary, waits for the daemon to answer and opens the canvas.
+func installSelf() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := tailnet.NewCLI().Status(ctx); err != nil {
+		return errors.New("Tailscale is not signed in. Sign in, then run this command again.")
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	installed, err := install.Install(exe)
+	if err != nil {
+		return err
+	}
+	fmt.Println("Installed to", installed)
+	if !waitUntilServing(startWait) {
+		dir, _ := daemon.DefaultDataDir()
+		return fmt.Errorf("AgentTree was installed but is not answering yet; see %s", filepath.Join(dir, logFile))
+	}
+	fmt.Println("AgentTree is running and will start when you sign in.")
+	return openCanvas()
+}
+
+func waitUntilServing(limit time.Duration) bool {
+	client := &http.Client{Timeout: time.Second}
+	deadline := time.Now().Add(limit)
+	for time.Now().Before(deadline) {
+		if url, err := canvasURL(); err == nil {
+			// Any answer from the token exchange means the daemon is up.
+			if res, err := client.Get(url); err == nil {
+				res.Body.Close()
+				return true
+			}
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	return false
+}
+
+func openCanvas() error {
+	url, err := canvasURL()
+	if err != nil {
+		return err
+	}
+	var cmd *exec.Cmd
+	if runtime.GOOS == "windows" {
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
+	} else {
+		cmd = exec.Command("xdg-open", url)
+	}
+	if err := cmd.Start(); err != nil {
+		// A headless machine has no browser; the address is still useful over SSH forwarding.
+		fmt.Println("Open this address in a browser on this computer:")
+		fmt.Println(url)
+		return nil
+	}
+	return nil
+}

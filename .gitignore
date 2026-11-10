@@ -4,3 +4,5 @@
 /web/playwright-report/
 *.exe
 /.superpowers/
+/internal/web/dist/*
+!/internal/web/dist/.keep

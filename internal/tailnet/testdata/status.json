@@ -1,0 +1,41 @@
+{
+  "BackendState": "Running",
+  "Self": {
+    "ID": "nSELF",
+    "UserID": 7,
+    "HostName": "alpha",
+    "DNSName": "alpha.example.ts.net.",
+    "OS": "windows",
+    "TailscaleIPs": ["100.64.0.1", "fd7a::1"],
+    "Online": true
+  },
+  "Peer": {
+    "nodekey:bbb": {
+      "ID": "nB",
+      "UserID": 7,
+      "HostName": "beta",
+      "DNSName": "beta.example.ts.net.",
+      "OS": "linux",
+      "TailscaleIPs": ["100.64.0.2", "fd7a::2"],
+      "Online": true
+    },
+    "nodekey:aaa": {
+      "ID": "nA",
+      "UserID": 7,
+      "HostName": "gamma",
+      "DNSName": "gamma.example.ts.net.",
+      "OS": "linux",
+      "TailscaleIPs": ["100.64.0.3"],
+      "Online": false
+    },
+    "nodekey:xxx": {
+      "ID": "nX",
+      "UserID": 9,
+      "HostName": "other",
+      "DNSName": "other.example.ts.net.",
+      "OS": "windows",
+      "TailscaleIPs": ["100.64.0.9"],
+      "Online": true
+    }
+  }
+}

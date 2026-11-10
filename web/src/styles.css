@@ -1,0 +1,262 @@
+:root {
+  --bg: #f5f6f8;
+  --surface: #ffffff;
+  --border: #d5d9e0;
+  --text: #1a1d23;
+  --muted: #626a78;
+  --accent: #2f6fed;
+  --wire-host: #2f6fed;
+  --ok: #1f9d55;
+  --warn: #b7791f;
+  --off: #9aa1ad;
+  --danger: #c53030;
+  --track: #e6e9ee;
+  --shadow: 0 1px 2px rgb(0 0 0 / 8%), 0 4px 12px rgb(0 0 0 / 6%);
+  --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14161a;
+    --surface: #1e2127;
+    --border: #353a44;
+    --text: #e8eaee;
+    --muted: #9aa1ad;
+    --accent: #6c9bff;
+    --wire-host: #6c9bff;
+    --ok: #48bb78;
+    --warn: #ecc94b;
+    --off: #6b7280;
+    --danger: #fc8181;
+    --track: #2c3039;
+    --shadow: 0 1px 2px rgb(0 0 0 / 40%), 0 4px 12px rgb(0 0 0 / 30%);
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.4 system-ui, "Segoe UI", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+}
+
+.react-flow {
+  --xy-background-color: var(--bg);
+}
+
+.mono {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Nodes */
+
+.node {
+  min-width: 210px;
+  max-width: 280px;
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+}
+
+.react-flow__node.selected .node {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent), var(--shadow);
+}
+
+.react-flow__node.offline .node {
+  opacity: 0.55;
+  border-style: dashed;
+}
+
+.node header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.title,
+.title-input {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.title-input {
+  padding: 1px 4px;
+  font: inherit;
+  color: inherit;
+  background: var(--bg);
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+}
+
+.sub {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.notice {
+  margin: 6px 0 0;
+  color: var(--warn);
+  font-size: 12px;
+}
+
+.dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--off);
+}
+
+.dot.online {
+  background: var(--ok);
+}
+
+.dot.incompatible {
+  background: var(--warn);
+}
+
+.react-flow__handle {
+  width: 12px;
+  height: 12px;
+  background: var(--surface);
+  border: 2px solid var(--wire-host);
+}
+
+.react-flow__edge.wire-host .react-flow__edge-path {
+  stroke: var(--wire-host);
+  stroke-width: 2;
+}
+
+/* Meters */
+
+.meter {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 8px;
+  margin-top: 8px;
+  font-size: 12px;
+}
+
+.meter-label {
+  color: var(--muted);
+}
+
+.meter-value {
+  text-align: right;
+}
+
+.meter-value.missing {
+  color: var(--muted);
+}
+
+.meter-track {
+  grid-column: 1 / -1;
+  height: 4px;
+  overflow: hidden;
+  background: var(--track);
+  border-radius: 2px;
+}
+
+.meter-fill {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.4s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .meter-fill {
+    transition: none;
+  }
+}
+
+/* Overlays */
+
+.empty {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.bar {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(100vw - 32px);
+  margin: 0;
+  padding: 8px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  transform: translateX(-50%);
+}
+
+.bar.error {
+  top: 56px;
+  border-color: var(--danger);
+}
+
+.bar button,
+.menu button {
+  padding: 4px 10px;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.menu {
+  position: fixed;
+  z-index: 10;
+  min-width: 140px;
+  padding: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+}
+
+.menu button {
+  width: 100%;
+  text-align: left;
+  border-color: transparent;
+}
+
+.menu button:hover,
+.menu button:focus-visible,
+.bar button:hover,
+.bar button:focus-visible {
+  background: var(--track);
+  outline: none;
+}

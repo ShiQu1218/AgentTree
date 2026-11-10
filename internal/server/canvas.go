@@ -1,0 +1,138 @@
+package server
+
+import (
+	"context"
+	"net/http"
+	"regexp"
+
+	"github.com/ShiQu1218/AgentTree/internal/auth"
+	"github.com/ShiQu1218/AgentTree/internal/event"
+)
+
+const (
+	StateOnline       = "online"
+	StateOffline      = "offline"
+	StateIncompatible = "incompatible"
+)
+
+// Machine is one computer as the canvas sees it.
+type Machine struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	DNSName  string `json:"dnsName"`
+	OS       string `json:"os"`
+	State    string `json:"state"`
+	Self     bool   `json:"self"`
+	Version  string `json:"version"`
+	Protocol int    `json:"protocol"`
+}
+
+// Peers is the other daemons of the same Tailscale user; nil means none are known.
+type Peers interface {
+	Machines() []Machine                         // sorted by ID, never including this machine
+	Subscribe() (<-chan event.Event, func())     // peer events with Machine set
+	Forward(machine string) (http.Handler, bool) // false unless that peer is online
+}
+
+var nodeIDPattern = regexp.MustCompile(`^[a-z0-9]{1,64}$`)
+
+func (s *server) canvasRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/v1/machines", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, http.StatusOK, s.machines()) })
+	mux.HandleFunc("GET /api/v1/events", s.canvasEvents)
+	mux.HandleFunc("GET /api/v1/m/{machine}/nodes", s.onMachine(s.listNodes))
+	mux.HandleFunc("POST /api/v1/m/{machine}/nodes", s.onMachine(s.createNode))
+	mux.HandleFunc("PATCH /api/v1/m/{machine}/nodes/{id}", s.onMachine(s.patchNode))
+	mux.HandleFunc("DELETE /api/v1/m/{machine}/nodes/{id}", s.onMachine(s.deleteNode))
+}
+
+func (s *server) machines() []Machine {
+	info := s.o.Info()
+	list := []Machine{{ID: info.ID, Name: info.Name, DNSName: info.DNSName, OS: info.OS, State: StateOnline, Self: true, Version: info.Version, Protocol: info.Protocol}}
+	if s.o.Peers != nil {
+		list = append(list, s.o.Peers.Machines()...)
+	}
+	return list
+}
+
+// onMachine runs local for this machine and forwards to the owner otherwise.
+func (s *server) onMachine(local http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		if id != "" && !nodeIDPattern.MatchString(id) {
+			auth.Error(w, http.StatusBadRequest, "invalid", "The node ID is not valid.")
+			return
+		}
+		machine := r.PathValue("machine")
+		if machine == s.o.Info().ID {
+			local(w, r)
+			return
+		}
+		if s.o.Peers != nil {
+			if forward, ok := s.o.Peers.Forward(machine); ok {
+				out := r.Clone(r.Context())
+				out.URL.Path = "/api/v1/local/nodes"
+				if id != "" {
+					out.URL.Path += "/" + id
+				}
+				out.URL.RawPath = ""
+				// The peer trusts this daemon by its Tailscale identity. The browser's
+				// credentials for this daemon are not the peer's business.
+				for _, h := range []string{"Origin", "Cookie", "Authorization", "Sec-Fetch-Site"} {
+					out.Header.Del(h)
+				}
+				forward.ServeHTTP(w, out)
+				return
+			}
+		}
+		auth.Error(w, http.StatusBadGateway, "offline", "That computer is offline.")
+	}
+}
+
+// canvasEvents merges this machine's events with every peer's.
+func (s *server) canvasEvents(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	self := s.o.Info().ID
+
+	var peers <-chan event.Event
+	if s.o.Peers != nil {
+		ch, stop := s.o.Peers.Subscribe()
+		defer stop()
+		peers = ch
+	}
+	local := s.localFeed(ctx)
+
+	out := make(chan event.Event)
+	go func() {
+		defer close(out)
+		send := func(e event.Event) bool {
+			select {
+			case out <- e:
+				return true
+			case <-ctx.Done():
+				return false
+			}
+		}
+		if !send(event.New("machines", s.machines())) {
+			return
+		}
+		for {
+			var e event.Event
+			var ok bool
+			select {
+			case <-ctx.Done():
+				return
+			case e, ok = <-local:
+				e.Machine = self
+			case e, ok = <-peers:
+				if e.Type == "machines" {
+					e = event.New("machines", s.machines())
+				}
+			}
+			if !ok || !send(e) {
+				return
+			}
+		}
+	}()
+	s.serveEvents(w, r, out, nil)
+}
