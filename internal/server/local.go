@@ -15,9 +15,6 @@ type MetricsSource interface {
 	Subscribe() (<-chan metrics.Snapshot, func())
 }
 
-// Peers is added in a later change; nil means this daemon knows no peers.
-type Peers interface{}
-
 func (s *server) listNodes(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, s.o.Store.List())
 }

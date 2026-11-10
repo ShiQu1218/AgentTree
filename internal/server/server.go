@@ -55,6 +55,7 @@ func New(o Options) http.Handler {
 	mux.HandleFunc("PATCH /api/v1/local/nodes/{id}", s.patchNode)
 	mux.HandleFunc("DELETE /api/v1/local/nodes/{id}", s.deleteNode)
 	mux.HandleFunc("GET /api/v1/local/events", s.localEvents)
+	s.canvasRoutes(mux)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		auth.Error(w, http.StatusNotFound, "not_found", "No such API route.")
 	})
