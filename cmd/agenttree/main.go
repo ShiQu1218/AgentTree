@@ -107,7 +107,8 @@ func runDaemon() error {
 		Source:  tailnet.NewCLI(),
 		Web:     web.FS(),
 		Version: version,
-		Ready:   func(url string) { log.Printf("serving on %s; run \"agenttree open\" to open the canvas", url) },
+		Setup:   setup,
+		Ready:  func(url string) { log.Printf("serving on %s; run \"agenttree open\" to open the canvas", url) },
 	})
 }
 
