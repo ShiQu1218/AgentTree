@@ -441,3 +441,13 @@ test("an expired token explains how to reopen the canvas", async ({ page }) => {
  await page.evaluate(() => (window as unknown as {__drop: () => void}).__drop());
  await expect(page.getByRole("status")).toContainText("agenttree open");
 });
+
+
+test("a mismatched remote offer shows the engine's wire type error", async ({ page }) => {
+ await open(page, plugins({model: [wire]}, [...builtins, {...engineType, outputs: [{name: "llm", type: "status"}]}]));
+ await expect(page.locator('[data-id="nA/ag"]')).toBeVisible();
+ await emit(page, {type: "state", machine: "nA", data: {id: "ag", state: {outputs: {}, status: {
+  state: "error", message: 'Input "model" takes llm wires, but it is wired to a status port.'
+ }}}});
+ await expect(page.locator('[data-id="nA/ag"]').getByTestId("node-status")).toContainText("takes llm wires");
+});
