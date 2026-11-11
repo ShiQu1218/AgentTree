@@ -8,14 +8,18 @@ import (
 	"github.com/ShiQu1218/AgentTree/internal/plugin"
 )
 
-type providers struct{ host *plugin.Host }
+type providers struct {
+	host     *plugin.Host
+	backends *plugin.Backends
+}
 
 // setup registers every node type provider with the daemon core. Each
 // provider (plugin host, terminal sessions, access, screen) adds one call
 // here. A provider that fails stops the daemon from starting, so a provider
 // should log and carry on when only one of its node types is broken.
 func (p *providers) setup(ctx context.Context, c daemon.Core) error {
-	p.host = plugin.NewHost(c.Registry, c.DataDir, map[string]plugin.Kind{})
+	p.backends = plugin.NewBackends(ctx, c.Engine)
+	p.host = plugin.NewHost(c.Registry, c.DataDir, map[string]plugin.Kind{"backend": p.backends})
 	for _, err := range p.host.LoadAll() {
 		log.Printf("plugin: %v", err)
 	}
@@ -23,3 +27,5 @@ func (p *providers) setup(ctx context.Context, c daemon.Core) error {
 }
 
 func (p *providers) plugins() []plugin.Info { return p.host.Plugins() }
+
+func (p *providers) nodeLog(id string) []string { return p.backends.Logs.Lines(id) }

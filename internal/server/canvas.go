@@ -43,6 +43,7 @@ func (s *server) canvasRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/events", s.canvasEvents)
 	mux.HandleFunc("GET /api/v1/m/{machine}/plugins", s.onMachine(s.listPlugins))
 	mux.HandleFunc("GET /api/v1/m/{machine}/nodes", s.onMachine(s.listNodes))
+	mux.HandleFunc("GET /api/v1/m/{machine}/nodes/{id}/log", s.onMachine(s.nodeLog))
 	mux.HandleFunc("POST /api/v1/m/{machine}/nodes", s.onMachine(s.createNode))
 	mux.HandleFunc("PATCH /api/v1/m/{machine}/nodes/{id}", s.onMachine(s.patchNode))
 	mux.HandleFunc("DELETE /api/v1/m/{machine}/nodes/{id}", s.onMachine(s.deleteNode))
@@ -85,6 +86,9 @@ func (s *server) onMachine(local http.HandlerFunc) http.HandlerFunc {
 				}
 				if action := r.PathValue("action"); action != "" {
 					out.URL.Path += "/call/" + url.PathEscape(action)
+				}
+				if strings.HasSuffix(r.Pattern, "/log") {
+					out.URL.Path += "/log"
 				}
 				out.URL.RawPath = ""
 				// The peer trusts this daemon by its Tailscale identity. The browser's

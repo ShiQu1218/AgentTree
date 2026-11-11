@@ -51,6 +51,7 @@ type Options struct {
 	// engines, terminals) register their types here. ctx ends when the daemon stops.
 	Setup   func(ctx context.Context, c Core) error
 	Plugins func() []plugin.Info // plugin inventory supplied by Setup's provider
+	NodeLog func(string) []string
 }
 
 // Core is what node type providers build on.
@@ -129,6 +130,7 @@ func Run(ctx context.Context, o Options) error {
 		Web:     o.Web,
 		Ping:    o.Ping,
 		Plugins: o.Plugins,
+		NodeLog: o.NodeLog,
 	})
 
 	listener, err := net.Listen("tcp", o.LoopbackAddr)

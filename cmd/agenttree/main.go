@@ -103,6 +103,11 @@ func runDaemon() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	p := &providers{}
+	defer func() {
+		if p.host != nil {
+			_ = p.host.Close()
+		}
+	}()
 	return daemon.Run(ctx, daemon.Options{
 		DataDir: dir,
 		Source:  tailnet.NewCLI(),
@@ -110,6 +115,7 @@ func runDaemon() error {
 		Version: version,
 		Setup:   p.setup,
 		Plugins: p.plugins,
+		NodeLog: p.nodeLog,
 		Ready:   func(url string) { log.Printf("serving on %s; run \"agenttree open\" to open the canvas", url) },
 	})
 }

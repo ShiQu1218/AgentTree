@@ -132,10 +132,23 @@ func (h *Host) unregister(plugin, name string) {
 func (h *Host) Remove(name string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if backends, ok := h.kinds["backend"].(*Backends); ok {
+		backends.remove(filepath.Join(h.dir, name))
+	}
 	for _, typ := range h.plugins[name].Types {
 		h.unregister(name, typ)
 	}
 	delete(h.plugins, name)
+}
+
+// Close stops backend runtimes and waits for their readers and processes.
+func (h *Host) Close() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if backends, ok := h.kinds["backend"].(*Backends); ok {
+		return backends.Close()
+	}
+	return nil
 }
 
 func (h *Host) Plugins() []Info {
