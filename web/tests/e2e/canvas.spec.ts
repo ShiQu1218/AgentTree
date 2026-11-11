@@ -559,3 +559,21 @@ test("reconnection takes precedence over the Tailscale notice", async ({ page })
  await expect(page.getByTestId("tailnet-bar")).toHaveCount(0);
  await expect(page.getByRole("status")).toContainText("Reconnecting");
 });
+
+
+for (const [widget, draft, value] of [["number", "12", 12], ["toggle", "true", true]] as const) {
+ test(`secret ${widget} fields preserve their value type and clear the draft`, async ({page}) => {
+  const events = plugins();
+  const data = events[2].data as {types: unknown[]};
+  data.types = [...builtins, {...engineType, fields: [{name: "key", widget, secret: true}]}];
+  const seen = writes(page);
+  await echoPatch(page, "**/api/v1/m/nB/nodes/en", {...hosted("nB", "en", "test.engine", 340, 260), fields: {key: ""}, secretSet: ["key"]});
+  await open(page, events);
+  const input = page.getByRole("textbox", {name: "key"});
+  await input.fill(draft);
+  await input.press("Enter");
+  await expect.poll(() => seen.length).toBe(1);
+  expect(seen[0].postDataJSON()).toEqual({fields: {key: value}});
+  await expect(input).toHaveValue("");
+ });
+}

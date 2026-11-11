@@ -31,9 +31,14 @@ function Box({ field, value, disabled, commit, secretSet }: WidgetProps) {
   const save = () => {
     if (draft === shown) return;
     if (draft === "") commit(null);
-    else if (!numeric) { commit(draft); if (field.secret) setDraft(""); }
+    else if (field.widget === "toggle") {
+      if (draft !== "true" && draft !== "false") { setDraft(shown); return; }
+      commit(draft === "true");
+    }
+    else if (!numeric) commit(draft);
     else if (Number.isFinite(Number(draft))) commit(Number(draft));
-    else setDraft(shown);
+    else { setDraft(shown); return; }
+    if (field.secret) setDraft("");
   };
   return (
     <input
