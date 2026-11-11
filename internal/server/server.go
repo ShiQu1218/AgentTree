@@ -2,6 +2,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -45,20 +46,22 @@ type TailnetStatus struct {
 }
 
 type Options struct {
-	Tailnet  func() TailnetStatus // nil: no availability events
-	Store    *store.Store
-	Types    TypeSource // nil: the built-in types
-	Engine   Resolver   // nil: nodes have no state and no actions
-	Info     func() Info
-	Metrics  MetricsSource
-	Peers    Peers
-	Web      fs.FS
-	Ping     time.Duration         // default 15s
-	Plugins  func() []plugin.Info  // nil: no plugins installed
-	NodeLog  func(string) []string // nil: no log lines
-	Screen   *screen.Manager
-	Sessions *session.Manager // nil: no terminal sessions
-	DataDir  string           // plugin assets; empty disables UI serving
+	Tailnet         func() TailnetStatus // nil: no availability events
+	Store           *store.Store
+	Types           TypeSource // nil: the built-in types
+	Engine          Resolver   // nil: nodes have no state and no actions
+	Info            func() Info
+	Metrics         MetricsSource
+	Peers           Peers
+	Web             fs.FS
+	Ping            time.Duration         // default 15s
+	Plugins         func() []plugin.Info  // nil: no plugins installed
+	NodeLog         func(string) []string // nil: no log lines
+	Screen          *screen.Manager
+	Sessions        *session.Manager // nil: no terminal sessions
+	DataDir         string           // plugin assets; empty disables UI serving
+	InstallPlugin   func(context.Context, string, string, bool) (plugin.Info, error)
+	UninstallPlugin func(string) error
 }
 
 type server struct{ o Options }
@@ -83,6 +86,8 @@ func New(o Options) http.Handler {
 	mux.HandleFunc("GET /api/v1/local/nodes/{id}/log", s.nodeLog)
 	mux.HandleFunc("GET /api/v1/local/plugins", s.listPlugins)
 	mux.HandleFunc("GET /api/v1/local/plugins/{plugin}/ui/{path...}", s.pluginUI)
+	mux.HandleFunc("POST /api/v1/local/plugins", s.installPlugin)
+	mux.HandleFunc("DELETE /api/v1/local/plugins/{name}", s.uninstallPlugin)
 	mux.HandleFunc("POST /api/v1/local/nodes", s.createNode)
 	mux.HandleFunc("PATCH /api/v1/local/nodes/{id}", s.patchNode)
 	mux.HandleFunc("DELETE /api/v1/local/nodes/{id}", s.deleteNode)

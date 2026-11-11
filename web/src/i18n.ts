@@ -53,6 +53,21 @@ const en = {
   terminalNotStarted: "Not started",
   terminalExited: "Exited ({code})",
   terminalLeaveHint: "Press Ctrl+Shift+F6 to leave the terminal.",
+  plugins: "Plugins",
+  installPlugin: "Install",
+  updatePlugin: "Update",
+  uninstallPlugin: "Uninstall",
+  installAllPlugins: "Install on all computers",
+  confirmInstall: "Confirm install",
+  pluginWarning: "This plugin runs third-party code with your rights on the computers listed below. Only install code you trust.",
+  pluginURL: "Git URL",
+  pluginCommit: "Commit",
+  pluginLatest: "Latest commit (resolved by the first install)",
+  pluginComputers: "Computers",
+  pluginSourceMissing: "No recorded installation source is available.",
+  pluginInstalled: "Installed",
+  pluginInstalling: "Installing…",
+  pluginInstallSkipped: "Skipped because the first computer could not resolve a commit.",
 };
 
 export type Text = typeof en;
@@ -112,6 +127,21 @@ const zhTW: Text = {
   terminalNotStarted: "尚未啟動",
   terminalExited: "已結束（{code}）",
   terminalLeaveHint: "按 Ctrl+Shift+F6 離開終端機。",
+  plugins: "插件",
+  installPlugin: "安裝",
+  updatePlugin: "更新",
+  uninstallPlugin: "解除安裝",
+  installAllPlugins: "安裝到所有電腦",
+  confirmInstall: "確認安裝",
+  pluginWarning: "這個插件會在下列電腦上，以你的權限執行第三方程式碼。請只安裝你信任的程式碼。",
+  pluginURL: "Git 網址",
+  pluginCommit: "提交雜湊",
+  pluginLatest: "最新提交（由首次安裝解析）",
+  pluginComputers: "電腦",
+  pluginSourceMissing: "沒有可用的安裝來源紀錄。",
+  pluginInstalled: "已安裝",
+  pluginInstalling: "安裝中…",
+  pluginInstallSkipped: "首次安裝無法解析提交，因此略過這台電腦。",
 };
 
 /** The interface text for the browser's language. */

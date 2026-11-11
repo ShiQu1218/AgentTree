@@ -544,7 +544,7 @@ func (m *Mesh) Forward(machine string) (http.Handler, bool) {
 	if err != nil {
 		return nil, false
 	}
-	return &httputil.ReverseProxy{
+	proxy := &httputil.ReverseProxy{
 		Transport:     m.forwardTransport,
 		FlushInterval: -1,
 		Rewrite: func(r *httputil.ProxyRequest) {
@@ -555,5 +555,20 @@ func (m *Mesh) Forward(machine string) (http.Handler, bool) {
 			m.cfg.Log("mesh: forward to %s: %v", machine, err)
 			auth.Error(w, http.StatusBadGateway, "offline", "That computer is offline.")
 		},
-	}, true
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Git installation may take two minutes before response headers are ready.
+		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/local/plugins" {
+			if transport, ok := proxy.Transport.(*http.Transport); ok {
+				transport = transport.Clone()
+				transport.ResponseHeaderTimeout = 2*time.Minute + headerTimeout
+				defer transport.CloseIdleConnections()
+				installProxy := *proxy
+				installProxy.Transport = transport
+				installProxy.ServeHTTP(w, r)
+				return
+			}
+		}
+		proxy.ServeHTTP(w, r)
+	}), true
 }

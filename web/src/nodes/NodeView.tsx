@@ -10,6 +10,7 @@ import { NodeLog } from "./NodeLog";
 import { ScreenFace } from "./ScreenNode";
 import { TerminalFace } from "./TerminalNode";
 import { PluginFrame } from "./PluginFrame";
+import { PluginsContext } from "../Plugins";
 
 /**
  * Bodies for node types that are not a plain form. A type picks one with its
@@ -44,6 +45,7 @@ function Status({ data }: { data: NodeData }) {
 
 /** Every node on the canvas: ports from its type, then its face or its field form. */
 export function NodeView({ data, selected }: NodeProps<FlowNode>) {
+  const plugins = useContext(PluginsContext);
   const { machine, node, offline, type } = data;
   const { addFromOutput } = useContext(ActionsContext);
   const addKey = (event: KeyboardEvent, port: string) => {
@@ -88,6 +90,9 @@ export function NodeView({ data, selected }: NodeProps<FlowNode>) {
       {Face ? <Face key={`${machine.id}/${node.id}/${type?.plugin ?? ""}`} data={data} /> : type && <Fields data={data} />}
       <Status data={data} />
       {(data.state?.status.state === "error" || data.state?.status.state === "starting") && <NodeLog data={data} />}
+      {!offline && (!type || data.state?.status.state === "plugin-missing") && plugins.canInstall(node.type) && (
+        <button type="button" className="nodrag" onKeyDown={(e) => e.stopPropagation()} onClick={() => plugins.installMissing(machine.id, node.type)}>{text.installPlugin}</button>
+      )}
       {hostOut && <Handle type="source" position={Position.Right} id={hostOut.name} className="port-host" title={text.addMenu} tabIndex={offline ? -1 : 0} role="button" aria-label={text.addMenu} onKeyDown={(e) => addKey(e, hostOut.name)} />}
     </div>
   );

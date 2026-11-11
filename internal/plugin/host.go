@@ -2,11 +2,13 @@ package plugin
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/ShiQu1218/AgentTree/internal/resolve"
@@ -22,6 +24,7 @@ type Info struct {
 	Version string   `json:"version"`
 	Types   []string `json:"types"`
 	Error   string   `json:"error,omitempty"`
+	Source  *Source  `json:"source,omitempty"`
 }
 
 type Host struct {
@@ -46,7 +49,7 @@ func (h *Host) LoadAll() []error {
 	}
 	var errs []error
 	for _, e := range entries {
-		if e.IsDir() {
+		if e.IsDir() && !strings.HasPrefix(e.Name(), ".tmp-") {
 			if err := h.Reload(e.Name()); err != nil {
 				errs = append(errs, err)
 			}
@@ -59,12 +62,22 @@ func (h *Host) LoadAll() []error {
 func (h *Host) Reload(name string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	return h.reload(name)
+}
+
+func (h *Host) reload(name string) error {
 	if !filepath.IsLocal(name) || filepath.Base(name) != name || name == "." {
 		return fmt.Errorf("plugin name %q is not valid", name)
 	}
 	dir := filepath.Join(h.dir, name)
 	m, err := Load(dir)
 	info := Info{Name: name, Version: m.Version, Types: []string{}}
+	if raw, readErr := os.ReadFile(filepath.Join(dir, ".agenttree-source.json")); readErr == nil {
+		var source Source
+		if json.Unmarshal(raw, &source) == nil {
+			info.Source = &source
+		}
+	}
 	var runtimes []resolve.Runtime
 	if err == nil {
 		for _, n := range m.Nodes {
@@ -157,6 +170,10 @@ func (h *Host) Plugins() []Info {
 	list := make([]Info, 0, len(h.plugins))
 	for _, info := range h.plugins {
 		info.Types = append([]string{}, info.Types...)
+		if info.Source != nil {
+			source := *info.Source
+			info.Source = &source
+		}
 		list = append(list, info)
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })

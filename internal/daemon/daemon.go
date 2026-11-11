@@ -54,10 +54,12 @@ type Options struct {
 	Ready        func(loopbackURL string)
 	// Setup runs once before the daemon serves. Node type providers (plugins,
 	// engines, terminals) register their types here. ctx ends when the daemon stops.
-	Setup     func(ctx context.Context, c Core) error
-	Plugins   func() []plugin.Info // plugin inventory supplied by Setup's provider
-	NodeLog   func(string) []string
-	TestShell bool // tests only: register test.shell; never exposed by the CLI
+	Setup           func(ctx context.Context, c Core) error
+	Plugins         func() []plugin.Info // plugin inventory supplied by Setup's provider
+	NodeLog         func(string) []string
+	TestShell       bool // tests only: register test.shell; never exposed by the CLI
+	InstallPlugin   func(context.Context, string, string, bool) (plugin.Info, error)
+	UninstallPlugin func(string) error
 }
 
 // Core is what node type providers build on.
@@ -213,18 +215,20 @@ func Run(ctx context.Context, o Options) error {
 			}
 			return server.TailnetStatus{Available: true}
 		},
-		Types:    registry,
-		Engine:   engine,
-		Info:     d.info,
-		Metrics:  metrics.NewBroker(metrics.Collect, metricsInterval),
-		Peers:    peers,
-		Web:      o.Web,
-		Ping:     o.Ping,
-		Plugins:  o.Plugins,
-		NodeLog:  o.NodeLog,
-		Screen:   screens,
-		Sessions: sessions,
-		DataDir:  o.DataDir,
+		Types:           registry,
+		Engine:          engine,
+		Info:            d.info,
+		Metrics:         metrics.NewBroker(metrics.Collect, metricsInterval),
+		Peers:           peers,
+		Web:             o.Web,
+		Ping:            o.Ping,
+		Plugins:         o.Plugins,
+		NodeLog:         o.NodeLog,
+		Screen:          screens,
+		Sessions:        sessions,
+		DataDir:         o.DataDir,
+		InstallPlugin:   o.InstallPlugin,
+		UninstallPlugin: o.UninstallPlugin,
 	})
 
 	protected := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
