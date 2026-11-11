@@ -59,6 +59,11 @@ export interface NodeData extends Record<string, unknown> {
 export type FlowNode = Node<NodeData>;
 export type FlowEdge = Edge<WireData>;
 
+/** Display fields read the node's own status offer, never its stored fields. */
+export function statusOffer(data: NodeData): unknown {
+  return Object.values(data.state?.outputs ?? {}).find((offer) => offer.type === "status")?.value;
+}
+
 const GIBIBYTE = 1024 ** 3;
 const MEBIBYTE = 1024 ** 2;
 const STUB_SPACING = 160;
