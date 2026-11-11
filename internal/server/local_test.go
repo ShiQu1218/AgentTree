@@ -29,7 +29,7 @@ type fixture struct {
 
 func newFixture(t *testing.T, edit func(*Options)) *fixture {
 	t.Helper()
-	st, err := store.Open(t.TempDir(), self, "alpha")
+	st, err := store.Open(t.TempDir(), self, "alpha", graph.Builtins())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestInfo(t *testing.T) {
 	status, raw := f.do("GET", "/api/v1/local/info", "")
 	var info map[string]any
 	_ = json.Unmarshal(raw, &info)
-	if status != 200 || info["protocol"] != float64(1) || info["id"] != self || info["dnsName"] != "alpha.example.ts.net" {
+	if status != 200 || info["protocol"] != float64(Protocol) || info["id"] != self || info["dnsName"] != "alpha.example.ts.net" {
 		t.Fatalf("status = %d, info = %v", status, info)
 	}
 }

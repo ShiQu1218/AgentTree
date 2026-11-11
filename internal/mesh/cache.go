@@ -16,6 +16,8 @@ const cacheFile = "peers.json"
 type cachedPeer struct {
 	Machine server.Machine `json:"machine"`
 	Nodes   []graph.Node   `json:"nodes"`
+	// Types lets an offline peer's nodes be drawn with their ports.
+	Types json.RawMessage `json:"types,omitempty"`
 }
 
 type cacheDocument struct {
@@ -38,7 +40,7 @@ func (m *Mesh) loadCache() {
 		if c.Machine.ID == "" {
 			continue
 		}
-		p := &peer{machine: c.Machine, nodes: make(map[string]graph.Node, len(c.Nodes)), hasSnapshot: true}
+		p := &peer{machine: c.Machine, nodes: make(map[string]graph.Node, len(c.Nodes)), types: c.Types, hasSnapshot: true}
 		p.machine.State = server.StateOffline
 		p.machine.Self = false
 		for _, n := range c.Nodes {
@@ -55,7 +57,7 @@ func (m *Mesh) saveCache() {
 	doc := cacheDocument{Peers: []cachedPeer{}}
 	for _, p := range m.peers {
 		if p.hasSnapshot {
-			doc.Peers = append(doc.Peers, cachedPeer{Machine: p.machine, Nodes: sortedNodes(p.nodes)})
+			doc.Peers = append(doc.Peers, cachedPeer{Machine: p.machine, Nodes: sortedNodes(p.nodes), Types: p.types})
 		}
 	}
 	sort.Slice(doc.Peers, func(i, j int) bool { return doc.Peers[i].Machine.ID < doc.Peers[j].Machine.ID })

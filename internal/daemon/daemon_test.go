@@ -21,6 +21,9 @@ import (
 
 const fast = 20 * time.Millisecond
 
+// testSetup registers extra node types on every daemon a test starts.
+var testSetup func(ctx context.Context, c Core) error
+
 var web = fstest.MapFS{
 	"index.html":    {Data: []byte("<html>canvas</html>")},
 	"assets/app.js": {Data: []byte("console.log(1)")},
@@ -88,6 +91,7 @@ func launch(t *testing.T, fake *tailnet.Fake, port int, dir string) *running {
 			DataDir: dir, Port: port, LoopbackAddr: "127.0.0.1:0", Source: fake, Web: web, Version: "test",
 			Retry: fast, Poll: fast, Idle: 300 * time.Millisecond, Ping: fast,
 			Ready: func(u string) { ready <- u },
+			Setup: testSetup,
 		})
 		close(done)
 	}()

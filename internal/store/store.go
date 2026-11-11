@@ -28,9 +28,14 @@ var (
 	ErrProtected = errors.New("node is protected")
 )
 
+// Patch changes part of a node. Fields are merged by name, and a null value
+// returns that field to its default. Inputs are replaced port by port, and an
+// empty list removes every wire of that port.
 type Patch struct {
-	Title    *string         `json:"title"`
-	Position *graph.Position `json:"position"`
+	Title    *string                `json:"title"`
+	Position *graph.Position        `json:"position"`
+	Fields   map[string]any         `json:"fields"`
+	Inputs   map[string][]graph.Ref `json:"inputs"`
 }
 
 type Change struct {
@@ -45,6 +50,7 @@ type document struct {
 
 type Store struct {
 	dir, self string
+	types     graph.Types
 
 	mu    sync.Mutex
 	nodes map[string]graph.Node
@@ -53,11 +59,12 @@ type Store struct {
 
 // Open loads nodes.json from dir, creating the directory and the Computer node when missing.
 // An unreadable file is kept under a new name and replaced by a fresh graph.
-func Open(dir, self, computerTitle string) (*Store, error) {
+// A stored node whose type is not installed is kept as it is.
+func Open(dir, self, computerTitle string, types graph.Types) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("create data folder: %w", err)
 	}
-	s := &Store{dir: dir, self: self, subs: map[chan Change]struct{}{}}
+	s := &Store{dir: dir, self: self, types: types, subs: map[chan Change]struct{}{}}
 	nodes, dirty, err := s.load()
 	if err != nil {
 		return nil, err
@@ -66,7 +73,7 @@ func Open(dir, self, computerTitle string) (*Store, error) {
 		// Spread computers out so several do not stack on first view.
 		y := float64(crc32.ChecksumIEEE([]byte(self))%computerSlots) * computerSpacing
 		computer := graph.Node{ID: graph.ComputerID, Type: graph.TypeComputer, Title: computerTitle, Position: graph.Position{Y: y}}
-		if graph.Validate(computer, self) != nil {
+		if graph.ValidateBase(computer) != nil {
 			computer.Title = "Computer"
 		}
 		nodes[graph.ComputerID] = computer.Clone()
@@ -128,7 +135,8 @@ func (s *Store) parse(raw []byte) (map[string]graph.Node, bool, error) {
 		if (n.ID == graph.ComputerID) != (n.Type == graph.TypeComputer) {
 			return nil, false, fmt.Errorf("node %q has the wrong type", n.ID)
 		}
-		if err := graph.Validate(n, s.self); err != nil {
+		// Only the base rules: a plugin may be missing or may have changed its ports.
+		if err := graph.ValidateBase(n); err != nil {
 			return nil, false, fmt.Errorf("node %q: %w", n.ID, err)
 		}
 		nodes[n.ID] = n
@@ -178,21 +186,36 @@ func writeSynced(path string, raw []byte) error {
 }
 
 // commit persists next, then swaps it in and notifies subscribers. The caller holds s.mu.
-func (s *Store) commit(next map[string]graph.Node, c Change) error {
+func (s *Store) commit(next map[string]graph.Node, changes ...Change) error {
 	if err := s.write(next); err != nil {
 		return err
 	}
 	s.nodes = next
 	for ch := range s.subs {
-		select {
-		case ch <- c:
-		default:
+		for _, c := range changes {
+			select {
+			case ch <- c:
+				continue
+			default:
+			}
 			// A subscriber that cannot keep up is dropped; it reconnects and takes a new snapshot.
 			delete(s.subs, ch)
 			close(ch)
+			break
 		}
 	}
 	return nil
+}
+
+// check applies every rule to a node about to be stored. The caller holds s.mu.
+func (s *Store) check(n graph.Node) error {
+	if err := graph.Validate(n, s.self, s.types); err != nil {
+		return err
+	}
+	return graph.CheckWires(n, s.self, s.types, func(id string) (graph.Node, bool) {
+		found, ok := s.nodes[id]
+		return found, ok
+	})
 }
 
 func (s *Store) with(id string, n *graph.Node) map[string]graph.Node {
@@ -220,11 +243,11 @@ func (s *Store) Create(n graph.Node) (graph.Node, error) {
 	}
 	n = n.Clone()
 	n.ID = graph.NewID()
-	if err := graph.Validate(n, s.self); err != nil {
-		return graph.Node{}, err
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.check(n); err != nil {
+		return graph.Node{}, err
+	}
 	if err := s.commit(s.with(n.ID, &n), Change{Node: n.Clone()}); err != nil {
 		return graph.Node{}, err
 	}
@@ -245,7 +268,26 @@ func (s *Store) Update(id string, p Patch) (graph.Node, error) {
 	if p.Position != nil {
 		n.Position = *p.Position
 	}
-	if err := graph.Validate(n, s.self); err != nil {
+	for name, value := range p.Fields {
+		if value == nil {
+			delete(n.Fields, name)
+		} else {
+			n.Fields[name] = value
+		}
+	}
+	for port, refs := range p.Inputs {
+		if len(refs) == 0 {
+			delete(n.Inputs, port)
+		} else {
+			n.Inputs[port] = append([]graph.Ref(nil), refs...)
+		}
+	}
+	if _, installed := s.types.Type(n.Type); !installed && p.Fields == nil && p.Inputs == nil {
+		// A node whose plugin is missing can still be renamed and moved.
+		if err := graph.ValidateBase(n); err != nil {
+			return graph.Node{}, err
+		}
+	} else if err := s.check(n); err != nil {
 		return graph.Node{}, err
 	}
 	if err := s.commit(s.with(id, &n), Change{Node: n.Clone()}); err != nil {
@@ -263,7 +305,46 @@ func (s *Store) Delete(id string) error {
 	if _, ok := s.nodes[id]; !ok {
 		return ErrNotFound
 	}
-	return s.commit(s.with(id, nil), Change{Deleted: true, Node: graph.Node{ID: id}})
+	next := s.with(id, nil)
+	changes := []Change{{Deleted: true, Node: graph.Node{ID: id}}}
+	// Wires from the deleted node go with it, or they would hold their ports unseen.
+	for otherID, other := range next {
+		stripped, changed := withoutWiresFrom(other, s.self, id)
+		if changed {
+			next[otherID] = stripped
+			changes = append(changes, Change{Node: stripped.Clone()})
+		}
+	}
+	return s.commit(next, changes...)
+}
+
+func withoutWiresFrom(n graph.Node, machine, source string) (graph.Node, bool) {
+	changed := false
+	out := n.Clone()
+	for port, refs := range out.Inputs {
+		kept := refs[:0]
+		for _, r := range refs {
+			if r.Machine == machine && r.Node == source {
+				changed = true
+				continue
+			}
+			kept = append(kept, r)
+		}
+		if len(kept) == 0 {
+			delete(out.Inputs, port)
+		} else {
+			out.Inputs[port] = kept
+		}
+	}
+	return out, changed
+}
+
+// Get returns one node.
+func (s *Store) Get(id string) (graph.Node, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n, ok := s.nodes[id]
+	return n.Clone(), ok
 }
 
 // Subscribe returns changes made after the call. The channel is closed by cancel,

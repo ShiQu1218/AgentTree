@@ -17,6 +17,12 @@ const en = {
   gpu: "GPU",
   vram: "VRAM",
   notAvailable: "Not available",
+  addNode: "Add a node",
+  pluginMissing: "The plugin for this node is not installed on its computer.",
+  statusStarting: "Starting…",
+  statusError: "Error",
+  statusOfflineInput: "A computer this node depends on is offline.",
+  on: "On",
 };
 
 export type Text = typeof en;
@@ -40,6 +46,12 @@ const zhTW: Text = {
   gpu: "GPU",
   vram: "VRAM",
   notAvailable: "無法取得",
+  addNode: "新增節點",
+  pluginMissing: "這個節點的插件沒有安裝在它所在的電腦上。",
+  statusStarting: "啟動中…",
+  statusError: "錯誤",
+  statusOfflineInput: "這個節點依賴的電腦離線了。",
+  on: "開啟",
 };
 
 /** The interface text for the browser's language. */

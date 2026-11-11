@@ -18,7 +18,7 @@ func loadNode(machine string) graph.Node {
 
 func open(t *testing.T, dir, machine string) *Store {
 	t.Helper()
-	s, err := Open(dir, machine, "alpha")
+	s, err := Open(dir, machine, "alpha", graph.Builtins())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +167,7 @@ func TestCorruptFileIsKept(t *testing.T) {
 
 func TestInvalidStoredNodeIsCorrupt(t *testing.T) {
 	dir := t.TempDir()
-	bad := []byte(`{"machine":"nSELF","nodes":[{"id":"x","type":"engine","title":"t"}]}`)
+	bad := []byte(`{"machine":"nSELF","nodes":[{"id":"x","type":"engine","title":""}]}`)
 	if err := os.WriteFile(filepath.Join(dir, "nodes.json"), bad, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -223,5 +223,94 @@ func TestListReturnsCopies(t *testing.T) {
 		if n.ID == created.ID && n.Inputs["host"][0].Machine != self {
 			t.Fatal("List exposed internal state")
 		}
+	}
+}
+
+func wiringTypes() graph.TypeSet {
+	set := graph.Builtins()
+	set["engine"] = graph.Type{Name: "engine", Title: "Engine",
+		Inputs:  []graph.Port{{Name: "host", Type: "host"}},
+		Outputs: []graph.Port{{Name: "llm", Type: "llm"}},
+		Fields:  []graph.Field{{Name: "model", Widget: graph.WidgetSelect}, {Name: "enabled", Widget: graph.WidgetToggle}}}
+	set["agent"] = graph.Type{Name: "agent", Title: "Agent",
+		Inputs: []graph.Port{{Name: "host", Type: "host"}, {Name: "llm", Type: "llm", Many: true}}}
+	return set
+}
+
+func hosted(typ string) graph.Node {
+	n := loadNode(self)
+	n.Type, n.Title = typ, typ
+	return n
+}
+
+func TestPatchFieldsAndWires(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir, self, "alpha", wiringTypes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine, _ := s.Create(hosted("engine"))
+	agent, _ := s.Create(hosted("agent"))
+
+	if _, err := s.Update(engine.ID, Patch{Fields: map[string]any{"model": "m1", "enabled": true}}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Update(engine.ID, Patch{Fields: map[string]any{"enabled": nil}})
+	if err != nil || got.Fields["model"] != "m1" || len(got.Fields) != 1 {
+		t.Fatalf("fields = %+v, err = %v", got.Fields, err)
+	}
+	if _, err := s.Update(engine.ID, Patch{Fields: map[string]any{"enabled": "yes"}}); !errors.Is(err, graph.ErrInvalid) {
+		t.Fatalf("bad field: err = %v", err)
+	}
+
+	wire := graph.Ref{Machine: self, Node: engine.ID, Port: "llm"}
+	got, err = s.Update(agent.ID, Patch{Inputs: map[string][]graph.Ref{"llm": {wire}}})
+	if err != nil || len(got.Inputs["llm"]) != 1 || len(got.Inputs["host"]) != 1 {
+		t.Fatalf("inputs = %+v, err = %v", got.Inputs, err)
+	}
+	if _, err := s.Update(agent.ID, Patch{Inputs: map[string][]graph.Ref{"llm": {{Machine: self, Node: "missing", Port: "llm"}}}}); !errors.Is(err, graph.ErrInvalid) {
+		t.Fatalf("wire to a missing node: err = %v", err)
+	}
+	if _, err := s.Update(agent.ID, Patch{Inputs: map[string][]graph.Ref{"host": {}}}); !errors.Is(err, graph.ErrInvalid) {
+		t.Fatalf("removing the host wire: err = %v", err)
+	}
+
+	// Deleting the engine removes the wire that started there.
+	changes, cancel := s.Subscribe()
+	defer cancel()
+	if err := s.Delete(engine.ID); err != nil {
+		t.Fatal(err)
+	}
+	if first := <-changes; !first.Deleted || first.Node.ID != engine.ID {
+		t.Fatalf("first change = %+v", first)
+	}
+	if second := <-changes; second.Node.ID != agent.ID || len(second.Node.Inputs["llm"]) != 0 {
+		t.Fatalf("second change = %+v", second)
+	}
+	if after, _ := s.Get(agent.ID); len(after.Inputs["llm"]) != 0 || len(after.Inputs["host"]) != 1 {
+		t.Fatalf("agent after delete = %+v", after)
+	}
+}
+
+func TestNodeOfMissingPluginIsKept(t *testing.T) {
+	dir := t.TempDir()
+	s, _ := Open(dir, self, "alpha", wiringTypes())
+	engine, err := s.Create(hosted("engine"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = open(t, dir, self) // the engine plugin is gone
+	if _, ok := s.Get(engine.ID); !ok {
+		t.Fatal("node was dropped")
+	}
+	title := "renamed"
+	if _, err := s.Update(engine.ID, Patch{Title: &title}); err != nil {
+		t.Fatalf("rename: %v", err)
+	}
+	if _, err := s.Update(engine.ID, Patch{Fields: map[string]any{"model": "x"}}); !errors.Is(err, graph.ErrInvalid) {
+		t.Fatalf("editing fields without the plugin: err = %v", err)
+	}
+	if err := s.Delete(engine.ID); err != nil {
+		t.Fatal(err)
 	}
 }

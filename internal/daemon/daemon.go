@@ -17,8 +17,10 @@ import (
 	"time"
 
 	"github.com/ShiQu1218/AgentTree/internal/auth"
+	"github.com/ShiQu1218/AgentTree/internal/event"
 	"github.com/ShiQu1218/AgentTree/internal/mesh"
 	"github.com/ShiQu1218/AgentTree/internal/metrics"
+	"github.com/ShiQu1218/AgentTree/internal/resolve"
 	"github.com/ShiQu1218/AgentTree/internal/server"
 	"github.com/ShiQu1218/AgentTree/internal/store"
 	"github.com/ShiQu1218/AgentTree/internal/tailnet"
@@ -44,7 +46,24 @@ type Options struct {
 	Idle         time.Duration // peer stream idle limit; default 45s
 	Ping         time.Duration // event stream ping; default 15s
 	Ready        func(loopbackURL string)
+	// Setup runs once before the daemon serves. Node type providers (plugins,
+	// engines, terminals) register their types here. ctx ends when the daemon stops.
+	Setup func(ctx context.Context, c Core) error
 }
+
+// Core is what node type providers build on.
+type Core struct {
+	Self     string // this machine's ID
+	DataDir  string
+	Store    *store.Store
+	Registry *resolve.Registry
+	Engine   *resolve.Engine
+}
+
+// quietPeers gives the engine peer events without load readings.
+type quietPeers struct{ m *mesh.Mesh }
+
+func (q quietPeers) Subscribe() (<-chan event.Event, func()) { return q.m.SubscribeQuiet() }
 
 type daemon struct {
 	o      Options
@@ -83,13 +102,25 @@ func Run(ctx context.Context, o Options) error {
 		return nil // stopped while waiting for Tailscale
 	}
 
-	st, err := store.Open(o.DataDir, d.id.Machine, d.id.Name)
+	registry := resolve.NewRegistry()
+	if err := resolve.RegisterBuiltins(registry, d.id.Machine); err != nil {
+		return err
+	}
+	st, err := store.Open(o.DataDir, d.id.Machine, d.id.Name, registry)
 	if err != nil {
 		return err
 	}
 	peers := mesh.New(mesh.Config{Source: d.source, Port: o.Port, Protocol: server.Protocol, CacheDir: o.DataDir, Poll: o.Poll, Idle: o.Idle})
+	engine := resolve.New(resolve.Options{Self: d.id.Machine, Store: st, Registry: registry, Peers: quietPeers{peers}})
+	if o.Setup != nil {
+		if err := o.Setup(ctx, Core{Self: d.id.Machine, DataDir: o.DataDir, Store: st, Registry: registry, Engine: engine}); err != nil {
+			return fmt.Errorf("set up node types: %w", err)
+		}
+	}
 	api := server.New(server.Options{
 		Store:   st,
+		Types:   registry,
+		Engine:  engine,
 		Info:    d.info,
 		Metrics: metrics.NewBroker(metrics.Collect, metricsInterval),
 		Peers:   peers,
@@ -109,8 +140,9 @@ func Run(ctx context.Context, o Options) error {
 	tailnetHandler := auth.Middleware(auth.Config{Mode: auth.Tailnet, Hosts: d.tailnetHosts, Source: d.source, SelfUser: d.user, SelfIP: d.selfIP})(api)
 
 	var wg sync.WaitGroup
-	wg.Add(3)
+	wg.Add(4)
 	go func() { defer wg.Done(); peers.Run(ctx) }()
+	go func() { defer wg.Done(); engine.Run(ctx) }()
 	go func() { defer wg.Done(); d.watch(ctx, tailnetHandler) }()
 	go func() {
 		defer wg.Done()

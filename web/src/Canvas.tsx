@@ -7,27 +7,35 @@ import {
   useReactFlow,
   type Connection,
   type Edge,
+  type EdgeChange,
   type FinalConnectionState,
   type NodeChange,
 } from "@xyflow/react";
 import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
-import { ApiError, connect, createNode, deleteNode, patchNode, type Position, type Ref } from "./api";
-import { empty, reduce, toFlow, type FlowNode } from "./graph";
+import { ApiError, connect, createNode, deleteNode, patchNode, type NodeType, type Position, type Ref } from "./api";
+import { empty, inputPort, outputPort, reduce, toFlow, typesOf, type FlowEdge, type FlowNode } from "./graph";
 import { text } from "./i18n";
-import { ComputerNode } from "./nodes/ComputerNode";
-import { LoadNode } from "./nodes/LoadNode";
+import { NodeView } from "./nodes/NodeView";
 import { ActionsContext, type Actions } from "./nodes/Title";
 
-const nodeTypes = { computer: ComputerNode, load: LoadNode };
+const nodeTypes = { node: NodeView };
 
+/** The menu shown after a wire is dropped on empty canvas: which nodes can take that wire. */
 interface AddMenu {
-  machine: string;
+  /** The output the wire was dragged from. The new node is created on its machine. */
+  from: Ref;
+  portType: string;
+  choices: NodeType[];
   screen: Position;
   flow: Position;
 }
 
 function hostRef(machine: string): Ref {
   return { machine, node: "computer", port: "host" };
+}
+
+function sameRef(a: Ref, b: Ref): boolean {
+  return a.machine === b.machine && a.node === b.node && a.port === b.port;
 }
 
 /** Takes the server's nodes but keeps what only the browser knows: size, selection, a drag in progress. */
@@ -44,6 +52,7 @@ function Graph() {
   const [connected, setConnected] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [nodes, setNodes] = useState<FlowNode[]>([]);
+  const [selectedWires, setSelectedWires] = useState<ReadonlySet<string>>(new Set());
   const [menu, setMenu] = useState<AddMenu | null>(null);
   // Bumped after a failed request so the canvas returns to what the server last reported.
   const [resync, bumpResync] = useReducer((n: number) => n + 1, 0);
@@ -53,24 +62,45 @@ function Graph() {
 
   const flow = useMemo(() => toFlow(state), [state]);
   useEffect(() => setNodes((previous) => merge(previous, flow.nodes)), [flow, resync]);
+  const edges = useMemo(() => flow.edges.map((e) => (selectedWires.has(e.id) ? { ...e, selected: true } : e)), [flow.edges, selectedWires]);
 
   const fail = useCallback((reason: unknown) => {
     setError(reason instanceof ApiError && reason.message ? reason.message : text.requestFailed);
     bumpResync();
   }, []);
 
-  const actions = useMemo<Actions>(
-    () => ({
-      rename: (machine, node, title) => {
-        patchNode(machine, node, { title })
-          .then((updated) => dispatch({ type: "node", machine, data: { node: updated } }))
-          .catch(fail);
-      },
-    }),
+  /** Sends a change to the node's owner and shows the result without waiting for the event stream. */
+  const patch = useCallback(
+    (machine: string, node: string, change: Parameters<typeof patchNode>[2]) => {
+      patchNode(machine, node, change)
+        .then((updated) => dispatch({ type: "node", machine, data: { node: updated } }))
+        .catch(fail);
+    },
     [fail],
   );
 
+  const actions = useMemo<Actions>(
+    () => ({
+      rename: (machine, node, title) => patch(machine, node, { title }),
+      setField: (machine, node, name, value) => patch(machine, node, { fields: { [name]: value } }),
+    }),
+    [patch],
+  );
+
   const onNodesChange = useCallback((changes: NodeChange<FlowNode>[]) => setNodes((current) => applyNodeChanges(changes, current)), []);
+
+  // Wires come from the server; the only thing the browser adds is which are selected.
+  const onEdgesChange = useCallback((changes: EdgeChange<FlowEdge>[]) => {
+    setSelectedWires((current) => {
+      const next = new Set(current);
+      for (const change of changes) {
+        if (change.type !== "select") continue;
+        if (change.selected) next.add(change.id);
+        else next.delete(change.id);
+      }
+      return next;
+    });
+  }, []);
 
   const onNodeDragStop = useCallback(
     (_: unknown, dragged: FlowNode) => {
@@ -96,20 +126,30 @@ function Graph() {
     [fail],
   );
 
+  const onEdgesDelete = useCallback(
+    (deleted: FlowEdge[]) => {
+      for (const { data } of deleted) {
+        if (!data) continue;
+        const refs = state.nodes[data.machine]?.[data.node]?.inputs[data.port] ?? [];
+        patch(data.machine, data.node, { inputs: { [data.port]: refs.filter((r) => !sameRef(r, data.ref)) } });
+      }
+    },
+    [state.nodes, patch],
+  );
+
   const find = useCallback((id: string | null) => nodes.find((n) => n.id === id), [nodes]);
 
-  // A wire from a different computer onto a load node moves that node there.
+  // A wire joins an output to an input of the same port type.
   const isValidConnection = useCallback(
     (connection: Connection | Edge) => {
       const source = find(connection.source);
       const target = find(connection.target);
-      return (
-        source?.type === "computer" &&
-        target?.type === "load" &&
-        !source.data.offline &&
-        !target.data.offline &&
-        source.data.machine.id !== target.data.machine.id
-      );
+      if (!source || !target || source.id === target.id || source.data.offline || target.data.offline) return false;
+      const from = outputPort(source.data.type, connection.sourceHandle);
+      const to = inputPort(target.data.type, connection.targetHandle);
+      if (!from || !to || from.type !== to.type) return false;
+      // A host wire from the node's own computer changes nothing; from another computer it moves the node.
+      return to.type !== "host" || source.data.machine.id !== target.data.machine.id;
     },
     [find],
   );
@@ -118,40 +158,63 @@ function Graph() {
     (connection: Connection) => {
       const source = find(connection.source);
       const target = find(connection.target);
-      if (!source || !target) return;
-      const to = source.data.machine.id;
+      const port = inputPort(target?.data.type, connection.targetHandle);
+      if (!source || !target || !port || !connection.sourceHandle) return;
       const { node, machine } = target.data;
-      // Create first: if that fails, nothing has been deleted.
-      createNode(to, { type: node.type, title: node.title, position: node.position, inputs: { host: [hostRef(to)] } })
-        .then((created) =>
-          deleteNode(machine.id, node.id).catch((reason: unknown) => {
-            // The original could not be removed, so take the copy back rather than leave two.
-            void deleteNode(to, created.id).catch(() => undefined);
-            throw reason;
-          }),
-        )
-        .catch(fail);
+      if (port.type === "host") {
+        const to = source.data.machine.id;
+        // Create first: if that fails, nothing has been deleted.
+        createNode(to, { type: node.type, title: node.title, position: node.position, fields: node.fields, inputs: { ...node.inputs, [port.name]: [hostRef(to)] } })
+          .then((created) =>
+            deleteNode(machine.id, node.id).catch((reason: unknown) => {
+              // The original could not be removed, so take the copy back rather than leave two.
+              void deleteNode(to, created.id).catch(() => undefined);
+              throw reason;
+            }),
+          )
+          .catch(fail);
+        return;
+      }
+      const ref: Ref = { machine: source.data.machine.id, node: source.data.node.id, port: connection.sourceHandle };
+      const existing = node.inputs[port.name] ?? [];
+      if (existing.some((r) => sameRef(r, ref))) return;
+      patch(machine.id, node.id, { inputs: { [port.name]: port.many ? [...existing, ref] : [ref] } });
     },
-    [find, fail],
+    [find, fail, patch],
   );
 
   const onConnectEnd = useCallback(
     (event: MouseEvent | TouchEvent, connection: FinalConnectionState) => {
       const from = connection.fromNode as FlowNode | null;
       const droppedOnCanvas = event.target instanceof Element && event.target.classList.contains("react-flow__pane");
-      if (connection.isValid || !droppedOnCanvas || from?.type !== "computer" || from.data.offline) return;
+      const port = outputPort(from?.data.type, connection.fromHandle?.id);
+      if (connection.isValid || !droppedOnCanvas || !from || !port || from.data.offline || connection.fromHandle?.type !== "source") return;
+      // The new node lives where the wire starts, so only that computer's types can take it.
+      const choices = Object.values(typesOf(state, from.data.machine.id)).filter((t) => t.name !== "computer" && t.inputs?.some((p) => p.type === port.type));
+      if (choices.length === 0) return;
       const point = "changedTouches" in event ? event.changedTouches[0] : event;
       const screen = { x: point.clientX, y: point.clientY };
-      setMenu({ machine: from.data.machine.id, screen, flow: screenToFlowPosition(screen) });
+      setMenu({
+        from: { machine: from.data.machine.id, node: from.data.node.id, port: port.name },
+        portType: port.type,
+        choices: choices.sort((a, b) => a.title.localeCompare(b.title)),
+        screen,
+        flow: screenToFlowPosition(screen),
+      });
     },
-    [screenToFlowPosition],
+    [screenToFlowPosition, state],
   );
 
-  const addLoad = (target: AddMenu) => {
+  const add = (target: AddMenu, type: NodeType) => {
     setMenu(null);
+    const machine = target.from.machine;
+    const inputs: Record<string, Ref[]> = {};
+    if (inputPort(type, "host")) inputs.host = [hostRef(machine)];
+    const wired = type.inputs?.find((p) => p.type === target.portType);
+    if (wired && target.portType !== "host") inputs[wired.name] = [target.from];
     const position = { x: Math.round(target.flow.x), y: Math.round(target.flow.y) };
-    createNode(target.machine, { type: "load", title: text.load, position, inputs: { host: [hostRef(target.machine)] } })
-      .then((created) => dispatch({ type: "node", machine: target.machine, data: { node: created } }))
+    createNode(machine, { type: type.name, title: titleOf(type), position, inputs })
+      .then((created) => dispatch({ type: "node", machine, data: { node: created } }))
       .catch(fail);
   };
 
@@ -159,11 +222,13 @@ function Graph() {
     <ActionsContext.Provider value={actions}>
       <ReactFlow
         nodes={nodes}
-        edges={flow.edges}
+        edges={edges}
         nodeTypes={nodeTypes}
         onNodesChange={onNodesChange}
+        onEdgesChange={onEdgesChange}
         onNodeDragStop={onNodeDragStop}
         onNodesDelete={onNodesDelete}
+        onEdgesDelete={onEdgesDelete}
         onConnect={onConnect}
         onConnectEnd={onConnectEnd}
         isValidConnection={isValidConnection}
@@ -196,17 +261,24 @@ function Graph() {
         <div
           className="menu"
           role="menu"
-          aria-label={text.addMenu}
+          aria-label={menu.portType === "host" ? text.addMenu : text.addNode}
           style={{ left: menu.screen.x, top: menu.screen.y }}
           onKeyDown={(e) => e.key === "Escape" && setMenu(null)}
         >
-          <button type="button" role="menuitem" autoFocus onClick={() => addLoad(menu)}>
-            {text.load}
-          </button>
+          {menu.choices.map((type, index) => (
+            <button type="button" role="menuitem" key={type.name} autoFocus={index === 0} onClick={() => add(menu, type)}>
+              {titleOf(type)}
+            </button>
+          ))}
         </div>
       )}
     </ActionsContext.Provider>
   );
+}
+
+/** Built-in types are named in the reader's language; plugin types name themselves. */
+function titleOf(type: NodeType): string {
+  return type.name === "load" ? text.load : type.title;
 }
 
 export function Canvas() {

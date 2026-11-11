@@ -50,8 +50,11 @@ type peer struct {
 	machine     server.Machine
 	address     tailnet.Machine // where to reach it; set while Tailscale lists it
 	nodes       map[string]graph.Node
+	types       json.RawMessage            // the peer's node types, passed on as received
+	states      map[string]json.RawMessage // live node states; never cached on disk
 	hasSnapshot bool
 	stop        context.CancelFunc // non-nil while a stream is running
+	withMetrics bool               // whether the running stream asked for load readings
 }
 
 type Mesh struct {
@@ -60,8 +63,8 @@ type Mesh struct {
 	mu        sync.Mutex
 	ctx       context.Context // set by Run
 	peers     map[string]*peer
-	subs      map[chan event.Event]struct{}
-	notPeer   map[string]bool // devices already reported as not running AgentTree
+	subs      map[chan event.Event]bool // true: the subscriber wants load readings
+	notPeer   map[string]bool           // devices already reported as not running AgentTree
 	dirty     bool
 	lastSaved time.Time
 }
@@ -89,7 +92,7 @@ func New(c Config) *Mesh {
 	if c.Log == nil {
 		c.Log = log.Printf
 	}
-	m := &Mesh{cfg: c, peers: map[string]*peer{}, subs: map[chan event.Event]struct{}{}, notPeer: map[string]bool{}}
+	m := &Mesh{cfg: c, peers: map[string]*peer{}, subs: map[chan event.Event]bool{}, notPeer: map[string]bool{}}
 	m.loadCache()
 	return m
 }
@@ -253,21 +256,27 @@ func (m *Mesh) probe(ctx context.Context, c tailnet.Machine) (server.Info, error
 	return info, nil
 }
 
-// ensureStreams keeps one event stream per online peer while a canvas is
-// listening, and none otherwise. The caller holds m.mu.
+// ensureStreams keeps one event stream per online peer while anything is
+// listening, and none otherwise. A stream carries load readings only while a
+// canvas is open, because producing them costs the peer work every second.
+// The caller holds m.mu.
 func (m *Mesh) ensureStreams() {
 	if m.ctx == nil {
 		return
 	}
+	withMetrics := false
+	for _, wants := range m.subs {
+		withMetrics = withMetrics || wants
+	}
 	for id, p := range m.peers {
 		wanted := len(m.subs) > 0 && p.machine.State == server.StateOnline
-		switch {
-		case !wanted:
+		if !wanted || (p.stop != nil && p.withMetrics != withMetrics) {
 			m.stopStream(p)
-		case p.stop == nil:
+		}
+		if wanted && p.stop == nil {
 			ctx, cancel := context.WithCancel(m.ctx)
-			p.stop = cancel
-			go m.stream(ctx, id, m.cfg.BaseURL(p.address))
+			p.stop, p.withMetrics = cancel, withMetrics
+			go m.stream(ctx, id, m.cfg.BaseURL(p.address), withMetrics)
 		}
 	}
 }
@@ -279,8 +288,8 @@ func (m *Mesh) stopStream(p *peer) {
 	}
 }
 
-func (m *Mesh) stream(ctx context.Context, id, base string) {
-	err := m.readStream(ctx, id, base)
+func (m *Mesh) stream(ctx context.Context, id, base string, withMetrics bool) {
+	err := m.readStream(ctx, id, base, withMetrics)
 	if ctx.Err() != nil {
 		return // stopped on purpose
 	}
@@ -300,8 +309,12 @@ func (m *Mesh) stream(ctx context.Context, id, base string) {
 	}
 }
 
-func (m *Mesh) readStream(ctx context.Context, id, base string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/v1/local/events", nil)
+func (m *Mesh) readStream(ctx context.Context, id, base string, withMetrics bool) error {
+	path := "/api/v1/local/events"
+	if !withMetrics {
+		path += "?metrics=0"
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
 	if err != nil {
 		return err
 	}
@@ -313,7 +326,11 @@ func (m *Mesh) readStream(ctx context.Context, id, base string) error {
 	if res.StatusCode != http.StatusOK {
 		return fmt.Errorf("status %d", res.StatusCode)
 	}
-	return event.Read(res.Body, m.cfg.Idle, func(e event.Event) { m.handle(id, e) })
+	return event.Read(res.Body, m.cfg.Idle, func(e event.Event) {
+		if ctx.Err() == nil { // a stream being replaced must not write over its successor
+			m.handle(id, e)
+		}
+	})
 }
 
 // handle applies one peer event to the cache and relays it.
@@ -327,13 +344,21 @@ func (m *Mesh) handle(id string, e event.Event) {
 	e.Machine = id
 	switch e.Type {
 	case "snapshot":
-		var data struct{ Nodes []graph.Node }
+		var data struct {
+			Nodes  []graph.Node
+			Types  json.RawMessage
+			States map[string]json.RawMessage
+		}
 		if json.Unmarshal(e.Data, &data) != nil {
 			return
 		}
 		p.nodes = make(map[string]graph.Node, len(data.Nodes))
 		for _, n := range data.Nodes {
 			p.nodes[n.ID] = n.Clone()
+		}
+		p.types, p.states = data.Types, data.States
+		if p.states == nil {
+			p.states = map[string]json.RawMessage{}
 		}
 		p.hasSnapshot = true
 		e = snapshotEvent(id, p, false)
@@ -349,8 +374,26 @@ func (m *Mesh) handle(id string, e event.Event) {
 			return
 		}
 		delete(p.nodes, data.ID)
-	case "metrics":
+		delete(p.states, data.ID)
+	case "state":
+		var data struct {
+			ID    string
+			State json.RawMessage
+		}
+		if json.Unmarshal(e.Data, &data) != nil || data.ID == "" || !p.hasSnapshot || p.states == nil {
+			return
+		}
+		p.states[data.ID] = data.State
 		m.emit(e)
+		return
+	case "types":
+		var data struct{ Types json.RawMessage }
+		if json.Unmarshal(e.Data, &data) != nil || !p.hasSnapshot {
+			return
+		}
+		p.types = data.Types
+	case "metrics":
+		m.emitMetrics(e)
 		return
 	default:
 		return
@@ -368,8 +411,17 @@ func sortedNodes(nodes map[string]graph.Node) []graph.Node {
 	return out
 }
 
+// snapshotEvent is everything known about a peer. A stale snapshot comes from
+// the cache of an unreachable peer, so it carries no live states.
 func snapshotEvent(id string, p *peer, stale bool) event.Event {
-	e := event.New("snapshot", map[string]any{"nodes": sortedNodes(p.nodes), "stale": stale})
+	data := map[string]any{"nodes": sortedNodes(p.nodes), "stale": stale, "states": map[string]json.RawMessage{}}
+	if len(p.types) > 0 {
+		data["types"] = p.types
+	}
+	if !stale && p.states != nil {
+		data["states"] = p.states
+	}
+	e := event.New("snapshot", data)
 	e.Machine = id
 	return e
 }
@@ -381,6 +433,21 @@ func (m *Mesh) emit(e event.Event) {
 		case ch <- e:
 		default:
 			// A canvas that cannot keep up is disconnected; it reconnects and starts from a snapshot.
+			delete(m.subs, ch)
+			close(ch)
+		}
+	}
+}
+
+// emitMetrics delivers only to the subscribers that asked for load readings. The caller holds m.mu.
+func (m *Mesh) emitMetrics(e event.Event) {
+	for ch, wants := range m.subs {
+		if !wants {
+			continue
+		}
+		select {
+		case ch <- e:
+		default:
 			delete(m.subs, ch)
 			close(ch)
 		}
@@ -403,8 +470,15 @@ func (m *Mesh) Machines() []server.Machine {
 	return m.machinesLocked()
 }
 
-// Subscribe returns the peer list, the last known nodes of every peer, then live events.
-func (m *Mesh) Subscribe() (<-chan event.Event, func()) {
+// Subscribe returns the peer list, the last known nodes of every peer, then
+// live events including load readings. It is meant for a canvas.
+func (m *Mesh) Subscribe() (<-chan event.Event, func()) { return m.subscribe(true) }
+
+// SubscribeQuiet is Subscribe without load readings, for consumers that only
+// follow nodes and their states.
+func (m *Mesh) SubscribeQuiet() (<-chan event.Event, func()) { return m.subscribe(false) }
+
+func (m *Mesh) subscribe(withMetrics bool) (<-chan event.Event, func()) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	ch := make(chan event.Event, subscriberBuffer)
@@ -423,7 +497,7 @@ func (m *Mesh) Subscribe() (<-chan event.Event, func()) {
 		p := m.peers[id]
 		ch <- snapshotEvent(id, p, p.machine.State != server.StateOnline)
 	}
-	m.subs[ch] = struct{}{}
+	m.subs[ch] = withMetrics
 	m.ensureStreams()
 	return ch, func() {
 		m.mu.Lock()
