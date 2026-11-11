@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strings"
 
 	"github.com/ShiQu1218/AgentTree/internal/auth"
 	"github.com/ShiQu1218/AgentTree/internal/event"
@@ -40,6 +41,7 @@ var nodeIDPattern = regexp.MustCompile(`^[a-z0-9]{1,64}$`)
 func (s *server) canvasRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/machines", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, http.StatusOK, s.machines()) })
 	mux.HandleFunc("GET /api/v1/events", s.canvasEvents)
+	mux.HandleFunc("GET /api/v1/m/{machine}/plugins", s.onMachine(s.listPlugins))
 	mux.HandleFunc("GET /api/v1/m/{machine}/nodes", s.onMachine(s.listNodes))
 	mux.HandleFunc("POST /api/v1/m/{machine}/nodes", s.onMachine(s.createNode))
 	mux.HandleFunc("PATCH /api/v1/m/{machine}/nodes/{id}", s.onMachine(s.patchNode))
@@ -73,7 +75,11 @@ func (s *server) onMachine(local http.HandlerFunc) http.HandlerFunc {
 			if forward, ok := s.o.Peers.Forward(machine); ok {
 				out := r.Clone(r.Context())
 				// Every /m/{machine}/... route has the same shape under /local/.
-				out.URL.Path = "/api/v1/local/nodes"
+				resource := "nodes"
+				if strings.HasSuffix(r.Pattern, "/plugins") {
+					resource = "plugins"
+				}
+				out.URL.Path = "/api/v1/local/" + resource
 				if id != "" {
 					out.URL.Path += "/" + id
 				}
