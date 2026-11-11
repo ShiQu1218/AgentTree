@@ -63,6 +63,9 @@ body {
 
 /* Nodes */
 
+.node.plugin-ui { max-width: none; }
+.plugin-frame { display: block; border: 0; margin-top: 8px; }
+
 .node {
   min-width: 210px;
   max-width: 280px;

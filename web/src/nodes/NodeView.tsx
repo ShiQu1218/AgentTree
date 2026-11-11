@@ -7,6 +7,7 @@ import { Fields } from "./Fields";
 import { LoadFace } from "./LoadNode";
 import { ActionsContext, Title } from "./Title";
 import { NodeLog } from "./NodeLog";
+import { PluginFrame } from "./PluginFrame";
 
 /**
  * Bodies for node types that are not a plain form. A type picks one with its
@@ -15,6 +16,7 @@ import { NodeLog } from "./NodeLog";
 const faces: Record<string, ComponentType<{ data: NodeData }>> = {
   computer: ComputerFace,
   load: LoadFace,
+  "plugin-ui": PluginFrame,
 };
 
 const statusText: Record<string, string> = {
@@ -77,7 +79,7 @@ export function NodeView({ data, selected }: NodeProps<FlowNode>) {
             <Handle type="source" position={Position.Right} id={p.name} className={`port-${p.type}`} title={p.type} tabIndex={offline ? -1 : 0} role="button" aria-label={`${text.addNode}: ${p.name}`} onKeyDown={(e) => addKey(e, p.name)} />
           </div>
         ))}
-      {Face ? <Face data={data} /> : type && <Fields data={data} />}
+      {Face ? <Face key={`${machine.id}/${node.id}/${type?.plugin ?? ""}`} data={data} /> : type && <Fields data={data} />}
       <Status data={data} />
       {(data.state?.status.state === "error" || data.state?.status.state === "starting") && <NodeLog data={data} />}
       {hostOut && <Handle type="source" position={Position.Right} id={hostOut.name} className="port-host" title={text.addMenu} tabIndex={offline ? -1 : 0} role="button" aria-label={text.addMenu} onKeyDown={(e) => addKey(e, hostOut.name)} />}

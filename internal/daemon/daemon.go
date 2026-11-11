@@ -129,6 +129,7 @@ func Run(ctx context.Context, o Options) error {
 		Web:     o.Web,
 		Ping:    o.Ping,
 		Plugins: o.Plugins,
+		DataDir: o.DataDir,
 	})
 
 	listener, err := net.Listen("tcp", o.LoopbackAddr)

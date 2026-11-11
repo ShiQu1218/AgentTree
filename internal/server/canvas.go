@@ -42,6 +42,7 @@ func (s *server) canvasRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/machines", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, http.StatusOK, s.machines()) })
 	mux.HandleFunc("GET /api/v1/events", s.canvasEvents)
 	mux.HandleFunc("GET /api/v1/m/{machine}/plugins", s.onMachine(s.listPlugins))
+	mux.HandleFunc("GET /api/v1/m/{machine}/plugins/{plugin}/ui/{path...}", s.onMachine(s.pluginUI))
 	mux.HandleFunc("GET /api/v1/m/{machine}/nodes", s.onMachine(s.listNodes))
 	mux.HandleFunc("POST /api/v1/m/{machine}/nodes", s.onMachine(s.createNode))
 	mux.HandleFunc("PATCH /api/v1/m/{machine}/nodes/{id}", s.onMachine(s.patchNode))
@@ -61,6 +62,11 @@ func (s *server) machines() []Machine {
 // onMachine runs local for this machine and forwards to the owner otherwise.
 func (s *server) onMachine(local http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if plugin := r.PathValue("plugin"); plugin != "" && (!pluginNamePattern.MatchString(plugin) || !validUIPath(r.PathValue("path"))) {
+			uiHeaders(w)
+			http.NotFound(w, r)
+			return
+		}
 		id := r.PathValue("id")
 		if id != "" && !nodeIDPattern.MatchString(id) {
 			auth.Error(w, http.StatusBadRequest, "invalid", "The node ID is not valid.")
@@ -85,6 +91,9 @@ func (s *server) onMachine(local http.HandlerFunc) http.HandlerFunc {
 				}
 				if action := r.PathValue("action"); action != "" {
 					out.URL.Path += "/call/" + url.PathEscape(action)
+				}
+				if plugin := r.PathValue("plugin"); plugin != "" {
+					out.URL.Path = "/api/v1/local/plugins/" + plugin + "/ui/" + r.PathValue("path")
 				}
 				out.URL.RawPath = ""
 				// The peer trusts this daemon by its Tailscale identity. The browser's
