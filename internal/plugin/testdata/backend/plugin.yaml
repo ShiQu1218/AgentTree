@@ -1,0 +1,6 @@
+name: backend
+version: 0.1.0
+backend: {command: []}
+nodes:
+  - title: Example
+    type: backend.engine

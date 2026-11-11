@@ -1,0 +1,151 @@
+package plugin
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"sync"
+
+	"github.com/ShiQu1218/AgentTree/internal/resolve"
+)
+
+// Kind builds runtimes for process, pty or backend nodes.
+type Kind interface {
+	Runtime(m Manifest, n NodeSpec, dir string) (resolve.Runtime, error)
+}
+
+type Info struct {
+	Name    string   `json:"name"`
+	Version string   `json:"version"`
+	Types   []string `json:"types"`
+	Error   string   `json:"error,omitempty"`
+}
+
+type Host struct {
+	mu       sync.Mutex
+	registry *resolve.Registry
+	dir      string
+	kinds    map[string]Kind
+	plugins  map[string]Info
+}
+
+func NewHost(registry *resolve.Registry, dataDir string, kinds map[string]Kind) *Host {
+	return &Host{registry: registry, dir: filepath.Join(dataDir, "plugins"), kinds: kinds, plugins: map[string]Info{}}
+}
+
+func (h *Host) LoadAll() []error {
+	entries, err := os.ReadDir(h.dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return []error{err}
+	}
+	var errs []error
+	for _, e := range entries {
+		if e.IsDir() {
+			if err := h.Reload(e.Name()); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	return errs
+}
+
+// Reload validates and builds the replacement before removing any working types.
+func (h *Host) Reload(name string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !filepath.IsLocal(name) || filepath.Base(name) != name || name == "." {
+		return fmt.Errorf("plugin name %q is not valid", name)
+	}
+	dir := filepath.Join(h.dir, name)
+	m, err := Load(dir)
+	info := Info{Name: name, Version: m.Version, Types: []string{}}
+	var runtimes []resolve.Runtime
+	if err == nil {
+		for _, n := range m.Nodes {
+			if old, ok := h.registry.Type(n.Type.Name); ok && old.Plugin != name {
+				err = fmt.Errorf("%s: nodes.type %q is already provided by %q", filepath.Join(dir, "plugin.yaml"), n.Type.Name, old.Plugin)
+				break
+			}
+			kind := "backend"
+			if n.Process != nil {
+				kind = "process"
+			} else if n.PTY != nil {
+				kind = "pty"
+			}
+			var rt resolve.Runtime
+			if factory := h.kinds[kind]; factory != nil {
+				rt, err = factory.Runtime(m, n, dir)
+				if err == nil && rt == nil {
+					err = fmt.Errorf("%s runtime is nil", kind)
+				}
+			} else {
+				rt = resolve.RuntimeFunc(func(context.Context, resolve.Request) (resolve.Result, error) {
+					return resolve.Result{}, fmt.Errorf("This node needs a newer AgentTree: %s plugins are not supported yet.", kind)
+				})
+			}
+			if err != nil {
+				break
+			}
+			runtimes = append(runtimes, rt)
+			info.Types = append(info.Types, n.Type.Name)
+		}
+	}
+	if err != nil {
+		old := h.plugins[name]
+		info.Version, info.Types = old.Version, old.Types
+		if info.Types == nil {
+			info.Types = []string{}
+		}
+		info.Error = err.Error()
+		h.plugins[name] = info
+		return err
+	}
+	// Register first so a refused replacement cannot remove a working type.
+	kept := map[string]bool{}
+	for i, n := range m.Nodes {
+		if err := h.registry.Register(n.Type, runtimes[i]); err != nil {
+			return err
+		}
+		kept[n.Type.Name] = true
+	}
+	for _, old := range h.plugins[name].Types {
+		if !kept[old] {
+			h.unregister(name, old)
+		}
+	}
+	h.plugins[name] = info
+	return nil
+}
+
+func (h *Host) unregister(plugin, name string) {
+	if t, ok := h.registry.Type(name); ok && t.Plugin == plugin {
+		h.registry.Unregister(name)
+	}
+}
+
+func (h *Host) Remove(name string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, typ := range h.plugins[name].Types {
+		h.unregister(name, typ)
+	}
+	delete(h.plugins, name)
+}
+
+func (h *Host) Plugins() []Info {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	list := make([]Info, 0, len(h.plugins))
+	for _, info := range h.plugins {
+		info.Types = append([]string{}, info.Types...)
+		list = append(list, info)
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
+	return list
+}

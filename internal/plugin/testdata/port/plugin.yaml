@@ -1,0 +1,6 @@
+name: port
+version: 0.1.0
+nodes:
+  - title: Example
+    type: port.engine
+    inputs: [{name: invalid-name, type: host}]

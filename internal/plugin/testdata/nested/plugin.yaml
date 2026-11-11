@@ -1,0 +1,6 @@
+name: nested
+version: 0.1.0
+nodes:
+  - title: Example
+    type: nested.engine
+    fields: [{name: x, widget: text, typo: true}]

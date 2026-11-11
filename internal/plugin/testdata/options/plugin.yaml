@@ -1,0 +1,5 @@
+name: options
+nodes:
+  - type: options.engine
+    title: Engine
+    fields: [{name: model, widget: select, options: {true: invalid}}]

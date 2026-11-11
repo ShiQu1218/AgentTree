@@ -1,0 +1,7 @@
+name: documents
+version: 0.1.0
+nodes:
+  - title: Example
+    type: documents.engine
+---
+name: documents

@@ -1,0 +1,5 @@
+name: nonfinite
+nodes:
+  - type: nonfinite.engine
+    title: Engine
+    fields: [{name: context, widget: number, default: .nan}]

@@ -20,6 +20,7 @@ import (
 	"github.com/ShiQu1218/AgentTree/internal/event"
 	"github.com/ShiQu1218/AgentTree/internal/mesh"
 	"github.com/ShiQu1218/AgentTree/internal/metrics"
+	"github.com/ShiQu1218/AgentTree/internal/plugin"
 	"github.com/ShiQu1218/AgentTree/internal/resolve"
 	"github.com/ShiQu1218/AgentTree/internal/server"
 	"github.com/ShiQu1218/AgentTree/internal/store"
@@ -48,7 +49,8 @@ type Options struct {
 	Ready        func(loopbackURL string)
 	// Setup runs once before the daemon serves. Node type providers (plugins,
 	// engines, terminals) register their types here. ctx ends when the daemon stops.
-	Setup func(ctx context.Context, c Core) error
+	Setup   func(ctx context.Context, c Core) error
+	Plugins func() []plugin.Info // plugin inventory supplied by Setup's provider
 }
 
 // Core is what node type providers build on.
@@ -126,6 +128,7 @@ func Run(ctx context.Context, o Options) error {
 		Peers:   peers,
 		Web:     o.Web,
 		Ping:    o.Ping,
+		Plugins: o.Plugins,
 	})
 
 	listener, err := net.Listen("tcp", o.LoopbackAddr)

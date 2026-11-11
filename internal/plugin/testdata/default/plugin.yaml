@@ -1,0 +1,6 @@
+name: default
+version: 0.1.0
+nodes:
+  - title: Example
+    type: default.engine
+    fields: [{name: enabled, widget: toggle, default: text}]

@@ -1,0 +1,6 @@
+name: unknown
+version: 0.1.0
+nodes:
+  - title: Example
+    type: unknown.engine
+    typo: true

@@ -1,0 +1,7 @@
+name: duplicate
+version: 0.1.0
+nodes:
+  - title: Example
+    type: duplicate.engine
+  - title: Example
+    type: duplicate.engine

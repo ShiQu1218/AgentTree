@@ -1,0 +1,7 @@
+name: backend-valid
+version: 1.0.0
+backend:
+  command: [python, backend/main.py]
+nodes:
+  - type: backend-valid.engine
+    title: Backend

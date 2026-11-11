@@ -15,6 +15,7 @@ import (
 	"github.com/ShiQu1218/AgentTree/internal/auth"
 	"github.com/ShiQu1218/AgentTree/internal/event"
 	"github.com/ShiQu1218/AgentTree/internal/graph"
+	"github.com/ShiQu1218/AgentTree/internal/plugin"
 	"github.com/ShiQu1218/AgentTree/internal/store"
 )
 
@@ -43,7 +44,8 @@ type Options struct {
 	Metrics MetricsSource
 	Peers   Peers
 	Web     fs.FS
-	Ping    time.Duration // default 15s
+	Ping    time.Duration        // default 15s
+	Plugins func() []plugin.Info // nil: no plugins installed
 }
 
 type server struct{ o Options }
@@ -59,6 +61,7 @@ func New(o Options) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/local/info", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, http.StatusOK, o.Info()) })
 	mux.HandleFunc("GET /api/v1/local/nodes", s.listNodes)
+	mux.HandleFunc("GET /api/v1/local/plugins", s.listPlugins)
 	mux.HandleFunc("POST /api/v1/local/nodes", s.createNode)
 	mux.HandleFunc("PATCH /api/v1/local/nodes/{id}", s.patchNode)
 	mux.HandleFunc("DELETE /api/v1/local/nodes/{id}", s.deleteNode)
@@ -70,6 +73,14 @@ func New(o Options) http.Handler {
 	})
 	mux.HandleFunc("/", s.web)
 	return mux
+}
+
+func (s *server) listPlugins(w http.ResponseWriter, _ *http.Request) {
+	list := []plugin.Info{}
+	if s.o.Plugins != nil {
+		list = s.o.Plugins()
+	}
+	writeJSON(w, http.StatusOK, list)
 }
 
 // web serves the canvas. Paths that are not files get index.html so the

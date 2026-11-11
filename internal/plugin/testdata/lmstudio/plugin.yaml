@@ -1,0 +1,22 @@
+name: lmstudio
+version: 0.1.0
+nodes:
+  - type: lmstudio.engine
+    title: LM Studio
+    inputs:
+      - {name: host, type: host}
+    outputs:
+      - {name: llm, type: llm}
+      - {name: status, type: status}
+    fields:
+      - {name: enabled, widget: toggle, default: false}
+      - {name: model, widget: select, options: {call: models}}
+      - {name: context, widget: number, default: 64000}
+    process:                       # declarative backend, see below
+      start: lms server start
+      stop: lms server stop
+      health: http://127.0.0.1:1234/v1/models
+      models: lms ls --json
+      load: lms load {field.model} --context-length {field.context} -y
+      offer:
+        llm: {apiBase: {$tunnel: "http://127.0.0.1:1234/v1"}, model: "{field.model}"}
