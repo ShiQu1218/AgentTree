@@ -22,6 +22,8 @@ func init() {
 	}
 	runtime.LockOSThread()
 	_ = os.Unsetenv("AGENTTREE_PROCESS_GUARDIAN")
+	keepTree := os.Getenv("AGENTTREE_PROCESS_KEEP_TREE") == "1"
+	_ = os.Unsetenv("AGENTTREE_PROCESS_KEEP_TREE")
 	control := os.NewFile(3, "control")
 	ready := os.NewFile(4, "ready")
 	syscall.CloseOnExec(3)
@@ -41,9 +43,9 @@ func init() {
 	group := -cmd.Process.Pid
 	_ = json.NewEncoder(ready).Encode(guardianReady{PID: cmd.Process.Pid})
 	_ = ready.Close()
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
+	controlClosed := make(chan struct{})
 	go func() {
+		defer close(controlClosed)
 		var command [1]byte
 		for {
 			_, err := control.Read(command[:])
@@ -54,8 +56,14 @@ func init() {
 			_ = syscall.Kill(group, syscall.SIGTERM)
 		}
 	}()
-	err := <-done
-	_ = syscall.Kill(group, syscall.SIGKILL)
+	if keepTree {
+		// Keep the launcher unreaped so its process group ID cannot be reused.
+		<-controlClosed
+	}
+	err := cmd.Wait()
+	if !keepTree {
+		_ = syscall.Kill(group, syscall.SIGKILL)
+	}
 	if err != nil {
 		if exit, ok := err.(*exec.ExitError); ok && exit.ExitCode() > 0 {
 			os.Exit(exit.ExitCode())
@@ -70,7 +78,7 @@ type guardianReady struct {
 	Error string
 }
 
-func start(cmd *exec.Cmd) (func(time.Duration) error, int, error) {
+func start(cmd *exec.Cmd, keepTree bool) (func(time.Duration) error, int, error) {
 	executable, err := os.Executable()
 	if err != nil {
 		return nil, 0, err
@@ -90,6 +98,9 @@ func start(cmd *exec.Cmd) (func(time.Duration) error, int, error) {
 	cmd.Args = append([]string{executable, guardianArg, cmd.Path}, cmd.Args[1:]...)
 	cmd.Path = executable
 	cmd.Env = append(cmd.Env, "AGENTTREE_PROCESS_GUARDIAN=1")
+	if keepTree {
+		cmd.Env = append(cmd.Env, "AGENTTREE_PROCESS_KEEP_TREE=1")
+	}
 	cmd.ExtraFiles = []*os.File{controlR, readyW}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGTERM}
 	if err := cmd.Start(); err != nil {

@@ -19,6 +19,8 @@ type Spec struct {
 	Env            []string
 	Stdout, Stderr io.Writer
 	Stdin          io.Reader
+	// KeepTree retains descendants after the launcher exits, until Stop or cancellation.
+	KeepTree bool
 }
 
 type Process struct {
@@ -29,6 +31,7 @@ type Process struct {
 	stop    func(time.Duration) error
 	once    sync.Once
 	stopErr error
+	stopped chan struct{}
 }
 
 func Start(ctx context.Context, s Spec) (*Process, error) {
@@ -46,13 +49,15 @@ func Start(ctx context.Context, s Spec) (*Process, error) {
 	cmd.Dir, cmd.Env = s.Dir, append(os.Environ(), s.Env...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = s.Stdin, s.Stdout, s.Stderr
 	// A descendant retaining a pipe must not hold Wait open indefinitely.
-	cmd.WaitDelay = time.Second
+	if !s.KeepTree {
+		cmd.WaitDelay = time.Second
+	}
 	proc.HideWindow(cmd)
-	stop, pid, err := start(cmd)
+	stop, pid, err := start(cmd, s.KeepTree)
 	if err != nil {
 		return nil, fmt.Errorf("start %q: %w", s.Command[0], err)
 	}
-	p := &Process{pid: pid, done: make(chan struct{}), cleaned: make(chan struct{}), stop: stop}
+	p := &Process{pid: pid, done: make(chan struct{}), cleaned: make(chan struct{}), stopped: make(chan struct{}), stop: stop}
 	go func() { p.err = cmd.Wait(); close(p.done) }()
 	go func() {
 		defer close(p.cleaned)
@@ -60,7 +65,15 @@ func Start(ctx context.Context, s Spec) (*Process, error) {
 		case <-ctx.Done():
 			_ = p.Stop(time.Second)
 		case <-p.done:
-			_ = p.Stop(0)
+			if s.KeepTree {
+				select {
+				case <-ctx.Done():
+					_ = p.Stop(time.Second)
+				case <-p.stopped:
+				}
+			} else {
+				_ = p.Stop(0)
+			}
 		}
 	}()
 	return p, nil
@@ -69,7 +82,7 @@ func Start(ctx context.Context, s Spec) (*Process, error) {
 func (p *Process) PID() int    { return p.pid }
 func (p *Process) Wait() error { <-p.cleaned; return p.err }
 func (p *Process) Stop(grace time.Duration) error {
-	p.once.Do(func() { p.stopErr = p.stop(grace) })
+	p.once.Do(func() { p.stopErr = p.stop(grace); close(p.stopped) })
 	<-p.done
 	return p.stopErr
 }
