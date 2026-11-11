@@ -15,6 +15,7 @@ import (
 	"github.com/ShiQu1218/AgentTree/internal/auth"
 	"github.com/ShiQu1218/AgentTree/internal/event"
 	"github.com/ShiQu1218/AgentTree/internal/graph"
+	"github.com/ShiQu1218/AgentTree/internal/session"
 	"github.com/ShiQu1218/AgentTree/internal/store"
 )
 
@@ -36,14 +37,15 @@ type Info struct {
 }
 
 type Options struct {
-	Store   *store.Store
-	Types   TypeSource // nil: the built-in types
-	Engine  Resolver   // nil: nodes have no state and no actions
-	Info    func() Info
-	Metrics MetricsSource
-	Peers   Peers
-	Web     fs.FS
-	Ping    time.Duration // default 15s
+	Store    *store.Store
+	Types    TypeSource // nil: the built-in types
+	Engine   Resolver   // nil: nodes have no state and no actions
+	Info     func() Info
+	Metrics  MetricsSource
+	Peers    Peers
+	Web      fs.FS
+	Ping     time.Duration    // default 15s
+	Sessions *session.Manager // nil: no terminal sessions
 }
 
 type server struct{ o Options }
@@ -64,6 +66,7 @@ func New(o Options) http.Handler {
 	mux.HandleFunc("DELETE /api/v1/local/nodes/{id}", s.deleteNode)
 	mux.HandleFunc("POST /api/v1/local/nodes/{id}/call/{action}", s.callNode)
 	mux.HandleFunc("GET /api/v1/local/events", s.localEvents)
+	mux.HandleFunc("GET /api/v1/local/sessions/{id}/ws", s.sessionWS)
 	s.canvasRoutes(mux)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		auth.Error(w, http.StatusNotFound, "not_found", "No such API route.")

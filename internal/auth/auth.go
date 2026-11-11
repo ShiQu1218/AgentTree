@@ -64,8 +64,7 @@ func Middleware(c Config) func(http.Handler) http.Handler {
 				Error(w, http.StatusForbidden, "host", "This address is not accepted.")
 				return
 			}
-			if !safeMethod(r.Method) && crossSite(r) {
-				Error(w, http.StatusForbidden, "origin", "Requests from other sites are not accepted.")
+			if !safeMethod(r.Method) && !CheckOrigin(w, r) {
 				return
 			}
 			switch c.Mode {
@@ -101,6 +100,15 @@ func crossSite(r *http.Request) bool {
 		return true
 	}
 	return r.Header.Get("Sec-Fetch-Site") == "cross-site"
+}
+
+// CheckOrigin applies the same origin policy to upgrades as to API writes.
+func CheckOrigin(w http.ResponseWriter, r *http.Request) bool {
+	if crossSite(r) {
+		Error(w, http.StatusForbidden, "origin", "Requests from other sites are not accepted.")
+		return false
+	}
+	return true
 }
 
 func presented(r *http.Request) string {

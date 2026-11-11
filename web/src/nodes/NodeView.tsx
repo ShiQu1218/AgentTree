@@ -1,4 +1,4 @@
-import { Handle, Position, type NodeProps } from "@xyflow/react";
+import { Handle, NodeResizer, Position, type NodeProps } from "@xyflow/react";
 import type { ComponentType } from "react";
 import type { FlowNode, NodeData } from "../graph";
 import { text } from "../i18n";
@@ -6,6 +6,7 @@ import { ComputerFace } from "./ComputerNode";
 import { Fields } from "./Fields";
 import { LoadFace } from "./LoadNode";
 import { Title } from "./Title";
+import { TerminalFace } from "./TerminalNode";
 
 /**
  * Bodies for node types that are not a plain form. A type picks one with its
@@ -14,6 +15,7 @@ import { Title } from "./Title";
 const faces: Record<string, ComponentType<{ data: NodeData }>> = {
   computer: ComputerFace,
   load: LoadFace,
+  terminal: TerminalFace,
 };
 
 const statusText: Record<string, string> = {
@@ -36,7 +38,7 @@ function Status({ data }: { data: NodeData }) {
 }
 
 /** Every node on the canvas: ports from its type, then its face or its field form. */
-export function NodeView({ data }: NodeProps<FlowNode>) {
+export function NodeView({ data, selected }: NodeProps<FlowNode>) {
   const { machine, node, offline, type } = data;
   // Without its type, a node still shows the wires it has, so they do not vanish from the canvas.
   const inputs = type?.inputs ?? Object.keys(node.inputs).map((name) => ({ name, type: name === "host" ? "host" : "unknown" }));
@@ -47,6 +49,7 @@ export function NodeView({ data }: NodeProps<FlowNode>) {
   const Face = type?.face ? faces[type.face] : undefined;
   return (
     <div className={`node ${type?.face ?? "plugin"}`} data-testid={`node-${type?.face ?? "plugin"}`} data-type={node.type}>
+      {type?.face === "terminal" && <NodeResizer minWidth={360} minHeight={240} isVisible={selected && !offline} />}
       {hostIn && <Handle type="target" position={Position.Left} id={hostIn.name} className="port-host" />}
       <header>
         {type?.face === "computer" && <span className={`dot ${machine.state}`} aria-hidden="true" />}

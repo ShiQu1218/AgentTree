@@ -70,7 +70,7 @@ func TestSnapshotCarriesTypesAndStates(t *testing.T) {
 	if err := json.Unmarshal(nextEvent(t, ch, "snapshot").Data, &snap); err != nil {
 		t.Fatal(err)
 	}
-	if len(snap.Types) != 3 || snap.Types[0].Name != "computer" || snap.Types[1].Name != "echo" || snap.States == nil {
+	if len(snap.Types) != len(graph.Builtins())+1 || snap.Types[0].Name != "computer" || snap.Types[1].Name != "echo" || snap.States == nil {
 		t.Fatalf("snapshot = %+v", snap)
 	}
 
@@ -98,7 +98,7 @@ func TestSnapshotCarriesTypesAndStates(t *testing.T) {
 	reg.Unregister("echo")
 	var types struct{ Types []graph.Type }
 	_ = json.Unmarshal(nextEvent(t, ch, "types").Data, &types)
-	if len(types.Types) != 2 {
+	if len(types.Types) != len(graph.Builtins()) {
 		t.Fatalf("types after removing the plugin = %+v", types.Types)
 	}
 }

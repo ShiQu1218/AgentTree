@@ -23,6 +23,10 @@ const en = {
   statusError: "Error",
   statusOfflineInput: "A computer this node depends on is offline.",
   on: "On",
+  terminal: "Terminal",
+  terminalNotStarted: "Not started",
+  terminalExited: "Exited ({code})",
+  terminalLeaveHint: "Press Ctrl+Shift+F6 to leave the terminal.",
 };
 
 export type Text = typeof en;
@@ -52,6 +56,10 @@ const zhTW: Text = {
   statusError: "錯誤",
   statusOfflineInput: "這個節點依賴的電腦離線了。",
   on: "開啟",
+  terminal: "終端機",
+  terminalNotStarted: "尚未啟動",
+  terminalExited: "已結束（{code}）",
+  terminalLeaveHint: "按 Ctrl+Shift+F6 離開終端機。",
 };
 
 /** The interface text for the browser's language. */

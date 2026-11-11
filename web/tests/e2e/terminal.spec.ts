@@ -1,0 +1,76 @@
+import { test, expect, type Page, type WebSocketRoute } from "@playwright/test";
+
+const machine = { id: "nA", name: "alpha", dnsName: "alpha.ts.net", os: "windows", state: "online", self: true, version: "test", protocol: 2 };
+const terminalType = { name: "terminal", title: "Terminal", face: "terminal", inputs: [{ name: "session", type: "session" }], outputs: [], fields: [] };
+const terminalNode = { id: "term", type: "terminal", title: "Terminal", position: { x: 0, y: 0 }, fields: {}, inputs: { session: [{ machine: "nA", node: "agent", port: "session" }] } };
+
+async function open(page: Page, started = true) {
+  const events = [
+    { type: "machines", data: [machine] },
+    { type: "snapshot", machine: "nA", data: { nodes: [terminalNode], types: [terminalType], states: started ? { agent: { outputs: { session: { type: "session", value: { machine: "nB", sessionId: "abc" } } }, status: { state: "ok" } } } : {} } },
+  ];
+  await page.route("**/api/v1/events", (route) => route.fulfill({ contentType: "text/event-stream", body: events.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join("") }));
+  await page.goto("/");
+}
+
+test("terminal sends keys and resize, reconnects with fresh replay, and shows exit", async ({ page }) => {
+  const sockets: WebSocketRoute[] = [];
+  const received: (string | Buffer)[] = [];
+  let replay = false;
+  await page.routeWebSocket("**/api/v1/m/nB/sessions/abc/ws", (ws) => {
+    sockets.push(ws);
+    ws.onMessage((message) => received.push(message));
+    ws.send(Buffer.from(`\x1b[32m${replay ? "REPLAY台灣Ａ" : "FIRST台灣Ａ"}\x1b[0m\r\n`));
+  });
+  await open(page);
+  const terminal = page.getByTestId("node-terminal");
+  await expect(terminal.locator(".xterm-accessibility-tree")).toContainText("FIRST台灣Ａ");
+  await terminal.getByRole("textbox", { name: "Terminal", exact: true }).focus();
+  await page.keyboard.type("hello");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Control+c");
+  await page.keyboard.press("Backspace");
+  await expect.poll(() => Buffer.concat(received.filter(Buffer.isBuffer)).toString()).toContain("hello\x1b[D\x1b[Z\x03\x7f");
+  await expect(terminal).toBeVisible();
+  const pasteStart = received.length;
+  await terminal.getByRole("textbox", { name: "Terminal", exact: true }).evaluate((el) => {
+    const data = new DataTransfer(); data.setData("text/plain", "中".repeat(24000));
+    el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await expect.poll(() => Buffer.concat(received.slice(pasteStart).filter(Buffer.isBuffer)).byteLength).toBe(72000);
+  expect(received.slice(pasteStart).filter(Buffer.isBuffer).every((b) => b.byteLength <= 65536)).toBe(true);
+  await page.keyboard.press("Control+Shift+F6");
+  await expect(page.locator('[data-id="nA/term"]')).toBeFocused();
+  await expect.poll(() => received.filter((v) => typeof v === "string").some((v) => JSON.parse(v as string).type === "resize")).toBe(true);
+  // Select the node and use its actual resize handle.
+  await terminal.locator("header").click();
+  const handle = page.locator(".react-flow__resize-control.bottom.right");
+  const box = await handle.boundingBox();
+  expect(box).not.toBeNull();
+  const before = received.length;
+  await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box!.x + 100, box!.y + 80, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(() => received.slice(before).some((v) => typeof v === "string" && JSON.parse(v).type === "resize")).toBe(true);
+  const initialSockets = sockets.length;
+  replay = true;
+  sockets.at(-1)!.close({ code: 1012, reason: "test reconnect" });
+  await expect.poll(() => sockets.length).toBe(initialSockets + 1);
+  await expect(terminal.locator(".xterm-accessibility-tree")).toContainText("REPLAY台灣Ａ");
+  await expect(terminal.locator(".xterm-accessibility-tree")).not.toContainText("FIRST");
+  sockets.at(-1)!.send(JSON.stringify({ type: "exit", code: 7 }));
+  sockets.at(-1)!.close();
+  await expect(terminal.getByRole("status")).toHaveText("Exited (7)");
+  await page.waitForTimeout(1200);
+  expect(sockets).toHaveLength(initialSockets + 1);
+});
+
+test("an unwired or unstarted terminal shows its state without connecting", async ({ page }) => {
+  let connected = false;
+  await page.routeWebSocket("**/sessions/**/ws", () => { connected = true; });
+  await open(page, false);
+  await expect(page.getByTestId("node-terminal").getByRole("status")).toHaveText("Not started");
+  expect(connected).toBe(false);
+});

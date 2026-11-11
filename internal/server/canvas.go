@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strings"
 
 	"github.com/ShiQu1218/AgentTree/internal/auth"
 	"github.com/ShiQu1218/AgentTree/internal/event"
@@ -45,6 +46,12 @@ func (s *server) canvasRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /api/v1/m/{machine}/nodes/{id}", s.onMachine(s.patchNode))
 	mux.HandleFunc("DELETE /api/v1/m/{machine}/nodes/{id}", s.onMachine(s.deleteNode))
 	mux.HandleFunc("POST /api/v1/m/{machine}/nodes/{id}/call/{action}", s.onMachine(s.callNode))
+	mux.HandleFunc("GET /api/v1/m/{machine}/sessions/{id}/ws", func(w http.ResponseWriter, r *http.Request) {
+		// Validate before forwarding strips the browser's Origin.
+		if auth.CheckOrigin(w, r) {
+			s.onMachine(s.sessionWS)(w, r)
+		}
+	})
 }
 
 func (s *server) machines() []Machine {
@@ -74,11 +81,17 @@ func (s *server) onMachine(local http.HandlerFunc) http.HandlerFunc {
 				out := r.Clone(r.Context())
 				// Every /m/{machine}/... route has the same shape under /local/.
 				out.URL.Path = "/api/v1/local/nodes"
+				if strings.HasSuffix(r.Pattern, "/sessions/{id}/ws") {
+					out.URL.Path = "/api/v1/local/sessions"
+				}
 				if id != "" {
 					out.URL.Path += "/" + id
 				}
 				if action := r.PathValue("action"); action != "" {
 					out.URL.Path += "/call/" + url.PathEscape(action)
+				}
+				if strings.HasSuffix(r.Pattern, "/sessions/{id}/ws") {
+					out.URL.Path += "/ws"
 				}
 				out.URL.RawPath = ""
 				// The peer trusts this daemon by its Tailscale identity. The browser's

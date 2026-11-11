@@ -22,6 +22,7 @@ import (
 	"github.com/ShiQu1218/AgentTree/internal/metrics"
 	"github.com/ShiQu1218/AgentTree/internal/resolve"
 	"github.com/ShiQu1218/AgentTree/internal/server"
+	"github.com/ShiQu1218/AgentTree/internal/session"
 	"github.com/ShiQu1218/AgentTree/internal/store"
 	"github.com/ShiQu1218/AgentTree/internal/tailnet"
 )
@@ -48,7 +49,8 @@ type Options struct {
 	Ready        func(loopbackURL string)
 	// Setup runs once before the daemon serves. Node type providers (plugins,
 	// engines, terminals) register their types here. ctx ends when the daemon stops.
-	Setup func(ctx context.Context, c Core) error
+	Setup     func(ctx context.Context, c Core) error
+	TestShell bool // tests only: register test.shell; never exposed by the CLI
 }
 
 // Core is what node type providers build on.
@@ -112,20 +114,28 @@ func Run(ctx context.Context, o Options) error {
 	}
 	peers := mesh.New(mesh.Config{Source: d.source, Port: o.Port, Protocol: server.Protocol, CacheDir: o.DataDir, Poll: o.Poll, Idle: o.Idle})
 	engine := resolve.New(resolve.Options{Self: d.id.Machine, Store: st, Registry: registry, Peers: quietPeers{peers}})
+	sessions := session.New(ctx)
+	defer sessions.Shutdown()
+	if o.TestShell {
+		if err := session.RegisterTestShell(registry, sessions, d.id.Machine); err != nil {
+			return err
+		}
+	}
 	if o.Setup != nil {
 		if err := o.Setup(ctx, Core{Self: d.id.Machine, DataDir: o.DataDir, Store: st, Registry: registry, Engine: engine}); err != nil {
 			return fmt.Errorf("set up node types: %w", err)
 		}
 	}
 	api := server.New(server.Options{
-		Store:   st,
-		Types:   registry,
-		Engine:  engine,
-		Info:    d.info,
-		Metrics: metrics.NewBroker(metrics.Collect, metricsInterval),
-		Peers:   peers,
-		Web:     o.Web,
-		Ping:    o.Ping,
+		Store:    st,
+		Types:    registry,
+		Engine:   engine,
+		Info:     d.info,
+		Metrics:  metrics.NewBroker(metrics.Collect, metricsInterval),
+		Peers:    peers,
+		Web:      o.Web,
+		Ping:     o.Ping,
+		Sessions: sessions,
 	})
 
 	listener, err := net.Listen("tcp", o.LoopbackAddr)
