@@ -428,9 +428,10 @@ test("hosted nodes sharing a computer name show DNS", async ({ page }) => {
  await open(page, [
   { type: "machines", data: [machine("nA", {self: true, name: "same"}), machine("nB", {name: "same"})] },
   { type: "snapshot", machine: "nA", data: {nodes: [computer(0)]} },
-  { type: "snapshot", machine: "nB", data: {nodes: [computer(220), load("nB", 220)]} },
+  { type: "snapshot", machine: "nB", data: {nodes: [computer(220), load("nB", 220), hosted("nB", "en", "missing.engine", 700, 220)]} },
  ]);
  await expect(page.locator('[data-id="nB/aaaa"]')).toContainText("nB.example.ts.net");
+ await expect(page.locator('[data-id="nB/en"]')).toContainText("nB.example.ts.net");
 });
 
 
@@ -546,4 +547,15 @@ test("a move skips and warns about dependents on offline computers", async ({ pa
  await dragHostTo(page, "nA", "nB/en");
  await expect(page.getByTestId("error-bar")).toContainText("offline computers were skipped");
  expect(seen.map(r => r.method())).toEqual(["POST", "DELETE"]);
+});
+
+
+test("reconnection takes precedence over the Tailscale notice", async ({ page }) => {
+ await open(page, twoMachines);
+ await expect(page.getByTestId("node-computer")).toHaveCount(2);
+ await emit(page, {type: "tailnet", machine: "nA", data: {available: false, reason: "signed out"}});
+ await expect(page.getByTestId("tailnet-bar")).toBeVisible();
+ await page.evaluate(() => (window as unknown as {__drop: () => void}).__drop());
+ await expect(page.getByTestId("tailnet-bar")).toHaveCount(0);
+ await expect(page.getByRole("status")).toContainText("Reconnecting");
 });

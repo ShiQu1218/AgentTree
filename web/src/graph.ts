@@ -46,7 +46,7 @@ export interface NodeData extends Record<string, unknown> {
   machine: Machine;
   node: GraphNode;
   offline: boolean;
-  /** Computer nodes: show the DNS name because another computer has the same name. */
+  /** Computers and hosted nodes: distinguish computers that share a name. */
   showDns: boolean;
   /** Incompatible computers: which side has the older version. */
   update?: "this" | "that";
@@ -182,7 +182,7 @@ export function toFlow(state: State): { nodes: FlowNode[]; edges: FlowEdge[] } {
       const id = flowId(machine.id, node.id);
       const isComputer = node.type === "computer";
       const type = types[node.type];
-      const data: NodeData = { machine, node, offline: !online, showDns: (isComputer || !!type?.inputs?.some((p) => p.type === "host")) && (nameCount.get(machine.name) ?? 0) > 1, type };
+      const data: NodeData = { machine, node, offline: !online, showDns: (isComputer || !!node.inputs.host?.length) && (nameCount.get(machine.name) ?? 0) > 1, type };
       if (online) {
         data.state = state.states[machine.id]?.[node.id];
       }

@@ -236,3 +236,12 @@ describe("formatBytes", () => {
     expect(formatBytes(0)).toBe("0 MB");
   });
 });
+
+
+test("tailnet availability belongs to this computer and survives machine updates", () => {
+ const down: ServerEvent = {type: "tailnet", machine: "nA", data: {available: false, reason: "signed out"}};
+ const state = apply([...twoMachines, down, {type: "machines", data: [machine("nA", {self: true}), machine("nB")]}]);
+ expect(state.tailnet).toEqual({available: false, reason: "signed out"});
+ expect(reduce(state, {...down, machine: "nB", data: {available: true}})).toBe(state);
+ expect(reduce(state, {...down, data: {available: true}}).tailnet?.available).toBe(true);
+});
