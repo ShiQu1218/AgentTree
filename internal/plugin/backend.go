@@ -576,6 +576,15 @@ type nodeLogWriter struct {
 	partial []byte
 }
 
+func (w *nodeLogWriter) flush() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(w.partial) > 0 {
+		w.logs.Add(w.id, string(w.partial))
+		w.partial = nil
+	}
+}
+
 // shortcut: child log lines are truncated at 1 MiB; add chunked log storage if larger lines are needed.
 
 func (w *nodeLogWriter) Write(p []byte) (int, error) {

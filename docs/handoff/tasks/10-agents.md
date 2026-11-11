@@ -21,7 +21,7 @@ environment it needs) and `internal/agent/winfiles/workspace.go`.
      command: claude
      args: ["--model", "{field.model}"]          # an argument with an empty placeholder is dropped
      dir: "{input.workspace.path}"
-     env: {ANTHROPIC_BASE_URL: "{input.llm.apiBase}"}   # a variable with an empty placeholder is not set
+     env: {ANTHROPIC_BASE_URL: "{input.llm.apiRoot}"}   # a variable with an empty placeholder is not set
      when: {...}                                   # optional per-variant blocks; keep it minimal
    ```
    Placeholders as in task 06 (same parser — share it, do not copy it).

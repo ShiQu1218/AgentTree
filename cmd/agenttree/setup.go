@@ -24,7 +24,8 @@ func (p *providers) setup(ctx context.Context, c daemon.Core) error {
 	if err := plugins.Install(c.DataDir); err != nil {
 		log.Printf("shipped plugins: %v", err)
 	}
-	p.host = plugin.NewHost(c.Registry, c.DataDir, map[string]plugin.Kind{"backend": p.backends, "pty": plugin.NewPTYs(c.Sessions, c.Engine, c.Self)})
+	processes := plugin.NewProcesses(ctx, c.Engine, p.backends.Logs)
+	p.host = plugin.NewHost(c.Registry, c.DataDir, map[string]plugin.Kind{"backend": p.backends, "process": processes, "pty": plugin.NewPTYs(c.Sessions, c.Engine, c.Self)})
 	for _, err := range p.host.LoadAll() {
 		log.Printf("plugin: %v", err)
 	}

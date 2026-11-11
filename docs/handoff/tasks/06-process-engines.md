@@ -15,10 +15,12 @@ process:
   stop: lms server stop            # optional; otherwise the started tree is stopped
   health: http://127.0.0.1:1234/v1/models   # loopback URLs only
   models: lms ls --json            # optional; stdout parsed as JSON list of strings or objects with id/name/path
+  # models may also be {command: "...", list: "presets"}: `list` is a dotted key path to the array inside a JSON object
   load: lms load {field.model} --context-length {field.context} -y   # optional
   status: {url: http://127.0.0.1:1234/..., rows: {...}}               # optional, design it small
   offer:
-    llm: {apiBase: {$tunnel: "http://127.0.0.1:1234/v1"}, model: "{field.model}"}
+    llm: {apiBase: {$tunnel: "http://127.0.0.1:1234/v1"}, apiRoot: {$tunnel: "http://127.0.0.1:1234"}, model: "{field.model}"}
+    # apiBase: OpenAI-style base including /v1. apiRoot: the server root, for clients that add their own path (Anthropic SDKs add /v1/messages).
 ```
 
 ## Build

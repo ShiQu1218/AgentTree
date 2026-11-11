@@ -9,7 +9,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func start(cmd *exec.Cmd) (func(time.Duration) error, int, error) {
+func start(cmd *exec.Cmd, _ bool) (func(time.Duration) error, int, error) {
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
 		return nil, 0, err

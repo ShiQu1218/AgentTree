@@ -122,6 +122,9 @@ func TestKinds(t *testing.T) {
 			if kind != "backend" {
 				block = "    " + kind + ": {}\n"
 			}
+			if kind == "process" {
+				block = "    process: {start: tool, health: 'http://127.0.0.1:1234/health'}\n"
+			}
 			writePlugin(t, dir, "test", "name: test\nnodes:\n  - type: test.node\n    title: Test\n"+block)
 			k := &testKind{}
 			h := NewHost(reg, dir, map[string]Kind{kind: k})
