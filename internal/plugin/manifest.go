@@ -64,6 +64,7 @@ func load(file, folder string) (Manifest, error) {
 			Inputs, Outputs []graph.Port
 			Fields          []graph.Field
 			Process, PTY    map[string]any
+			UI              bool
 		}
 	}
 	dec := yaml.NewDecoder(bytes.NewReader(raw))
@@ -97,6 +98,23 @@ func load(file, folder string) (Manifest, error) {
 			return Manifest{}, fmt.Errorf("nodes[%d]: use at most one of process and pty", i)
 		}
 		t := graph.Type{Name: n.Type, Title: n.Title, Plugin: m.Name, Inputs: n.Inputs, Outputs: n.Outputs, Fields: n.Fields}
+		if n.UI {
+			root, err := os.OpenRoot(filepath.Dir(file))
+			if err != nil {
+				return Manifest{}, err
+			}
+			ui, err := root.OpenRoot("ui")
+			root.Close()
+			if err != nil {
+				return Manifest{}, fmt.Errorf("nodes[%d]: ui/index.html is required: %w", i, err)
+			}
+			info, err := ui.Stat("index.html")
+			ui.Close()
+			if err != nil || !info.Mode().IsRegular() {
+				return Manifest{}, fmt.Errorf("nodes[%d]: ui/index.html must be a regular file", i)
+			}
+			t.Face = "plugin-ui"
+		}
 		if err := graph.ValidateType(t); err != nil {
 			return Manifest{}, fmt.Errorf("nodes[%d]: %w", i, err)
 		}

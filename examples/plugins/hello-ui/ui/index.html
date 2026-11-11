@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hello UI</title>
+<style>
+  body { margin: 8px; font: 14px system-ui; color-scheme: light dark; }
+  label, button { display: block; margin: 8px 0; }
+</style>
+<label><span id="label">Greeting</span> <input id="greeting"></label>
+<button id="save">Save</button>
+<button id="echo">Echo</button>
+<output id="result"></output>
+<script>
+  const send = (type, data = {}) => parent.postMessage({agenttree: 1, type, ...data}, '*');
+  const greeting = document.querySelector('#greeting');
+  let request = 0;
+  addEventListener('message', (event) => {
+    if (event.source !== parent || event.data?.agenttree !== 1) return;
+    const message = event.data;
+    if (message.type === 'init' || message.type === 'update') {
+      greeting.value = message.node.fields.greeting ?? message.nodeType?.fields?.find(f => f.name === 'greeting')?.default ?? '';
+      for (const control of document.querySelectorAll('input,button')) control.disabled = message.offline;
+      document.documentElement.style.colorScheme = message.theme;
+    }
+    if (message.type === 'result') document.querySelector('#result').textContent = message.ok ? JSON.stringify(message.value) : message.error;
+  });
+  document.querySelector('#save').onclick = () => send('setField', {name: 'greeting', value: greeting.value});
+  // shortcut: Echo needs a backend, add one when the sample must execute actions without a test fixture.
+  document.querySelector('#echo').onclick = () => send('call', {requestId: String(++request), name: 'echo', args: {greeting: greeting.value}});
+  if (navigator.language.toLowerCase().startsWith('zh')) {
+    document.documentElement.lang = 'zh-Hant';
+    document.querySelector('#label').textContent = '問候語';
+    document.querySelector('#save').textContent = '儲存';
+    document.querySelector('#echo').textContent = '回傳';
+  }
+  send('ready');
+</script>
+</html>

@@ -58,6 +58,7 @@ type Options struct {
 	NodeLog  func(string) []string // nil: no log lines
 	Screen   *screen.Manager
 	Sessions *session.Manager // nil: no terminal sessions
+	DataDir  string           // plugin assets; empty disables UI serving
 }
 
 type server struct{ o Options }
@@ -81,6 +82,7 @@ func New(o Options) http.Handler {
 	mux.HandleFunc("GET /api/v1/local/nodes", s.listNodes)
 	mux.HandleFunc("GET /api/v1/local/nodes/{id}/log", s.nodeLog)
 	mux.HandleFunc("GET /api/v1/local/plugins", s.listPlugins)
+	mux.HandleFunc("GET /api/v1/local/plugins/{plugin}/ui/{path...}", s.pluginUI)
 	mux.HandleFunc("POST /api/v1/local/nodes", s.createNode)
 	mux.HandleFunc("PATCH /api/v1/local/nodes/{id}", s.patchNode)
 	mux.HandleFunc("DELETE /api/v1/local/nodes/{id}", s.deleteNode)
@@ -96,7 +98,15 @@ func New(o Options) http.Handler {
 		auth.Error(w, http.StatusNotFound, "not_found", "No such API route.")
 	})
 	mux.HandleFunc("/", s.web)
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// ServeMux must not redirect a traversal attempt onto a route outside the UI.
+		if strings.Contains(r.URL.Path, "/plugins/") && strings.Contains(r.URL.Path, "/ui/") && !validUIPath(strings.TrimPrefix(r.URL.Path, "/")) {
+			uiHeaders(w)
+			http.NotFound(w, r)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
 }
 
 func (s *server) nodeLog(w http.ResponseWriter, r *http.Request) {
@@ -145,7 +155,7 @@ func (s *server) web(w http.ResponseWriter, r *http.Request) {
 	h.Set("X-Frame-Options", "DENY")
 	h.Set("Referrer-Policy", "no-referrer")
 	// The graph library positions nodes with inline styles.
-	h.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-ancestors 'none'")
+	h.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self'; frame-ancestors 'none'")
 	if name == "index.html" {
 		h.Set("Cache-Control", "no-cache")
 		raw, err := fs.ReadFile(s.o.Web, name)

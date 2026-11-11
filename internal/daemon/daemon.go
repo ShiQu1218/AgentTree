@@ -224,6 +224,7 @@ func Run(ctx context.Context, o Options) error {
 		NodeLog:  o.NodeLog,
 		Screen:   screens,
 		Sessions: sessions,
+		DataDir:  o.DataDir,
 	})
 
 	protected := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

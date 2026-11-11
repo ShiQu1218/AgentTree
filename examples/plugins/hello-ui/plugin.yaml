@@ -1,0 +1,10 @@
+name: hello-ui
+version: 0.1.0
+nodes:
+  - type: hello-ui.hello
+    title: Hello UI
+    ui: true
+    fields:
+      - name: greeting
+        widget: text
+        default: Hello
