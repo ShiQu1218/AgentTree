@@ -70,6 +70,8 @@ type Options struct {
 	// Deliver may rewrite an offer before a node sees it; tunnels hook in here.
 	// Returning nil withholds the offer.
 	Deliver func(d Delivery) json.RawMessage
+	// Publish rewrites outputs before they are stored or sent to subscribers.
+	Publish func(nodeID string, outputs map[string]Output) map[string]Output
 	Timeout time.Duration                    // per Resolve call; default 10s
 	Log     func(format string, args ...any) // default log.Printf
 }
@@ -264,6 +266,9 @@ func (e *Engine) applyChange(c store.Change, dirty map[string]bool) {
 
 // forget drops the state of a deleted node and tells its runtime.
 func (e *Engine) forget(n graph.Node) {
+	if e.o.Publish != nil {
+		e.o.Publish(n.ID, nil)
+	}
 	if _, rt, ok := e.o.Registry.runtime(n.Type); ok {
 		if remover, ok := rt.(Remover); ok {
 			remover.Remove(n.ID)
@@ -451,6 +456,9 @@ func (e *Engine) order() []string {
 
 // store records a node's new state and marks the nodes that use its offers.
 func (e *Engine) store(id string, next State, dirty map[string]bool) {
+	if e.o.Publish != nil {
+		next.Outputs = e.o.Publish(id, next.Outputs)
+	}
 	e.mu.Lock()
 	old, had := e.states[id]
 	if had && reflect.DeepEqual(old, next) {
