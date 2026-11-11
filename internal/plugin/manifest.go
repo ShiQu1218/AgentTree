@@ -121,6 +121,11 @@ func load(file, folder string) (Manifest, error) {
 		if _, err := json.Marshal(t); err != nil {
 			return Manifest{}, fmt.Errorf("nodes[%d].fields must contain JSON-compatible values: %w", i, err)
 		}
+		if n.Process != nil {
+			if _, err := parseProcess(n.Process, t); err != nil {
+				return Manifest{}, fmt.Errorf("nodes[%d].process: %w", i, err)
+			}
+		}
 		m.Nodes = append(m.Nodes, NodeSpec{Type: t, Process: n.Process, PTY: n.PTY})
 	}
 	return m, nil

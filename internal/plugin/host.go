@@ -132,6 +132,9 @@ func (h *Host) reload(name string) error {
 			h.unregister(name, old)
 		}
 	}
+	if processes, ok := h.kinds["process"].(*Processes); ok {
+		processes.retain(dir, runtimes)
+	}
 	h.plugins[name] = info
 	return nil
 }
@@ -145,6 +148,9 @@ func (h *Host) unregister(plugin, name string) {
 func (h *Host) Remove(name string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if processes, ok := h.kinds["process"].(*Processes); ok {
+		processes.remove(filepath.Join(h.dir, name))
+	}
 	if backends, ok := h.kinds["backend"].(*Backends); ok {
 		backends.remove(filepath.Join(h.dir, name))
 	}
@@ -154,10 +160,13 @@ func (h *Host) Remove(name string) {
 	delete(h.plugins, name)
 }
 
-// Close stops backend runtimes and waits for their readers and processes.
+// Close stops runtimes and waits for their readers and processes.
 func (h *Host) Close() error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if processes, ok := h.kinds["process"].(*Processes); ok {
+		_ = processes.Close()
+	}
 	if backends, ok := h.kinds["backend"].(*Backends); ok {
 		return backends.Close()
 	}

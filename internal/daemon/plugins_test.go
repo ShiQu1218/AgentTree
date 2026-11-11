@@ -21,7 +21,7 @@ func TestManifestNodeOverHTTP(t *testing.T) {
 	if err := os.MkdirAll(folder, 0700); err != nil {
 		t.Fatal(err)
 	}
-	manifest := "name: test\nnodes:\n  - type: test.engine\n    title: Test\n    inputs: [{name: host, type: host}]\n    outputs: [{name: llm, type: llm}]\n    fields: [{name: enabled, widget: toggle, default: false}]\n    process: {}\n"
+	manifest := "name: test\nnodes:\n  - type: test.engine\n    title: Test\n    inputs: [{name: host, type: host}]\n    outputs: [{name: llm, type: llm}]\n    fields: [{name: enabled, widget: toggle, default: false}]\n    process: {start: tool, health: 'http://127.0.0.1:1234/health'}\n"
 	if err := os.WriteFile(filepath.Join(folder, "plugin.yaml"), []byte(manifest), 0600); err != nil {
 		t.Fatal(err)
 	}
