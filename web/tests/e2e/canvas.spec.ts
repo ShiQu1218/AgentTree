@@ -432,3 +432,12 @@ test("hosted nodes sharing a computer name show DNS", async ({ page }) => {
  ]);
  await expect(page.locator('[data-id="nB/aaaa"]')).toContainText("nB.example.ts.net");
 });
+
+
+test("an expired token explains how to reopen the canvas", async ({ page }) => {
+ await page.route("**/api/v1/machines", route => route.fulfill({status: 401}));
+ await open(page, twoMachines);
+ await expect(page.getByTestId("node-computer")).toHaveCount(2);
+ await page.evaluate(() => (window as unknown as {__drop: () => void}).__drop());
+ await expect(page.getByRole("status")).toContainText("agenttree open");
+});

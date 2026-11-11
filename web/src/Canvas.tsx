@@ -50,6 +50,7 @@ function merge(previous: FlowNode[], next: FlowNode[]): FlowNode[] {
 function Graph() {
   const [state, dispatch] = useReducer(reduce, empty);
   const [connected, setConnected] = useState(true);
+  const [expired, setExpired] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [nodes, setNodes] = useState<FlowNode[]>([]);
   const [selectedWires, setSelectedWires] = useState<ReadonlySet<string>>(new Set());
@@ -58,7 +59,7 @@ function Graph() {
   const [resync, bumpResync] = useReducer((n: number) => n + 1, 0);
   const { screenToFlowPosition } = useReactFlow();
 
-  useEffect(() => connect(dispatch, setConnected), []);
+  useEffect(() => connect(dispatch, setConnected, setExpired), []);
 
   const flow = useMemo(() => toFlow(state), [state]);
   useEffect(() => setNodes((previous) => merge(previous, flow.nodes)), [flow, resync]);
@@ -246,7 +247,7 @@ function Graph() {
       {nodes.length === 0 && <p className="empty">{text.connecting}</p>}
       {!connected && (
         <p className="bar" role="status">
-          {text.reconnecting}
+          {expired ? text.tokenExpired : text.reconnecting}
         </p>
       )}
       {error !== null && (

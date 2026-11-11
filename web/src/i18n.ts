@@ -1,6 +1,7 @@
 const en = {
   connecting: "Connecting…",
   reconnecting: "Reconnecting…",
+  tokenExpired: "Run `agenttree open` again.",
   requestFailed: "The change could not be saved.",
   dismiss: "Dismiss",
   name: "Name",
@@ -30,6 +31,7 @@ export type Text = typeof en;
 const zhTW: Text = {
   connecting: "連線中…",
   reconnecting: "重新連線中…",
+  tokenExpired: "請重新執行 `agenttree open`。",
   requestFailed: "無法儲存變更。",
   dismiss: "關閉",
   name: "名稱",
