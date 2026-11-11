@@ -81,6 +81,7 @@ type Engine struct {
 	states  map[string]State
 	subs    map[chan Update]struct{}
 	pending []Update // results pushed by runtimes, waiting for the loop
+	refresh []string
 	kick    chan struct{}
 
 	// Owned by the Run goroutine.
@@ -107,6 +108,17 @@ func New(o Options) *Engine {
 
 // SetDeliver replaces Options.Deliver. Call it before Run.
 func (e *Engine) SetDeliver(f func(d Delivery) json.RawMessage) { e.o.Deliver = f }
+
+// Refresh schedules another resolution of the named nodes. Safe from any goroutine.
+func (e *Engine) Refresh(nodeIDs ...string) {
+	e.mu.Lock()
+	e.refresh = append(e.refresh, nodeIDs...)
+	e.mu.Unlock()
+	select {
+	case e.kick <- struct{}{}:
+	default:
+	}
+}
 
 // Emit lets a runtime publish a new result for a node without being asked,
 // for example when a model finishes loading. It is safe to call from any
@@ -269,7 +281,14 @@ func (e *Engine) applyPending(dirty map[string]bool) {
 	e.mu.Lock()
 	pending := e.pending
 	e.pending = nil
+	refresh := e.refresh
+	e.refresh = nil
 	e.mu.Unlock()
+	for _, id := range refresh {
+		if _, ok := e.nodes[id]; ok {
+			dirty[id] = true
+		}
+	}
 	for _, u := range pending {
 		node, ok := e.nodes[u.ID]
 		if !ok {

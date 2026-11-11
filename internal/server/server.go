@@ -44,8 +44,9 @@ type Options struct {
 	Metrics MetricsSource
 	Peers   Peers
 	Web     fs.FS
-	Ping    time.Duration        // default 15s
-	Plugins func() []plugin.Info // nil: no plugins installed
+	Ping    time.Duration         // default 15s
+	Plugins func() []plugin.Info  // nil: no plugins installed
+	NodeLog func(string) []string // nil: no log lines
 }
 
 type server struct{ o Options }
@@ -61,6 +62,7 @@ func New(o Options) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/local/info", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, http.StatusOK, o.Info()) })
 	mux.HandleFunc("GET /api/v1/local/nodes", s.listNodes)
+	mux.HandleFunc("GET /api/v1/local/nodes/{id}/log", s.nodeLog)
 	mux.HandleFunc("GET /api/v1/local/plugins", s.listPlugins)
 	mux.HandleFunc("POST /api/v1/local/nodes", s.createNode)
 	mux.HandleFunc("PATCH /api/v1/local/nodes/{id}", s.patchNode)
@@ -73,6 +75,20 @@ func New(o Options) http.Handler {
 	})
 	mux.HandleFunc("/", s.web)
 	return mux
+}
+
+func (s *server) nodeLog(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.o.Store.Get(r.PathValue("id")); !ok {
+		fail(w, store.ErrNotFound)
+		return
+	}
+	lines := []string{}
+	if s.o.NodeLog != nil {
+		lines = append(lines, s.o.NodeLog(r.PathValue("id"))...)
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Lines []string `json:"lines"`
+	}{lines})
 }
 
 func (s *server) listPlugins(w http.ResponseWriter, _ *http.Request) {
