@@ -18,6 +18,9 @@ func writePID(dir string) (func(), error) {
 	if err := os.WriteFile(path+".tmp", raw, 0600); err != nil {
 		return nil, err
 	}
+	if err := os.Chmod(path+".tmp", 0600); err != nil {
+		return nil, err
+	}
 	if err := os.Rename(path+".tmp", path); err != nil {
 		return nil, err
 	}

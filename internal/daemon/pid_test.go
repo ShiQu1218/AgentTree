@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"testing"
 )
@@ -37,6 +38,9 @@ func TestCheckPID(t *testing.T) {
 
 func TestPIDFileLifecycle(t *testing.T) {
 	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "agenttree.pid.tmp"), []byte("stale"), 0644); err != nil {
+		t.Fatal(err)
+	}
 	cleanup, err := writePID(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -45,6 +49,12 @@ func TestPIDFileLifecycle(t *testing.T) {
 	raw, err := os.ReadFile(path)
 	if err != nil || string(raw) != strconv.Itoa(os.Getpid()) {
 		t.Fatalf("pid %q: %v", raw, err)
+	}
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(path)
+		if err != nil || info.Mode().Perm() != 0600 {
+			t.Fatalf("PID permissions: %v %v", info, err)
+		}
 	}
 	cleanup()
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
