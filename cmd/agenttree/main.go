@@ -130,6 +130,9 @@ func canvasURL() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if err := daemon.CheckRunning(dir); err != nil {
+		return "", err
+	}
 	raw, err := os.ReadFile(filepath.Join(dir, "token"))
 	if err != nil {
 		return "", fmt.Errorf("AgentTree has not run on this computer yet; start it with \"agenttree run\"")

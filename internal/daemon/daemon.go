@@ -103,6 +103,12 @@ func Run(ctx context.Context, o Options) error {
 	if err != nil {
 		return fmt.Errorf("AgentTree is already running or port %d is in use: %w", o.Port, err)
 	}
+	cleanupPID, err := writePID(o.DataDir)
+	if err != nil {
+		listener.Close()
+		return fmt.Errorf("write daemon PID: %w", err)
+	}
+	defer cleanupPID()
 	_, d.loopPort, _ = net.SplitHostPort(listener.Addr().String())
 	var handlerMu sync.RWMutex
 	var handler http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
