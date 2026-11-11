@@ -69,6 +69,7 @@ type Core struct {
 	Store    *store.Store
 	Registry *resolve.Registry
 	Engine   *resolve.Engine
+	Sessions *session.Manager // terminal sessions; agents open theirs here so Terminal nodes can attach
 }
 
 // quietPeers gives the engine peer events without load readings.
@@ -202,7 +203,7 @@ func Run(ctx context.Context, o Options) error {
 		}
 	}
 	if o.Setup != nil {
-		if err := o.Setup(ctx, Core{Self: d.id.Machine, DataDir: o.DataDir, Store: st, Registry: registry, Engine: engine}); err != nil {
+		if err := o.Setup(ctx, Core{Self: d.id.Machine, DataDir: o.DataDir, Store: st, Registry: registry, Engine: engine, Sessions: sessions}); err != nil {
 			return fmt.Errorf("set up node types: %w", err)
 		}
 	}

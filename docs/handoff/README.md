@@ -81,7 +81,7 @@ follow. A type name owned by another plugin (or by the core) is refused.
 
 ```go
 func setup(ctx context.Context, c daemon.Core) error
-type Core struct { Self, DataDir string; Store *store.Store; Registry *resolve.Registry; Engine *resolve.Engine }
+type Core struct { Self, DataDir string; Store *store.Store; Registry *resolve.Registry; Engine *resolve.Engine; Sessions *session.Manager }
 ```
 
 Add one call per provider. `ctx` ends when the daemon stops: stop your
