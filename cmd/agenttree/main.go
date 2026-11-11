@@ -191,10 +191,14 @@ func openCanvas() error {
 	} else {
 		cmd = exec.Command("xdg-open", url)
 	}
-	if err := cmd.Start(); err != nil {
+	return launchBrowser(cmd, url, os.Stdout)
+}
+
+func launchBrowser(cmd *exec.Cmd, url string, out io.Writer) error {
+	if err := cmd.Run(); err != nil {
 		// A headless machine has no browser; the address is still useful over SSH forwarding.
-		fmt.Println("Open this address in a browser on this computer:")
-		fmt.Println(url)
+		fmt.Fprintln(out, "Open this address in a browser on this computer:")
+		fmt.Fprintln(out, url)
 		return nil
 	}
 	return nil
