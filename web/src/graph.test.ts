@@ -200,6 +200,19 @@ const wired: ServerEvent[] = [
 ];
 
 describe("types and states", () => {
+  test("terminal faces follow the wired session offer and lose it when its owner goes offline", () => {
+    const state = apply([
+      { type: "machines", data: [machine("nA", { self: true }), machine("nB")] },
+      { type: "snapshot", machine: "nA", data: { nodes: [{ id: "term", type: "terminal", title: "Terminal", fields: {}, position: { x: 0, y: 0 }, inputs: { session: [{ machine: "nB", node: "agent", port: "session" }] } }] } },
+      { type: "snapshot", machine: "nB", data: { nodes: [], states: { agent: { outputs: { session: { type: "session", value: { machine: "nB", sessionId: "abc" } } }, status: { state: "ok" } } } } },
+    ]);
+    const terminal = toFlow(state).nodes.find((n) => n.id === "nA/term")!;
+    expect(terminal.data.session).toEqual({ machine: "nB", sessionId: "abc" });
+    expect(terminal.data.type?.inputs).toEqual([{ name: "session", type: "session" }]);
+    expect(terminal.style).toEqual({ width: 640, height: 360 });
+    const offline = reduce(state, { type: "machines", data: [machine("nA", { self: true }), machine("nB", { state: "offline" })] });
+    expect(toFlow(offline).nodes.find((n) => n.id === "nA/term")?.data.session).toBeUndefined();
+  });
   test("each machine has its own types, and nodes carry theirs", () => {
     const state = apply(wired);
     const byId = Object.fromEntries(toFlow(state).nodes.map((n) => [n.id, n]));

@@ -1,0 +1,113 @@
+import { useEffect, useRef, useState } from "react";
+import { Terminal } from "@xterm/xterm";
+import { FitAddon } from "@xterm/addon-fit";
+import "@xterm/xterm/css/xterm.css";
+import type { NodeData } from "../graph";
+import { text } from "../i18n";
+
+function sessionOffer(value: unknown): { machine: string; sessionId: string } | undefined {
+  if (!value || typeof value !== "object") return;
+  const offer = value as Record<string, unknown>;
+  if (typeof offer.machine === "string" && offer.machine.length > 0 && offer.machine.length <= 128 &&
+      typeof offer.sessionId === "string" && /^[a-z0-9]{1,64}$/.test(offer.sessionId)) {
+    return { machine: offer.machine, sessionId: offer.sessionId };
+  }
+}
+
+export function TerminalFace({ data }: { data: NodeData }) {
+  const target = sessionOffer(data.session);
+  const machine = target?.machine;
+  const sessionId = target?.sessionId;
+  const container = useRef<HTMLDivElement>(null);
+  const [status, setStatus] = useState(text.terminalNotStarted);
+
+  useEffect(() => {
+    if (!machine || !sessionId || !container.current || data.offline) {
+      setStatus(text.terminalNotStarted);
+      return;
+    }
+    const term = new Terminal({ fontSize: 13, scrollback: 5000, screenReaderMode: true });
+    const fit = new FitAddon();
+    term.loadAddon(fit);
+    term.open(container.current);
+    term.textarea?.setAttribute("aria-label", text.terminal);
+    term.textarea?.setAttribute("aria-description", text.terminalLeaveHint);
+    term.attachCustomKeyEventHandler((event) => {
+      if (event.key === "F6" && event.ctrlKey && event.shiftKey) {
+        event.preventDefault();
+        event.stopPropagation();
+        container.current?.closest<HTMLElement>(".react-flow__node")?.focus();
+        return false;
+      }
+      // Screen reader mode otherwise lets Tab also move browser focus.
+      if (event.key === "Tab") event.preventDefault();
+      return true;
+    });
+    let socket: WebSocket;
+    let timer: ReturnType<typeof setTimeout>;
+    let disposed = false;
+    let exited = false;
+    let frame = 0;
+    const resize = () => {
+      fit.fit();
+      if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
+    };
+    const observer = new ResizeObserver(() => { cancelAnimationFrame(frame); frame = requestAnimationFrame(resize); });
+    observer.observe(container.current);
+    const sendInput = (bytes: Uint8Array) => {
+      if (socket?.readyState !== WebSocket.OPEN || exited) return;
+      for (let offset = 0; offset < bytes.length; offset += 64 * 1024) socket.send(bytes.subarray(offset, offset + 64 * 1024));
+    };
+    const input = term.onData((value) => sendInput(new TextEncoder().encode(value)));
+    const binary = term.onBinary((value) => sendInput(Uint8Array.from(value, (ch) => ch.charCodeAt(0))));
+    const connect = () => {
+      setStatus(text.connecting);
+      const url = new URL(`/api/v1/m/${encodeURIComponent(machine)}/sessions/${encodeURIComponent(sessionId)}/ws`, location.href);
+      url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+      socket = new WebSocket(url);
+      socket.binaryType = "arraybuffer";
+      socket.onopen = () => {
+        if (disposed) return;
+        // Replay replaces the previous screen, rather than duplicating it on reconnect.
+        term.reset();
+        setStatus("");
+        resize();
+      };
+      socket.onmessage = (event) => {
+        if (disposed) return;
+        if (event.data instanceof ArrayBuffer) term.write(new Uint8Array(event.data));
+        else {
+          try {
+            const control = JSON.parse(event.data);
+            if (control.type === "exit" && Number.isInteger(control.code)) {
+              exited = true;
+              setStatus(text.terminalExited.replace("{code}", String(control.code)));
+            }
+          } catch { /* Ignore unknown control messages. */ }
+        }
+      };
+      socket.onclose = () => {
+        if (disposed || exited) return;
+        setStatus(text.reconnecting);
+        timer = setTimeout(connect, 1000);
+      };
+    };
+    connect();
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+      input.dispose();
+      binary.dispose();
+      socket.onclose = null;
+      socket.close();
+      term.dispose();
+    };
+  }, [machine, sessionId, data.offline]);
+
+  return <div className="terminal-face nodrag nowheel" onKeyDown={(e) => e.stopPropagation()} onKeyUp={(e) => e.stopPropagation()}>
+    <div className="terminal-screen" ref={container} />
+    <p className="notice" role="status">{status}</p>
+  </div>;
+}

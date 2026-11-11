@@ -17,6 +17,7 @@ import (
 	"github.com/ShiQu1218/AgentTree/internal/graph"
 	"github.com/ShiQu1218/AgentTree/internal/plugin"
 	"github.com/ShiQu1218/AgentTree/internal/screen"
+	"github.com/ShiQu1218/AgentTree/internal/session"
 	"github.com/ShiQu1218/AgentTree/internal/store"
 )
 
@@ -44,18 +45,19 @@ type TailnetStatus struct {
 }
 
 type Options struct {
-	Tailnet func() TailnetStatus // nil: no availability events
-	Store   *store.Store
-	Types   TypeSource // nil: the built-in types
-	Engine  Resolver   // nil: nodes have no state and no actions
-	Info    func() Info
-	Metrics MetricsSource
-	Peers   Peers
-	Web     fs.FS
-	Ping    time.Duration         // default 15s
-	Plugins func() []plugin.Info  // nil: no plugins installed
-	NodeLog func(string) []string // nil: no log lines
-	Screen  *screen.Manager
+	Tailnet  func() TailnetStatus // nil: no availability events
+	Store    *store.Store
+	Types    TypeSource // nil: the built-in types
+	Engine   Resolver   // nil: nodes have no state and no actions
+	Info     func() Info
+	Metrics  MetricsSource
+	Peers    Peers
+	Web      fs.FS
+	Ping     time.Duration         // default 15s
+	Plugins  func() []plugin.Info  // nil: no plugins installed
+	NodeLog  func(string) []string // nil: no log lines
+	Screen   *screen.Manager
+	Sessions *session.Manager // nil: no terminal sessions
 }
 
 type server struct{ o Options }
@@ -71,7 +73,9 @@ func New(o Options) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/local/info", func(w http.ResponseWriter, _ *http.Request) {
 		info := o.Info()
-		info.Warnings = o.Store.Warnings()
+		if o.Store != nil {
+			info.Warnings = o.Store.Warnings()
+		}
 		writeJSON(w, http.StatusOK, info)
 	})
 	mux.HandleFunc("GET /api/v1/local/nodes", s.listNodes)
@@ -86,6 +90,7 @@ func New(o Options) http.Handler {
 	// Settings have no /m/ route: only this machine's authenticated loopback canvas may change them.
 	mux.HandleFunc("GET /api/v1/local/screen/settings", s.screenSettings)
 	mux.HandleFunc("PATCH /api/v1/local/screen/settings", s.screenSettings)
+	mux.HandleFunc("GET /api/v1/local/sessions/{id}/ws", s.sessionWS)
 	s.canvasRoutes(mux)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		auth.Error(w, http.StatusNotFound, "not_found", "No such API route.")

@@ -49,6 +49,12 @@ func (s *server) canvasRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /api/v1/m/{machine}/nodes/{id}", s.onMachine(s.patchNode))
 	mux.HandleFunc("DELETE /api/v1/m/{machine}/nodes/{id}", s.onMachine(s.deleteNode))
 	mux.HandleFunc("POST /api/v1/m/{machine}/nodes/{id}/call/{action}", s.onMachine(s.callNode))
+	mux.HandleFunc("GET /api/v1/m/{machine}/sessions/{id}/ws", func(w http.ResponseWriter, r *http.Request) {
+		// Validate before forwarding strips the browser's Origin.
+		if auth.CheckOrigin(w, r) {
+			s.onMachine(s.sessionWS)(w, r)
+		}
+	})
 }
 
 func (s *server) machines() []Machine {
@@ -84,6 +90,8 @@ func (s *server) onMachine(local http.HandlerFunc) http.HandlerFunc {
 				out.URL.Path = "/api/v1/local/" + resource
 				if r.Pattern == "GET /api/v1/m/{machine}/screen/ws" {
 					out.URL.Path = "/api/v1/local/screen/ws"
+				} else if strings.HasSuffix(r.Pattern, "/sessions/{id}/ws") {
+					out.URL.Path = "/api/v1/local/sessions"
 				}
 				if id != "" {
 					out.URL.Path += "/" + id
@@ -93,6 +101,8 @@ func (s *server) onMachine(local http.HandlerFunc) http.HandlerFunc {
 				}
 				if strings.HasSuffix(r.Pattern, "/log") {
 					out.URL.Path += "/log"
+				} else if strings.HasSuffix(r.Pattern, "/sessions/{id}/ws") {
+					out.URL.Path += "/ws"
 				}
 				out.URL.RawPath = ""
 				// The peer trusts this daemon by its Tailscale identity. The browser's

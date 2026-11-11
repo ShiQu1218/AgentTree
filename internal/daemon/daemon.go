@@ -26,6 +26,7 @@ import (
 	"github.com/ShiQu1218/AgentTree/internal/resolve"
 	"github.com/ShiQu1218/AgentTree/internal/screen"
 	"github.com/ShiQu1218/AgentTree/internal/server"
+	"github.com/ShiQu1218/AgentTree/internal/session"
 	"github.com/ShiQu1218/AgentTree/internal/store"
 	"github.com/ShiQu1218/AgentTree/internal/tailnet"
 	"github.com/ShiQu1218/AgentTree/internal/tunnel"
@@ -53,9 +54,10 @@ type Options struct {
 	Ready        func(loopbackURL string)
 	// Setup runs once before the daemon serves. Node type providers (plugins,
 	// engines, terminals) register their types here. ctx ends when the daemon stops.
-	Setup   func(ctx context.Context, c Core) error
-	Plugins func() []plugin.Info // plugin inventory supplied by Setup's provider
-	NodeLog func(string) []string
+	Setup     func(ctx context.Context, c Core) error
+	Plugins   func() []plugin.Info // plugin inventory supplied by Setup's provider
+	NodeLog   func(string) []string
+	TestShell bool // tests only: register test.shell; never exposed by the CLI
 }
 
 // Core is what node type providers build on.
@@ -190,6 +192,13 @@ func Run(ctx context.Context, o Options) error {
 	if err := screens.Register(registry, engine, d.id.Machine); err != nil {
 		return err
 	}
+	sessions := session.New(ctx)
+	defer sessions.Shutdown()
+	if o.TestShell {
+		if err := session.RegisterTestShell(registry, sessions, d.id.Machine); err != nil {
+			return err
+		}
+	}
 	if o.Setup != nil {
 		if err := o.Setup(ctx, Core{Self: d.id.Machine, DataDir: o.DataDir, Store: st, Registry: registry, Engine: engine}); err != nil {
 			return fmt.Errorf("set up node types: %w", err)
@@ -204,16 +213,17 @@ func Run(ctx context.Context, o Options) error {
 			}
 			return server.TailnetStatus{Available: true}
 		},
-		Types:   registry,
-		Engine:  engine,
-		Info:    d.info,
-		Metrics: metrics.NewBroker(metrics.Collect, metricsInterval),
-		Peers:   peers,
-		Web:     o.Web,
-		Ping:    o.Ping,
-		Plugins: o.Plugins,
-		NodeLog: o.NodeLog,
-		Screen:  screens,
+		Types:    registry,
+		Engine:   engine,
+		Info:     d.info,
+		Metrics:  metrics.NewBroker(metrics.Collect, metricsInterval),
+		Peers:    peers,
+		Web:      o.Web,
+		Ping:     o.Ping,
+		Plugins:  o.Plugins,
+		NodeLog:  o.NodeLog,
+		Screen:   screens,
+		Sessions: sessions,
 	})
 
 	protected := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

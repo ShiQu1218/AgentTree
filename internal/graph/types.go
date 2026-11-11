@@ -68,6 +68,7 @@ func Builtins() TypeSet {
 		TypeComputer:  {Name: TypeComputer, Title: "Computer", Face: TypeComputer, Outputs: []Port{{Name: PortHost, Type: PortHost}, {Name: "screen", Type: "screen"}}},
 		TypeLoad:      {Name: TypeLoad, Title: "Load", Face: TypeLoad, Inputs: []Port{{Name: PortHost, Type: PortHost}}},
 		"screen-view": {Name: "screen-view", Title: "Screen view", Face: "screen", Inputs: []Port{{Name: "screen", Type: "screen"}}},
+		"terminal":    {Name: "terminal", Title: "Terminal", Face: "terminal", Inputs: []Port{{Name: "session", Type: "session"}}},
 	}
 }
 

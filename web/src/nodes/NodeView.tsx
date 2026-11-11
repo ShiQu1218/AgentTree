@@ -1,4 +1,4 @@
-import { Handle, Position, type NodeProps } from "@xyflow/react";
+import { Handle, NodeResizer, Position, type NodeProps } from "@xyflow/react";
 import { useContext, type ComponentType, type KeyboardEvent } from "react";
 import type { FlowNode, NodeData } from "../graph";
 import { text } from "../i18n";
@@ -8,6 +8,7 @@ import { LoadFace } from "./LoadNode";
 import { ActionsContext, Title } from "./Title";
 import { NodeLog } from "./NodeLog";
 import { ScreenFace } from "./ScreenNode";
+import { TerminalFace } from "./TerminalNode";
 
 /**
  * Bodies for node types that are not a plain form. A type picks one with its
@@ -17,6 +18,7 @@ const faces: Record<string, ComponentType<{ data: NodeData }>> = {
   computer: ComputerFace,
   load: LoadFace,
   screen: ScreenFace,
+  terminal: TerminalFace,
 };
 
 const statusText: Record<string, string> = {
@@ -58,6 +60,7 @@ export function NodeView({ data, selected }: NodeProps<FlowNode>) {
   const Face = type?.face ? faces[type.face] : undefined;
   return (
     <div className={`node ${type?.face ?? "plugin"}`} data-testid={`node-${type?.face ?? "plugin"}`} data-type={node.type}>
+      {type?.face === "terminal" && <NodeResizer minWidth={360} minHeight={240} isVisible={selected && !offline} />}
       {hostIn && <Handle type="target" position={Position.Left} id={hostIn.name} className="port-host" />}
       <header>
         {type?.face === "computer" && <span className={`dot ${machine.state}`} aria-hidden="true" />}

@@ -21,6 +21,7 @@ export const BUILTIN_TYPES: Record<string, NodeType> = {
   computer: { name: "computer", title: "Computer", face: "computer", inputs: [], outputs: [{ name: "host", type: "host" }, { name: "screen", type: "screen" }], fields: [] },
   load: { name: "load", title: "Load", face: "load", inputs: [{ name: "host", type: "host" }], outputs: [], fields: [] },
   "screen-view": { name: "screen-view", title: "Screen view", face: "screen", inputs: [{ name: "screen", type: "screen" }], outputs: [], fields: [] },
+  terminal: { name: "terminal", title: "Terminal", face: "terminal", inputs: [{ name: "session", type: "session" }], outputs: [], fields: [] },
 };
 
 export function typesOf(state: State, machine: string): Record<string, NodeType> {
@@ -57,6 +58,7 @@ export interface NodeData extends Record<string, unknown> {
   type?: NodeType;
   state?: NodeState;
   screen?: { machine: string; supported: boolean };
+  session?: unknown;
 }
 
 export type FlowNode = Node<NodeData>;
@@ -206,9 +208,15 @@ export function toFlow(state: State): { nodes: FlowNode[]; edges: FlowEdge[] } {
       if (node.type === "load") {
         data.metrics = state.metrics[machine.id];
       }
+      if (type?.face === "terminal") {
+        const ref = node.inputs.session?.[0];
+        const offer = ref && state.states[ref.machine]?.[ref.node]?.outputs[ref.port];
+        if (online && offer?.type === "session") data.session = offer.value;
+      }
       nodes.push({
         id,
         type: "node",
+        ...(type?.face === "terminal" ? { style: { width: 640, height: 360 } } : {}),
         position: node.position,
         data,
         draggable: online,

@@ -47,6 +47,10 @@ const en = {
   noSignal: "No signal",
   screenUnsupported: "Not supported on this system",
   resizeScreen: "Resize screen view",
+  terminal: "Terminal",
+  terminalNotStarted: "Not started",
+  terminalExited: "Exited ({code})",
+  terminalLeaveHint: "Press Ctrl+Shift+F6 to leave the terminal.",
 };
 
 export type Text = typeof en;
@@ -100,6 +104,10 @@ const zhTW: Text = {
   noSignal: "沒有訊號",
   screenUnsupported: "此系統不支援",
   resizeScreen: "調整螢幕檢視大小",
+  terminal: "終端機",
+  terminalNotStarted: "尚未啟動",
+  terminalExited: "已結束（{code}）",
+  terminalLeaveHint: "按 Ctrl+Shift+F6 離開終端機。",
 };
 
 /** The interface text for the browser's language. */
