@@ -37,7 +37,7 @@ func TestCopyReplacesExisting(t *testing.T) {
 	if err := os.WriteFile(dst, []byte("old binary, longer than the new one"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := copyFile(src, dst); err != nil {
+	if err := copyFile(src, dst, nil); err != nil {
 		t.Fatal(err)
 	}
 	raw, _ := os.ReadFile(dst)
@@ -60,7 +60,7 @@ func TestCopyOntoItselfKeepsFile(t *testing.T) {
 	if err := os.WriteFile(path, []byte("binary"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := copyFile(path, path); err != nil {
+	if err := copyFile(path, path, nil); err != nil {
 		t.Fatal(err)
 	}
 	if raw, _ := os.ReadFile(path); string(raw) != "binary" {
@@ -74,7 +74,7 @@ func TestCopyCreatesFolder(t *testing.T) {
 	if err := os.WriteFile(src, []byte("x"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := copyFile(src, filepath.Join(dir, "a", "b", "agenttree")); err != nil {
+	if err := copyFile(src, filepath.Join(dir, "a", "b", "agenttree"), nil); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -94,5 +94,35 @@ func TestUnitFileEscapesPercent(t *testing.T) {
 		if !strings.Contains(unit, want) {
 			t.Fatalf("missing %q: %s", want, unit)
 		}
+	}
+}
+
+func TestFailedCopyDoesNotStopDaemon(t *testing.T) {
+	stopped := false
+	dst := filepath.Join(t.TempDir(), "agenttree")
+	if err := copyFile("missing-source", dst, func() { stopped = true }); err == nil {
+		t.Fatal("expected failure")
+	}
+	if stopped {
+		t.Fatal("stopped before staging succeeded")
+	}
+}
+
+func TestStopsOnlyAfterStaging(t *testing.T) {
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "source"), filepath.Join(dir, "agenttree")
+	os.WriteFile(src, []byte("new"), 0700)
+	os.WriteFile(dst, []byte("old"), 0700)
+	stopped := false
+	err := copyFile(src, dst, func() {
+		staged, _ := os.ReadFile(dst + ".new")
+		old, _ := os.ReadFile(dst)
+		if string(staged) != "new" || string(old) != "old" {
+			t.Fatal("not safely staged")
+		}
+		stopped = true
+	})
+	if err != nil || !stopped {
+		t.Fatalf("err=%v stopped=%v", err, stopped)
 	}
 }

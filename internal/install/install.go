@@ -17,8 +17,7 @@ func Install(exe string) (installed string, err error) {
 	if err != nil {
 		return "", err
 	}
-	stopRunning(installed)
-	if err := copyFile(exe, installed); err != nil {
+	if err := copyFile(exe, installed, func() { stopRunning(installed) }); err != nil {
 		return "", err
 	}
 	if err := register(installed); err != nil {
@@ -44,10 +43,13 @@ func Uninstall() error {
 }
 
 // copyFile replaces dst with src through a temporary file, so a failed copy leaves dst intact.
-func copyFile(src, dst string) error {
+func copyFile(src, dst string, beforeReplace func()) error {
 	if same, err := sameFile(src, dst); err != nil {
 		return err
 	} else if same {
+		if beforeReplace != nil {
+			beforeReplace()
+		}
 		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
@@ -69,6 +71,9 @@ func copyFile(src, dst string) error {
 		copyErr = closeErr
 	}
 	if copyErr == nil {
+		if beforeReplace != nil {
+			beforeReplace()
+		}
 		copyErr = replace(tmp, dst)
 	}
 	if copyErr != nil {
