@@ -1,12 +1,16 @@
 package install
 
 import (
+	"os"
 	"testing"
 
 	"golang.org/x/sys/windows/registry"
 )
 
 func TestRunKeyRoundTrip(t *testing.T) {
+	if os.Getenv("AGENTTREE_TEST_AUTOSTART") != "1" {
+		t.Skip("set AGENTTREE_TEST_AUTOSTART=1 to test the real start-at-sign-in registry")
+	}
 	const name = "AgentTreeTestValue"
 	path := `C:\Users\someone\AppData\Local\AgentTree\agenttree.exe`
 	t.Cleanup(func() { _ = unregisterAs(name) })

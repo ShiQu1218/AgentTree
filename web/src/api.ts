@@ -30,6 +30,7 @@ export interface GraphNode {
   type: string;
   title: string;
   fields: Record<string, unknown>;
+  secretSet?: string[];
   inputs: Record<string, Ref[]>;
   position: Position;
 }
@@ -94,7 +95,7 @@ export interface ServerEvent {
   data: unknown;
 }
 
-export const EVENT_TYPES = ["machines", "snapshot", "node", "node.deleted", "state", "types", "metrics"] as const;
+export const EVENT_TYPES = ["tailnet", "machines", "snapshot", "node", "node.deleted", "state", "types", "metrics"] as const;
 
 export type NewNode = Pick<GraphNode, "type" | "title" | "position" | "inputs"> & { fields?: Record<string, unknown> };
 
@@ -156,10 +157,17 @@ export function callNode<T>(machine: string, id: string, action: string, args?: 
  * Opens the event stream. The browser reconnects by itself; each reconnect
  * starts with the machine list and a snapshot per machine.
  */
-export function connect(onEvent: (event: ServerEvent) => void, onStatus: (connected: boolean) => void): () => void {
+export function connect(onEvent: (event: ServerEvent) => void, onStatus: (connected: boolean) => void, onExpired: (expired: boolean) => void): () => void {
   const source = new EventSource("/api/v1/events");
-  source.onopen = () => onStatus(true);
-  source.onerror = () => onStatus(false);
+  let generation = 0;
+  source.onopen = () => { generation++; onStatus(true); onExpired(false); };
+  source.onerror = () => {
+    onStatus(false);
+    const probe = ++generation;
+    void fetch("/api/v1/machines").then((response) => {
+      if (probe === generation) onExpired(response.status === 401);
+    }).catch(() => undefined);
+  };
   for (const type of EVENT_TYPES) {
     source.addEventListener(type, (message) => {
       try {
@@ -169,5 +177,9 @@ export function connect(onEvent: (event: ServerEvent) => void, onStatus: (connec
       }
     });
   }
-  return () => source.close();
+  return () => { generation++; source.close(); };
+}
+
+export function localInfo(): Promise<{warnings?: string[]}> {
+ return request("GET", "/api/v1/local/info");
 }

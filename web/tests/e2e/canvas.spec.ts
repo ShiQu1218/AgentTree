@@ -542,11 +542,11 @@ test("error and starting nodes show logs and handle failures", async ({ page }) 
 test("secret fields do not echo saved values into the DOM", async ({ page }) => {
   const node = await widgets(page, [{ name: "token", widget: "text", secret: true }], { token: "old-secret" });
   const secret = node.locator('input[type="password"]');
-  await expect(secret).toHaveValue("••••••••");
+  await expect(secret).toHaveValue("");
   expect(await node.innerHTML()).not.toContain("old-secret");
   await secret.fill("new-secret");
   await secret.press("Enter");
-  await expect(secret).toHaveValue("••••••••");
+  await expect(secret).toHaveValue("");
   expect(await node.innerHTML()).not.toContain("new-secret");
   await secret.focus();
   await secret.press("Backspace");
@@ -617,3 +617,158 @@ test("display widgets handle malformed or missing offers and clamp gauges", asyn
   await expect(node.locator("dt")).toHaveCount(0);
   await expect(node.getByRole("meter")).toHaveAttribute("aria-valuetext", "Not available");
 });
+
+
+test("hosted nodes sharing a computer name show DNS", async ({ page }) => {
+ await open(page, [
+  { type: "machines", data: [machine("nA", {self: true, name: "same"}), machine("nB", {name: "same"})] },
+  { type: "snapshot", machine: "nA", data: {nodes: [computer(0)]} },
+  { type: "snapshot", machine: "nB", data: {nodes: [computer(220), load("nB", 220), hosted("nB", "en", "missing.engine", 700, 220)]} },
+ ]);
+ await expect(page.locator('[data-id="nB/aaaa"]')).toContainText("nB.example.ts.net");
+ await expect(page.locator('[data-id="nB/en"]')).toContainText("nB.example.ts.net");
+});
+
+
+test("an expired token explains how to reopen the canvas", async ({ page }) => {
+ await page.route("**/api/v1/machines", route => route.fulfill({status: 401}));
+ await open(page, twoMachines);
+ await expect(page.getByTestId("node-computer")).toHaveCount(2);
+ await page.evaluate(() => (window as unknown as {__drop: () => void}).__drop());
+ await expect(page.getByRole("status")).toContainText("agenttree open");
+});
+
+
+test("a mismatched remote offer shows the engine's wire type error", async ({ page }) => {
+ await open(page, plugins({model: [wire]}, [...builtins, {...engineType, outputs: [{name: "llm", type: "status"}]}]));
+ await expect(page.locator('[data-id="nA/ag"]')).toBeVisible();
+ await emit(page, {type: "state", machine: "nA", data: {id: "ag", state: {outputs: {}, status: {
+  state: "error", message: 'Input "model" takes llm wires, but it is wired to a status port.'
+ }}}});
+ await expect(page.locator('[data-id="nA/ag"]').getByTestId("node-status")).toContainText("takes llm wires");
+});
+
+
+test("moving an engine rewires its dependent before deleting the source", async ({ page }) => {
+ const seen = writes(page);
+ await page.route("**/api/v1/m/nA/nodes", route => route.fulfill({status: 201, json: hosted("nA", "new", "test.engine", 340, 260)}));
+ await page.route("**/api/v1/m/nA/nodes/ag", route => route.fulfill({json: hosted("nA", "ag", "test.agent", 700, 0, {model: [{...wire, machine: "nA", node: "new"}]})}));
+ await page.route("**/api/v1/m/nB/nodes/en", route => route.fulfill({status: 204}));
+ await open(page, plugins({model: [wire]}));
+ await dragHostTo(page, "nA", "nB/en");
+ await expect.poll(() => seen.length).toBe(3);
+ expect(seen.map(r => r.method())).toEqual(["POST", "PATCH", "DELETE"]);
+ expect(seen[1].postDataJSON()).toEqual({inputs: {model: [{...wire, machine: "nA", node: "new"}]}});
+});
+
+
+test("saved secrets are indicated without putting them in the input", async ({ page }) => {
+ const events = plugins();
+ const data = events[2].data as {nodes: unknown[]; types: unknown[]};
+ data.nodes = [computer(260), {...hosted("nB", "en", "test.engine", 340, 260), fields: {key: ""}, secretSet: ["key"]}];
+ data.types = [...builtins, {...engineType, fields: [{name: "key", widget: "text", secret: true}]}];
+ await open(page, events);
+ const input = page.getByRole("textbox", {name: "key"});
+ await expect(input).toHaveValue("");
+ await expect(input).toHaveAttribute("placeholder", "Saved");
+ await expect(input).toHaveAttribute("type", "password");
+ const seen = writes(page);
+ await dragHostTo(page, "nA", "nB/en");
+ await expect(page.getByTestId("error-bar")).toContainText("saved secrets");
+ expect(seen).toHaveLength(0);
+});
+
+
+test("store load warnings are shown once", async ({ page }) => {
+ let reads = 0;
+ await page.route("**/api/v1/local/info", route => { reads++; return route.fulfill({json: {warnings: ["nodes.json was unreadable; kept nodes.corrupt-1.json"]}}); });
+ await open(page, twoMachines);
+ await expect(page.getByTestId("error-bar")).toContainText("nodes.corrupt-1.json");
+ await page.getByRole("button", {name: "Dismiss"}).click();
+ const initialReads = reads;
+ await emit(page, twoMachines[0]);
+ await expect(page.getByTestId("error-bar")).toHaveCount(0);
+ expect(reads).toBe(initialReads);
+});
+
+
+test("Tailscale availability has a recoverable banner", async ({ page }) => {
+ await open(page, twoMachines);
+ await expect(page.getByTestId("node-computer")).toHaveCount(2);
+ await emit(page, {type: "tailnet", machine: "nA", data: {available: false, reason: "signed out"}});
+ await expect(page.getByTestId("tailnet-bar")).toContainText("signed out");
+ await emit(page, {type: "tailnet", machine: "nA", data: {available: true, reason: ""}});
+ await expect(page.getByTestId("tailnet-bar")).toHaveCount(0);
+});
+
+
+test("a saved secret can be cleared without exposing it", async ({ page }) => {
+ const events = plugins();
+ const data = events[2].data as {nodes: unknown[]; types: unknown[]};
+ data.nodes = [computer(260), {...hosted("nB", "en", "test.engine", 340, 260), fields: {key: ""}, secretSet: ["key"]}];
+ data.types = [...builtins, {...engineType, fields: [{name: "key", widget: "text", secret: true}]}];
+ const seen = writes(page);
+ await echoPatch(page, "**/api/v1/m/nB/nodes/en", {...hosted("nB", "en", "test.engine", 340, 260), fields: {key: ""}, secretSet: []});
+ await open(page, events);
+ await page.getByRole("button", {name: "Clear saved value"}).click();
+ await expect.poll(() => seen.length).toBe(1);
+ expect(seen[0].postDataJSON()).toEqual({fields: {key: ""}});
+ await expect(page.getByRole("textbox", {name: "key"})).toHaveValue("");
+});
+
+
+test("a failed move restores dependent wires before removing the copy", async ({ page }) => {
+ const seen = writes(page);
+ await page.route("**/api/v1/m/nA/nodes", route => route.fulfill({status: 201, json: hosted("nA", "new", "test.engine", 340, 260)}));
+ await page.route("**/api/v1/m/nA/nodes/ag", route => route.fulfill({json: hosted("nA", "ag", "test.agent", 700, 0)}));
+ await page.route("**/api/v1/m/nB/nodes/en", route => route.fulfill({status: 500, json: {error: {message: "Could not delete original"}}}));
+ await page.route("**/api/v1/m/nA/nodes/new", route => route.fulfill({status: 204}));
+ await open(page, plugins({model: [wire]}));
+ await dragHostTo(page, "nA", "nB/en");
+ await expect.poll(() => seen.length).toBe(5);
+ expect(seen.map(r => r.method())).toEqual(["POST", "PATCH", "DELETE", "PATCH", "DELETE"]);
+ expect(seen[3].postDataJSON()).toEqual({inputs: {model: [wire]}});
+ await expect(page.getByTestId("error-bar")).toContainText("Could not delete original");
+});
+
+test("a move skips and warns about dependents on offline computers", async ({ page }) => {
+ const seen = writes(page);
+ const events = plugins();
+ events[0] = {type: "machines", data: [machine("nA", {self: true}), machine("nB"), machine("nC", {state: "offline"})]} as typeof events[0];
+ events.push({type: "snapshot", machine: "nC", data: {nodes: [computer(500), hosted("nC", "ag", "test.agent", 700, 0, {model: [wire]})], types: [...builtins, agentType], states: {}}});
+ await page.route("**/api/v1/m/nA/nodes", route => route.fulfill({status: 201, json: hosted("nA", "new", "test.engine", 340, 260)}));
+ await page.route("**/api/v1/m/nB/nodes/en", route => route.fulfill({status: 204}));
+ await open(page, events);
+ await dragHostTo(page, "nA", "nB/en");
+ await expect(page.getByTestId("error-bar")).toContainText("offline computers were skipped");
+ expect(seen.map(r => r.method())).toEqual(["POST", "DELETE"]);
+});
+
+
+test("reconnection takes precedence over the Tailscale notice", async ({ page }) => {
+ await open(page, twoMachines);
+ await expect(page.getByTestId("node-computer")).toHaveCount(2);
+ await emit(page, {type: "tailnet", machine: "nA", data: {available: false, reason: "signed out"}});
+ await expect(page.getByTestId("tailnet-bar")).toBeVisible();
+ await page.evaluate(() => (window as unknown as {__drop: () => void}).__drop());
+ await expect(page.getByTestId("tailnet-bar")).toHaveCount(0);
+ await expect(page.getByRole("status")).toContainText("Reconnecting");
+});
+
+
+for (const [widget, draft, value] of [["number", "12", 12], ["toggle", "true", true]] as const) {
+ test(`secret ${widget} fields preserve their value type and clear the draft`, async ({page}) => {
+  const events = plugins();
+  const data = events[2].data as {types: unknown[]};
+  data.types = [...builtins, {...engineType, fields: [{name: "key", widget, secret: true}]}];
+  const seen = writes(page);
+  await echoPatch(page, "**/api/v1/m/nB/nodes/en", {...hosted("nB", "en", "test.engine", 340, 260), fields: {key: ""}, secretSet: ["key"]});
+  await open(page, events);
+  const input = page.getByRole("textbox", {name: "key"});
+  await input.fill(draft);
+  await input.press("Enter");
+  await expect.poll(() => seen.length).toBe(1);
+  expect(seen[0].postDataJSON()).toEqual({fields: {key: value}});
+  await expect(input).toHaveValue("");
+ });
+}

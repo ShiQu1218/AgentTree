@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -309,7 +310,10 @@ func TestOffersFromAnotherMachine(t *testing.T) {
 	wrong := offer("x")
 	wrong["outputs"].(map[string]any)["llm"].(map[string]any)["type"] = "session"
 	w.peers.send(t, "snapshot", "nB", map[string]any{"states": map[string]any{"aaaa": wrong}})
-	w.waitStatus(agent.ID, StateError)
+	status := w.waitStatus(agent.ID, StateError)
+	if !strings.Contains(status.Status.Message, "takes llm wires") {
+		t.Fatalf("missing mismatch explanation: %+v", status.Status)
+	}
 
 	w.peers.send(t, "snapshot", "nB", map[string]any{"stale": true, "states": map[string]any{"aaaa": offer("old")}})
 	w.waitStatus(agent.ID, StateOfflineInput)

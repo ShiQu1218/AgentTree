@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-const maxLineBytes = 32 << 20 // a snapshot of a large graph is one line
+const maxEventBytes = 4 << 20
 
 // ErrIdle means the stream sent nothing, not even a ping, for the idle period.
 var ErrIdle = errors.New("event stream idle")
@@ -58,7 +58,7 @@ func Read(r io.Reader, idle time.Duration, fn func(Event)) error {
 	defer close(done)
 	go func() {
 		sc := bufio.NewScanner(r)
-		sc.Buffer(make([]byte, 0, 64<<10), maxLineBytes)
+		sc.Buffer(make([]byte, 0, 64<<10), maxEventBytes+1)
 		for sc.Scan() {
 			select {
 			case lines <- line{text: sc.Text()}:
@@ -79,6 +79,7 @@ func Read(r io.Reader, idle time.Duration, fn func(Event)) error {
 	timer := time.NewTimer(idle)
 	defer timer.Stop()
 	var data strings.Builder
+	size := 0
 	for {
 		select {
 		case <-timer.C:
@@ -88,6 +89,10 @@ func Read(r io.Reader, idle time.Duration, fn func(Event)) error {
 				return l.err
 			}
 			timer.Reset(idle)
+			size += len(l.text) + 1
+			if size > maxEventBytes {
+				return errors.New("event exceeds 4 MiB")
+			}
 			switch {
 			case l.text == "":
 				var e Event
@@ -95,6 +100,7 @@ func Read(r io.Reader, idle time.Duration, fn func(Event)) error {
 					fn(e)
 				}
 				data.Reset()
+				size = 0
 			case strings.HasPrefix(l.text, "data:"):
 				data.WriteString(strings.TrimPrefix(strings.TrimPrefix(l.text, "data:"), " "))
 			}

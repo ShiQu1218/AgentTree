@@ -7,7 +7,6 @@ import (
 	"sort"
 	"time"
 
-	"github.com/ShiQu1218/AgentTree/internal/graph"
 	"github.com/ShiQu1218/AgentTree/internal/server"
 )
 
@@ -15,7 +14,7 @@ const cacheFile = "peers.json"
 
 type cachedPeer struct {
 	Machine server.Machine `json:"machine"`
-	Nodes   []graph.Node   `json:"nodes"`
+	Nodes   []peerNode     `json:"nodes"`
 	// Types lets an offline peer's nodes be drawn with their ports.
 	Types json.RawMessage `json:"types,omitempty"`
 }
@@ -40,7 +39,7 @@ func (m *Mesh) loadCache() {
 		if c.Machine.ID == "" {
 			continue
 		}
-		p := &peer{machine: c.Machine, nodes: make(map[string]graph.Node, len(c.Nodes)), types: c.Types, hasSnapshot: true}
+		p := &peer{machine: c.Machine, nodes: make(map[string]peerNode, len(c.Nodes)), types: c.Types, hasSnapshot: true}
 		p.machine.State = server.StateOffline
 		p.machine.Self = false
 		for _, n := range c.Nodes {

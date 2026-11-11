@@ -12,7 +12,7 @@ import {
   type NodeChange,
 } from "@xyflow/react";
 import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
-import { ApiError, connect, createNode, deleteNode, patchNode, type NodeType, type Position, type Ref } from "./api";
+import { ApiError, localInfo, connect, createNode, deleteNode, patchNode, type NodeType, type Position, type Ref } from "./api";
 import { empty, inputPort, outputPort, reduce, toFlow, typesOf, type FlowEdge, type FlowNode } from "./graph";
 import { text } from "./i18n";
 import { NodeView } from "./nodes/NodeView";
@@ -50,6 +50,7 @@ function merge(previous: FlowNode[], next: FlowNode[]): FlowNode[] {
 function Graph() {
   const [state, dispatch] = useReducer(reduce, empty);
   const [connected, setConnected] = useState(true);
+  const [expired, setExpired] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [nodes, setNodes] = useState<FlowNode[]>([]);
   const [selectedWires, setSelectedWires] = useState<ReadonlySet<string>>(new Set());
@@ -58,7 +59,15 @@ function Graph() {
   const [resync, bumpResync] = useReducer((n: number) => n + 1, 0);
   const { screenToFlowPosition } = useReactFlow();
 
-  useEffect(() => connect(dispatch, setConnected), []);
+  useEffect(() => connect(dispatch, setConnected, setExpired), []);
+
+  useEffect(() => {
+    let active = true;
+    void localInfo().then((info) => {
+      if (active && info.warnings?.length) setError(info.warnings.join("\n"));
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, []);
 
   const flow = useMemo(() => toFlow(state), [state]);
   useEffect(() => setNodes((previous) => merge(previous, flow.nodes)), [flow, resync]);
@@ -169,16 +178,40 @@ function Graph() {
       if (!source || !target || !port || !connection.sourceHandle) return;
       const { node, machine } = target.data;
       if (port.type === "host") {
+        // shortcut: saved secrets stay on their owner; a server-side move is needed to migrate them.
+        if (node.secretSet?.length) { setError(text.moveSecrets); return; }
         const to = source.data.machine.id;
         // Create first: if that fails, nothing has been deleted.
         createNode(to, { type: node.type, title: node.title, position: node.position, fields: node.fields, inputs: { ...node.inputs, [port.name]: [hostRef(to)] } })
-          .then((created) =>
-            deleteNode(machine.id, node.id).catch((reason: unknown) => {
-              // The original could not be removed, so take the copy back rather than leave two.
-              void deleteNode(to, created.id).catch(() => undefined);
+          .then(async (created) => {
+            const changed: { machine: string; id: string; inputs: Record<string, Ref[]> }[] = [];
+            let skipped = false;
+            try {
+              for (const [owner, owned] of Object.entries(state.nodes)) {
+                for (const dependent of Object.values(owned)) {
+                  const inputs: Record<string, Ref[]> = {};
+                  for (const [name, refs] of Object.entries(dependent.inputs)) {
+                    if (refs.some((r) => r.machine === machine.id && r.node === node.id)) {
+                      inputs[name] = refs.map((r) => r.machine === machine.id && r.node === node.id ? { ...r, machine: to, node: created.id } : r);
+                    }
+                  }
+                  if (Object.keys(inputs).length === 0) continue;
+                  if (state.machines[owner]?.state !== "online") { skipped = true; continue; }
+                  await patchNode(owner, dependent.id, { inputs });
+                  changed.push({ machine: owner, id: dependent.id, inputs: Object.fromEntries(Object.keys(inputs).map((name) => [name, dependent.inputs[name]])) });
+                }
+              }
+              await deleteNode(machine.id, node.id);
+            } catch (reason) {
+              // Keep the copy if rollback fails: some wires may still point at it.
+              try {
+                for (const previous of changed.reverse()) await patchNode(previous.machine, previous.id, { inputs: previous.inputs });
+                await deleteNode(to, created.id);
+              } catch { throw new ApiError(text.moveIncomplete); }
               throw reason;
-            }),
-          )
+            }
+            if (skipped) setError(text.moveOffline);
+          })
           .catch(fail);
         return;
       }
@@ -187,7 +220,7 @@ function Graph() {
       if (existing.some((r) => sameRef(r, ref))) return;
       patch(machine.id, node.id, { inputs: { [port.name]: port.many ? [...existing, ref] : [ref] } });
     },
-    [find, fail, patch],
+    [find, fail, patch, state],
   );
 
   const onConnectEnd = useCallback(
@@ -241,9 +274,10 @@ function Graph() {
       </ReactFlow>
 
       {nodes.length === 0 && <p className="empty">{text.connecting}</p>}
+      {connected && state.tailnet?.available === false && <p className="bar" role="status" data-testid="tailnet-bar">{text.tailnetDown} {state.tailnet.reason}</p>}
       {!connected && (
         <p className="bar" role="status">
-          {text.reconnecting}
+          {expired ? text.tokenExpired : text.reconnecting}
         </p>
       )}
       {error !== null && (

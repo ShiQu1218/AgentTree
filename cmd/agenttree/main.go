@@ -19,6 +19,7 @@ import (
 
 	"github.com/ShiQu1218/AgentTree/internal/daemon"
 	"github.com/ShiQu1218/AgentTree/internal/install"
+	"github.com/ShiQu1218/AgentTree/internal/proc"
 	"github.com/ShiQu1218/AgentTree/internal/tailnet"
 	"github.com/ShiQu1218/AgentTree/internal/web"
 )
@@ -36,6 +37,7 @@ const usage = `AgentTree wires your computers, engines and agents together on on
 
 Usage:
   agenttree install    install for this user, start at sign-in, open the canvas
+  agenttree update     download, verify and install the latest release
   agenttree uninstall  stop and remove it (your settings are kept)
   agenttree open       open the canvas in your browser
   agenttree run        run in this terminal
@@ -68,6 +70,8 @@ func dispatch(args []string) error {
 		return install.StartDetached(exe)
 	case "install":
 		return installSelf()
+	case "update":
+		return updateSelf()
 	case "uninstall":
 		if err := install.Uninstall(); err != nil {
 			return err
@@ -138,6 +142,9 @@ func canvasURL() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if err := daemon.CheckRunning(dir); err != nil {
+		return "", err
+	}
 	raw, err := os.ReadFile(filepath.Join(dir, "token"))
 	if err != nil {
 		return "", fmt.Errorf("AgentTree has not run on this computer yet; start it with \"agenttree run\"")
@@ -196,10 +203,15 @@ func openCanvas() error {
 	} else {
 		cmd = exec.Command("xdg-open", url)
 	}
-	if err := cmd.Start(); err != nil {
+	return launchBrowser(cmd, url, os.Stdout)
+}
+
+func launchBrowser(cmd *exec.Cmd, url string, out io.Writer) error {
+	proc.HideWindow(cmd)
+	if err := cmd.Run(); err != nil {
 		// A headless machine has no browser; the address is still useful over SSH forwarding.
-		fmt.Println("Open this address in a browser on this computer:")
-		fmt.Println(url)
+		fmt.Fprintln(out, "Open this address in a browser on this computer:")
+		fmt.Fprintln(out, url)
 		return nil
 	}
 	return nil

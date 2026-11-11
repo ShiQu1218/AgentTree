@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"sort"
 	"time"
 
 	"github.com/ShiQu1218/AgentTree/internal/auth"
@@ -73,7 +74,7 @@ func (s *server) callNode(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) listNodes(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, s.o.Store.List())
+	writeJSON(w, http.StatusOK, s.publicNodes(s.o.Store.List()))
 }
 
 func (s *server) createNode(w http.ResponseWriter, r *http.Request) {
@@ -86,7 +87,7 @@ func (s *server) createNode(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, created)
+	writeJSON(w, http.StatusCreated, s.publicNode(created))
 }
 
 func (s *server) patchNode(w http.ResponseWriter, r *http.Request) {
@@ -99,7 +100,7 @@ func (s *server) patchNode(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, updated)
+	writeJSON(w, http.StatusOK, s.publicNode(updated))
 }
 
 func (s *server) deleteNode(w http.ResponseWriter, r *http.Request) {
@@ -146,11 +147,30 @@ func (s *server) localFeed(ctx context.Context, withMetrics bool) <-chan event.E
 				return false
 			}
 		}
-		if !send(event.New("snapshot", map[string]any{"nodes": nodes, "types": s.o.Types.List(), "states": states})) {
+		if !send(event.New("snapshot", map[string]any{"nodes": s.publicNodes(nodes), "types": s.publicTypes(), "states": states})) {
 			return
+		}
+		ticker := time.NewTicker(min(s.o.Ping, time.Second))
+		defer ticker.Stop()
+		var tailnet TailnetStatus
+		if s.o.Tailnet != nil {
+			tailnet = s.o.Tailnet()
+			if !send(event.New("tailnet", tailnet)) {
+				return
+			}
 		}
 		for {
 			select {
+			case <-ticker.C:
+				if s.o.Tailnet != nil {
+					next := s.o.Tailnet()
+					if next != tailnet {
+						tailnet = next
+						if !send(event.New("tailnet", next)) {
+							return
+						}
+					}
+				}
 			case <-ctx.Done():
 				return
 			case m, ok := <-snapshots:
@@ -161,7 +181,7 @@ func (s *server) localFeed(ctx context.Context, withMetrics bool) <-chan event.E
 					return
 				}
 			case <-typesChanged:
-				if !send(event.New("types", map[string]any{"types": s.o.Types.List()})) {
+				if !send(event.New("types", map[string]any{"types": s.publicTypes()})) {
 					return
 				}
 			case u, ok := <-updates:
@@ -176,7 +196,7 @@ func (s *server) localFeed(ctx context.Context, withMetrics bool) <-chan event.E
 				if !ok {
 					return
 				}
-				e := event.New("node", map[string]any{"node": c.Node})
+				e := event.New("node", map[string]any{"node": s.publicNode(c.Node)})
 				if c.Deleted {
 					e = event.New("node.deleted", map[string]string{"id": c.Node.ID})
 				}
@@ -191,4 +211,60 @@ func (s *server) localFeed(ctx context.Context, withMetrics bool) <-chan event.E
 
 func (s *server) localEvents(w http.ResponseWriter, r *http.Request) {
 	s.serveEvents(w, r, s.localFeed(r.Context(), r.URL.Query().Get("metrics") != "0"), nil)
+}
+
+// publicNode keeps secrets on the owner; only their presence reaches browsers and peers.
+type publicNode struct {
+	graph.Node
+	SecretSet []string `json:"secretSet"`
+}
+
+func (s *server) publicNode(n graph.Node) publicNode {
+	n = n.Clone()
+	fields := map[string]graph.Field{}
+	for _, typ := range s.o.Types.List() {
+		if typ.Name != n.Type {
+			continue
+		}
+		for _, field := range typ.Fields {
+			fields[field.Name] = field
+			if _, set := n.Fields[field.Name]; field.Secret && !set {
+				n.Fields[field.Name] = field.Default
+			}
+		}
+	}
+	out := publicNode{Node: n, SecretSet: []string{}}
+	for name, value := range n.Fields {
+		field, declared := fields[name]
+		// Missing plugins and removed fields cannot tell us what is safe to publish.
+		if !declared || field.Secret {
+			if value != nil && value != "" {
+				out.SecretSet = append(out.SecretSet, name)
+			}
+			n.Fields[name] = ""
+		}
+	}
+	sort.Strings(out.SecretSet)
+	return out
+}
+
+func (s *server) publicNodes(nodes []graph.Node) []publicNode {
+	out := make([]publicNode, 0, len(nodes))
+	for _, n := range nodes {
+		out = append(out, s.publicNode(n))
+	}
+	return out
+}
+
+func (s *server) publicTypes() []graph.Type {
+	types := append([]graph.Type(nil), s.o.Types.List()...)
+	for i := range types {
+		types[i].Fields = append([]graph.Field(nil), types[i].Fields...)
+		for j := range types[i].Fields {
+			if types[i].Fields[j].Secret {
+				types[i].Fields[j].Default = ""
+			}
+		}
+	}
+	return types
 }

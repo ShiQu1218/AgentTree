@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -256,5 +258,85 @@ func TestEventsMetrics(t *testing.T) {
 	_ = json.Unmarshal(nextEvent(t, ch, "metrics").Data, &got)
 	if got.CPUPercent == nil || *got.CPUPercent != 37 {
 		t.Fatalf("metrics = %+v", got)
+	}
+}
+
+func TestSecretFieldsNeverLeaveStore(t *testing.T) {
+	types := graph.Builtins()
+	types["test.secret"] = graph.Type{Name: "test.secret", Title: "Secret", Fields: []graph.Field{{Name: "key", Widget: "text", Secret: true}, {Name: "label", Widget: "text"}}}
+	st, err := store.Open(t.TempDir(), self, "Computer", types)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newFixture(t, func(o *Options) { o.Store = st; o.Types = fixedTypes(graph.SortedTypes(types)) })
+	ch := f.stream("/api/v1/local/events")
+	nextEvent(t, ch, "snapshot")
+	status, raw := f.do("POST", "/api/v1/local/nodes", `{"type":"test.secret","title":"Secret","fields":{"key":"top-secret","label":"visible"}}`)
+	if status != 201 {
+		t.Fatalf("create %d: %s", status, raw)
+	}
+	var n graph.Node
+	json.Unmarshal(raw, &n)
+	check := func(raw []byte) {
+		t.Helper()
+		if strings.Contains(string(raw), "top-secret") || !strings.Contains(string(raw), `"secretSet":["key"]`) || !strings.Contains(string(raw), `"key":""`) {
+			t.Fatalf("not redacted: %s", raw)
+		}
+	}
+	check(raw)
+	check(nextEvent(t, ch, "node").Data)
+	_, raw = f.do("GET", "/api/v1/local/nodes", "")
+	check(raw)
+	snapshot := f.stream("/api/v1/local/events")
+	check(nextEvent(t, snapshot, "snapshot").Data)
+	_, raw = f.do("PATCH", "/api/v1/local/nodes/"+n.ID, `{"fields":{"label":"changed"}}`)
+	check(raw)
+	stored, _ := st.Get(n.ID)
+	if stored.Fields["key"] != "top-secret" {
+		t.Fatal("runtime lost secret")
+	}
+}
+
+func TestInfoReportsCorruptStore(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "nodes.json"), []byte("broken"), 0600)
+	st, err := store.Open(dir, self, "Computer", graph.Builtins())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newFixture(t, func(o *Options) { o.Store = st })
+	status, raw := f.do("GET", "/api/v1/local/info", "")
+	if status != 200 || !strings.Contains(string(raw), `"warnings":[`) || !strings.Contains(string(raw), "nodes.corrupt-") {
+		t.Fatalf("info %d: %s", status, raw)
+	}
+}
+
+func TestSecretDefaultsAndRemovedFields(t *testing.T) {
+	typ := graph.Type{Name: "test.secret", Fields: []graph.Field{{Name: "key", Secret: true, Default: "default-secret"}, {Name: "label"}}}
+	s := &server{o: Options{Types: fixedTypes{typ}}}
+	for _, tt := range []struct {
+		name   string
+		types  fixedTypes
+		fields map[string]any
+	}{
+		{"default", fixedTypes{typ}, map[string]any{"label": "public"}},
+		{"removed field", fixedTypes{{Name: "test.secret"}}, map[string]any{"key": "old-secret"}},
+		{"removed plugin", fixedTypes{}, map[string]any{"key": "old-secret"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s.o.Types = tt.types
+			n := graph.Node{Type: "test.secret", Fields: tt.fields}
+			out := s.publicNode(n)
+			if len(out.SecretSet) != 1 || out.SecretSet[0] != "key" || out.Fields["key"] != "" {
+				t.Fatalf("unmasked: %+v", out)
+			}
+			if tt.fields["key"] == "" {
+				t.Fatal("mutated store fields")
+			}
+		})
+	}
+	s.o.Types = fixedTypes{typ}
+	if s.publicTypes()[0].Fields[0].Default != "" || typ.Fields[0].Default != "default-secret" {
+		t.Fatal("type default not safely redacted")
 	}
 }

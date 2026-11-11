@@ -52,9 +52,10 @@ type Store struct {
 	dir, self string
 	types     graph.Types
 
-	mu    sync.Mutex
-	nodes map[string]graph.Node
-	subs  map[chan Change]struct{}
+	mu       sync.Mutex
+	nodes    map[string]graph.Node
+	subs     map[chan Change]struct{}
+	warnings []string
 }
 
 // Open loads nodes.json from dir, creating the directory and the Computer node when missing.
@@ -106,7 +107,9 @@ func (s *Store) load() (nodes map[string]graph.Node, dirty bool, err error) {
 	if err := os.Rename(s.path(), kept); err != nil {
 		return nil, false, fmt.Errorf("%s is unreadable (%v) and could not be set aside: %w", fileName, parseErr, err)
 	}
-	log.Printf("store: %s is unreadable (%v); kept it as %s and started a fresh graph", fileName, parseErr, filepath.Base(kept))
+	warning := fmt.Sprintf("%s is unreadable (%v); kept it as %s and started a fresh graph", fileName, parseErr, filepath.Base(kept))
+	s.warnings = append(s.warnings, warning)
+	log.Printf("store: %s", warning)
 	return map[string]graph.Node{}, true, nil
 }
 
@@ -363,3 +366,6 @@ func (s *Store) Subscribe() (<-chan Change, func()) {
 		}
 	}
 }
+
+// Warnings returns recovery notices from opening the store.
+func (s *Store) Warnings() []string { return append([]string{}, s.warnings...) }

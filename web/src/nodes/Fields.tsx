@@ -11,6 +11,7 @@ export interface WidgetProps {
   field: FieldDef;
   value: unknown;
   disabled: boolean;
+  secretSet?: boolean;
   /** Stores a new value; null returns the field to its default. */
   commit: (value: unknown) => void;
 }
@@ -117,10 +118,14 @@ export function Fields({ data }: { data: NodeData }) {
             <Widget
               data={data}
               field={field}
-              value={display ? statusOffer(data) : data.node.fields[field.name] ?? field.default}
+              value={display ? statusOffer(data) : field.secret ? "" : data.node.fields[field.name] ?? field.default}
+              secretSet={data.node.secretSet?.includes(field.name)}
               disabled={data.offline}
               commit={(value) => setField(data.machine.id, data.node.id, field.name, value)}
             />
+            {field.secret && data.node.secretSet?.includes(field.name) && field.widget !== "number" && field.widget !== "toggle" && (
+              <button type="button" className="nodrag" disabled={data.offline} onKeyDown={keep} onClick={() => setField(data.machine.id, data.node.id, field.name, "")}>{text.secretClear}</button>
+            )}
           </div>
         );
       })}

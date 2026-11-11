@@ -1,6 +1,7 @@
 const en = {
   connecting: "Connecting…",
   reconnecting: "Reconnecting…",
+  tokenExpired: "Run `agenttree open` again.",
   requestFailed: "The change could not be saved.",
   dismiss: "Dismiss",
   name: "Name",
@@ -34,6 +35,12 @@ const en = {
   hideLog: "Hide log",
   logFailed: "Could not load log.",
   emptyLog: "No log lines.",
+  tailnetDown: "Tailscale is unavailable.",
+  secretSaved: "Saved",
+  secretClear: "Clear saved value",
+  moveSecrets: "This node has saved secrets. Create it on the destination and enter its secrets there before removing the original.",
+  moveOffline: "Wires on offline computers were skipped. Reconnect them when those computers return.",
+  moveIncomplete: "The move could not be rolled back. Both copies were kept; check their wires before deleting either.",
 };
 
 export type Text = typeof en;
@@ -41,6 +48,7 @@ export type Text = typeof en;
 const zhTW: Text = {
   connecting: "連線中…",
   reconnecting: "重新連線中…",
+  tokenExpired: "請重新執行 `agenttree open`。",
   requestFailed: "無法儲存變更。",
   dismiss: "關閉",
   name: "名稱",
@@ -74,6 +82,12 @@ const zhTW: Text = {
   hideLog: "隱藏記錄",
   logFailed: "無法載入記錄。",
   emptyLog: "沒有記錄。",
+  tailnetDown: "Tailscale 無法使用。",
+  secretSaved: "已儲存",
+  secretClear: "清除已儲存的值",
+  moveSecrets: "此節點含有已儲存的機密值，請先在目的電腦建立節點並輸入機密值，再移除原節點。",
+  moveOffline: "已略過離線電腦上的連線，請在電腦恢復連線後重新接線。",
+  moveIncomplete: "無法復原移轉，已保留兩份節點；刪除前請先檢查連線。",
 };
 
 /** The interface text for the browser's language. */
