@@ -94,3 +94,18 @@ func TestReadCapsWholeEvent(t *testing.T) {
 		}
 	}
 }
+
+func TestReadEventSizeBoundary(t *testing.T) {
+	prefix, suffix := `data: {"type":"node","data":"`, "\"}\n\n"
+	for _, extra := range []int{0, 1} {
+		raw := prefix + strings.Repeat("x", maxEventBytes-len(prefix)-len(suffix)+extra) + suffix
+		count := 0
+		err := Read(strings.NewReader(raw), time.Second, func(Event) { count++ })
+		if extra == 0 && (err != io.EOF || count != 1) {
+			t.Fatalf("boundary rejected: %v, count %d", err, count)
+		}
+		if extra == 1 && (err == io.EOF || count != 0) {
+			t.Fatalf("oversized accepted: %v, count %d", err, count)
+		}
+	}
+}

@@ -89,7 +89,7 @@ func Read(r io.Reader, idle time.Duration, fn func(Event)) error {
 				return l.err
 			}
 			timer.Reset(idle)
-			size += len(l.text)
+			size += len(l.text) + 1
 			if size > maxEventBytes {
 				return errors.New("event exceeds 4 MiB")
 			}
