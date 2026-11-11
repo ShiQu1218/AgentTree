@@ -100,12 +100,14 @@ func serviceHelp(err error, installed string) error {
 
 // unitFile is the systemd user unit that runs the daemon while the user is signed in.
 func unitFile(exe string) string {
+	exe = strings.ReplaceAll(exe, "%", "%%")
 	if strings.ContainsAny(exe, " \t") {
 		exe = `"` + exe + `"`
 	}
 	return `[Unit]
 Description=AgentTree
 After=network-online.target
+Wants=network-online.target
 
 [Service]
 ExecStart=` + exe + ` run

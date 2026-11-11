@@ -87,3 +87,12 @@ func TestServiceHelpExplainsWhatToDo(t *testing.T) {
 		}
 	}
 }
+
+func TestUnitFileEscapesPercent(t *testing.T) {
+	unit := unitFile("/home/100%/agenttree")
+	for _, want := range []string{"ExecStart=/home/100%%/agenttree run", "Wants=network-online.target"} {
+		if !strings.Contains(unit, want) {
+			t.Fatalf("missing %q: %s", want, unit)
+		}
+	}
+}
