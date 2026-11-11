@@ -42,6 +42,7 @@ func (s *server) canvasRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/machines", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, http.StatusOK, s.machines()) })
 	mux.HandleFunc("GET /api/v1/events", s.canvasEvents)
 	mux.HandleFunc("GET /api/v1/m/{machine}/plugins", s.onMachine(s.listPlugins))
+	mux.HandleFunc("GET /api/v1/m/{machine}/screen/ws", s.onMachine(s.screenWS))
 	mux.HandleFunc("GET /api/v1/m/{machine}/nodes", s.onMachine(s.listNodes))
 	mux.HandleFunc("GET /api/v1/m/{machine}/nodes/{id}/log", s.onMachine(s.nodeLog))
 	mux.HandleFunc("POST /api/v1/m/{machine}/nodes", s.onMachine(s.createNode))
@@ -81,6 +82,9 @@ func (s *server) onMachine(local http.HandlerFunc) http.HandlerFunc {
 					resource = "plugins"
 				}
 				out.URL.Path = "/api/v1/local/" + resource
+				if r.Pattern == "GET /api/v1/m/{machine}/screen/ws" {
+					out.URL.Path = "/api/v1/local/screen/ws"
+				}
 				if id != "" {
 					out.URL.Path += "/" + id
 				}

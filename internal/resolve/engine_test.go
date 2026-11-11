@@ -380,7 +380,7 @@ func TestRegistryRejectsATypeOfAnotherPlugin(t *testing.T) {
 	if err == nil {
 		t.Fatal("a plugin replaced a built-in type")
 	}
-	if len(reg.List()) != 2 {
+	if len(reg.List()) != len(graph.Builtins()) {
 		t.Fatalf("types = %+v", reg.List())
 	}
 }

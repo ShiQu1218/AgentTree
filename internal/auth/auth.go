@@ -5,6 +5,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
@@ -23,6 +24,14 @@ import (
 )
 
 type Mode int
+
+type modeKey struct{}
+
+// IsLoopback reports the authenticated listener, never a forwarded address or header.
+func IsLoopback(r *http.Request) bool {
+	mode, ok := r.Context().Value(modeKey{}).(Mode)
+	return ok && mode == Loopback
+}
 
 const (
 	Loopback Mode = iota
@@ -64,7 +73,7 @@ func Middleware(c Config) func(http.Handler) http.Handler {
 				Error(w, http.StatusForbidden, "host", "This address is not accepted.")
 				return
 			}
-			if !safeMethod(r.Method) && crossSite(r) {
+			if (!safeMethod(r.Method) || len(r.Header.Values("Upgrade")) > 0) && crossSite(r) {
 				Error(w, http.StatusForbidden, "origin", "Requests from other sites are not accepted.")
 				return
 			}
@@ -87,7 +96,7 @@ func Middleware(c Config) func(http.Handler) http.Handler {
 				Error(w, http.StatusForbidden, "identity", "Access denied.")
 				return
 			}
-			next.ServeHTTP(w, r)
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), modeKey{}, c.Mode)))
 		})
 	}
 }

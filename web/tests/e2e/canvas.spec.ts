@@ -75,7 +75,7 @@ function writes(page: Page): Request[] {
 }
 
 async function dragFromHostHandle(page: Page, machineId: string, to: { x: number; y: number }): Promise<void> {
-  const handle = page.locator(`[data-id="${machineId}/computer"] .react-flow__handle.source`);
+  const handle = page.locator(`[data-id="${machineId}/computer"] .react-flow__handle.source[data-handleid="host"]`);
   const box = await handle.boundingBox();
   if (!box) throw new Error("no host handle");
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);

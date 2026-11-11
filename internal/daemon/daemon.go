@@ -24,6 +24,7 @@ import (
 	"github.com/ShiQu1218/AgentTree/internal/metrics"
 	"github.com/ShiQu1218/AgentTree/internal/plugin"
 	"github.com/ShiQu1218/AgentTree/internal/resolve"
+	"github.com/ShiQu1218/AgentTree/internal/screen"
 	"github.com/ShiQu1218/AgentTree/internal/server"
 	"github.com/ShiQu1218/AgentTree/internal/store"
 	"github.com/ShiQu1218/AgentTree/internal/tailnet"
@@ -182,6 +183,13 @@ func Run(ctx context.Context, o Options) error {
 	peers := mesh.New(mesh.Config{Source: d.source, Port: o.Port, Protocol: server.Protocol, CacheDir: o.DataDir, Poll: o.Poll, Idle: o.Idle})
 	tunnels := tunnel.New(d.id.Machine, st, "http://127.0.0.1:"+d.loopPort, peers.Forward)
 	engine := resolve.New(resolve.Options{Self: d.id.Machine, Store: st, Registry: registry, Peers: quietPeers{peers}, Publish: tunnels.Publish, Deliver: tunnels.Deliver})
+	screens, err := screen.New(ctx, o.DataDir, screen.Supported(), screen.Capture)
+	if err != nil {
+		return err
+	}
+	if err := screens.Register(registry, engine, d.id.Machine); err != nil {
+		return err
+	}
 	if o.Setup != nil {
 		if err := o.Setup(ctx, Core{Self: d.id.Machine, DataDir: o.DataDir, Store: st, Registry: registry, Engine: engine}); err != nil {
 			return fmt.Errorf("set up node types: %w", err)
@@ -205,6 +213,7 @@ func Run(ctx context.Context, o Options) error {
 		Ping:    o.Ping,
 		Plugins: o.Plugins,
 		NodeLog: o.NodeLog,
+		Screen:  screens,
 	})
 
 	protected := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

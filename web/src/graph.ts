@@ -18,8 +18,9 @@ export const empty: State = { machines: {}, nodes: {}, types: {}, states: {}, me
 
 /** Used for a machine whose types are not known, such as one cached by an older version. */
 export const BUILTIN_TYPES: Record<string, NodeType> = {
-  computer: { name: "computer", title: "Computer", face: "computer", inputs: [], outputs: [{ name: "host", type: "host" }], fields: [] },
+  computer: { name: "computer", title: "Computer", face: "computer", inputs: [], outputs: [{ name: "host", type: "host" }, { name: "screen", type: "screen" }], fields: [] },
   load: { name: "load", title: "Load", face: "load", inputs: [{ name: "host", type: "host" }], outputs: [], fields: [] },
+  "screen-view": { name: "screen-view", title: "Screen view", face: "screen", inputs: [{ name: "screen", type: "screen" }], outputs: [], fields: [] },
 };
 
 export function typesOf(state: State, machine: string): Record<string, NodeType> {
@@ -55,6 +56,7 @@ export interface NodeData extends Record<string, unknown> {
   /** Missing when the node's plugin is not installed on its machine. */
   type?: NodeType;
   state?: NodeState;
+  screen?: { machine: string; supported: boolean };
 }
 
 export type FlowNode = Node<NodeData>;
@@ -190,6 +192,13 @@ export function toFlow(state: State): { nodes: FlowNode[]; edges: FlowEdge[] } {
       const data: NodeData = { machine, node, offline: !online, showDns: (isComputer || !!node.inputs.host?.length) && (nameCount.get(machine.name) ?? 0) > 1, type };
       if (online) {
         data.state = state.states[machine.id]?.[node.id];
+        if (node.type === "screen-view") {
+          const ref = node.inputs.screen?.[0];
+          const offer = ref && state.machines[ref.machine]?.state === "online" ? state.states[ref.machine]?.[ref.node]?.outputs[ref.port] : undefined;
+          if (offer?.type === "screen" && isRecord(offer.value) && offer.value.machine === ref?.machine && typeof offer.value.supported === "boolean") {
+            data.screen = { machine: ref.machine, supported: offer.value.supported };
+          }
+        }
       }
       if (isComputer && machine.state === "incompatible" && self) {
         data.update = machine.protocol > self.protocol ? "this" : "that";

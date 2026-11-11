@@ -7,6 +7,7 @@ import { Fields } from "./Fields";
 import { LoadFace } from "./LoadNode";
 import { ActionsContext, Title } from "./Title";
 import { NodeLog } from "./NodeLog";
+import { ScreenFace } from "./ScreenNode";
 
 /**
  * Bodies for node types that are not a plain form. A type picks one with its
@@ -15,6 +16,7 @@ import { NodeLog } from "./NodeLog";
 const faces: Record<string, ComponentType<{ data: NodeData }>> = {
   computer: ComputerFace,
   load: LoadFace,
+  screen: ScreenFace,
 };
 
 const statusText: Record<string, string> = {

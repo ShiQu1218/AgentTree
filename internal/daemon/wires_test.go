@@ -99,7 +99,7 @@ func TestOfferCrossesMachines(t *testing.T) {
 			States map[string]resolve.State
 		}
 		_ = json.Unmarshal(e.Data, &data)
-		return e.Type == "snapshot" && e.Machine == "nB" && len(data.Types) == 4 && data.States[engine].Outputs["llm"].Type == "llm"
+		return e.Type == "snapshot" && e.Machine == "nB" && len(data.Types) == len(graph.Builtins())+2 && data.States[engine].Outputs["llm"].Type == "llm"
 	})
 
 	if status, raw := a.do("PATCH", "/api/v1/m/nB/nodes/"+engine, `{"fields":{"model":"m2"}}`); status != 200 {
