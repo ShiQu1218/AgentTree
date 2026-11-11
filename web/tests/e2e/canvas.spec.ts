@@ -422,3 +422,198 @@ test("a node whose plugin is missing says so and keeps its place", async ({ page
   await expect(engine.locator(".react-flow__handle.source")).toHaveCount(0);
   await expect(page.locator(".react-flow__edge")).toHaveCount(2); // its host wire is still drawn
 });
+
+async function widgets(page: Page, fields: unknown[], values: Record<string, unknown> = {}) {
+  const node = { ...hosted("nB", "en", "test.engine", 340, 260), fields: values };
+  await page.route("**/api/v1/m/nB/nodes/en", async (route) => {
+    Object.assign(node.fields, route.request().postDataJSON().fields);
+    await route.fulfill({ json: node });
+  });
+  const events = plugins({}, [...builtins, { ...engineType, fields }]);
+  (events[2].data as { nodes: unknown[] }).nodes[1] = node;
+  await open(page, events);
+  const element = page.locator('[data-id="nB/en"]');
+  await expect(element).toBeVisible();
+  return element;
+}
+
+test("node select loads, retains stored values, and retries errors", async ({ page }) => {
+  let calls = 0;
+  await page.route("**/api/v1/m/nB/nodes/en/call/models", async (route) => {
+    calls++;
+    await route.fulfill(calls === 2 ? { status: 500, json: {} } : { json: calls === 1 ? ["m1"] : [{ value: "m2", label: "Model two" }] });
+  });
+  const node = await widgets(page, [{ name: "model", widget: "select", options: { call: "models" } }], { model: "old" });
+  const select = node.getByRole("combobox", { name: "model" });
+  await expect(select.locator("option")).toHaveText(["", "old", "m1"]);
+  await select.press("Space");
+  await page.keyboard.press("Escape");
+  await expect(select.locator("option:disabled")).toHaveText("Could not load options.");
+  await select.press("Space");
+  await page.keyboard.press("Escape");
+  await expect(select.locator("option")).toHaveText(["", "old", "Model two"]);
+  await select.selectOption("m2");
+  await expect(select).toHaveValue("m2");
+});
+
+test("node select shows loading and waits for opening without a value", async ({ page }) => {
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  let calls = 0;
+  await page.route("**/api/v1/m/nB/nodes/en/call/models", async (route) => {
+    calls++;
+    await pending;
+    await route.fulfill({ json: ["m1"] });
+  });
+  const node = await widgets(page, [{ name: "model", widget: "select", options: { call: "models" } }]);
+  const select = node.getByRole("combobox");
+  expect(calls).toBe(0);
+  await select.press("Space");
+  await page.keyboard.press("Escape");
+  await expect(select.locator("option:disabled")).toHaveText("Loading…");
+  release();
+  await expect(select.locator("option")).toHaveText(["", "m1"]);
+});
+
+test("path browser traps focus, navigates and commits one PATCH", async ({ page }) => {
+  const paths: string[] = [];
+  await page.route("**/api/v1/m/nB/nodes/en/call/browse", async (route) => {
+    const path = route.request().postDataJSON().path;
+    paths.push(path);
+    await route.fulfill({ json: path === "/home/project" ? { path, parent: "/home", entries: [] } : { path: "/home", parent: "/", entries: [{ name: "project", dir: true }, { name: "file.txt", dir: false }] } });
+  });
+  const node = await widgets(page, [{ name: "folder", widget: "path" }], { folder: "/home" });
+  const patches: Request[] = [];
+  page.on("request", (r) => { if (r.method() === "PATCH") patches.push(r); });
+  const browse = node.getByRole("button", { name: "Browse" });
+  await browse.click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("button", { name: "project", exact: true })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "file.txt" })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Cancel" }).focus();
+  await page.keyboard.press("Tab");
+  expect(await dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+  await dialog.getByRole("button", { name: "project", exact: true }).press("Enter");
+  await expect(dialog.getByText("/home/project", { exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "Use this folder" }).click();
+  await expect(node.getByRole("textbox", { name: "folder" })).toHaveValue("/home/project");
+  expect(patches.map((r) => r.postDataJSON())).toEqual([{ fields: { folder: "/home/project" } }]);
+  expect([...new Set(paths)]).toEqual(["/home", "/home/project"]);
+  await browse.click();
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(browse).toBeFocused();
+  expect(patches).toHaveLength(1);
+});
+
+test("rows and gauge follow status output without writes", async ({ page }) => {
+  const node = await widgets(page, [{ name: "details", widget: "rows" }, { name: "progress", widget: "gauge" }]);
+  const seen = writes(page);
+  for (const progress of [0.25, 0.75]) {
+    await emit(page, { type: "state", machine: "nB", data: { id: "en", state: { outputs: { health: { type: "status", value: { rows: [{ label: "Model", value: "m1" }], progress } } }, status: { state: "ok" } } } });
+    await expect(node).toContainText("Model");
+    await expect(node).toContainText("m1");
+    await expect(node.getByRole("meter", { name: "progress" })).toHaveAttribute("aria-valuenow", String(progress));
+    await expect(node.locator(".meter-fill")).toHaveAttribute("style", `width: ${progress * 100}%;`);
+  }
+  expect(seen).toHaveLength(0);
+});
+
+test("error and starting nodes show logs and handle failures", async ({ page }) => {
+  let calls = 0;
+  await page.route("**/api/v1/m/nB/nodes/en/log", async (route) => {
+    calls++;
+    await route.fulfill(calls === 1 ? { status: 500, json: {} } : { json: { lines: ["First line", "Last line"] } });
+  });
+  await open(page, plugins());
+  const node = page.locator('[data-id="nB/en"]');
+  await node.getByRole("button", { name: "Show log" }).click();
+  await expect(node).toContainText("Could not load log.");
+  await node.getByRole("button", { name: "Hide log" }).click();
+  await node.getByRole("button", { name: "Show log" }).click();
+  await expect(node.locator("pre.nowheel")).toHaveText("First line\nLast line");
+  await emit(page, { type: "state", machine: "nB", data: { id: "en", state: { outputs: {}, status: { state: "starting" } } } });
+  await expect(node.getByRole("button", { name: "Hide log" })).toBeVisible();
+  await emit(page, { type: "state", machine: "nB", data: { id: "en", state: { outputs: {}, status: { state: "ok" } } } });
+  await expect(node.getByRole("button", { name: /log/ })).toHaveCount(0);
+});
+
+test("secret fields do not echo saved values into the DOM", async ({ page }) => {
+  const node = await widgets(page, [{ name: "token", widget: "text", secret: true }], { token: "old-secret" });
+  const secret = node.locator('input[type="password"]');
+  await expect(secret).toHaveValue("••••••••");
+  expect(await node.innerHTML()).not.toContain("old-secret");
+  await secret.fill("new-secret");
+  await secret.press("Enter");
+  await expect(secret).toHaveValue("••••••••");
+  expect(await node.innerHTML()).not.toContain("new-secret");
+  await secret.focus();
+  await secret.press("Backspace");
+  await expect(node).toBeVisible();
+});
+
+test("keyboard-only rename and add navigate menu choices", async ({ page }) => {
+  const seen = writes(page);
+  await echoPatch(page, "**/api/v1/m/nB/nodes/en", { ...hosted("nB", "en", "test.engine", 340, 260), title: "Renamed" });
+  await page.route("**/api/v1/m/nB/nodes", (route) => route.fulfill({ json: hosted("nB", "new", "test.agent", 600, 500) }));
+  await open(page, plugins({}, [...builtins, engineType, agentType]));
+  const node = page.locator('[data-id="nB/en"]');
+  await node.focus();
+  await node.press("Enter");
+  await expect(node).toHaveClass(/selected/);
+  await node.press("F2");
+  await page.getByRole("textbox", { name: "Name" }).fill("Renamed");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => seen.length).toBe(1);
+  expect(seen[0].postDataJSON()).toEqual({ title: "Renamed" });
+  await page.locator('[data-id="nB/computer"] .react-flow__handle.source').focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menuitem").first()).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("menuitem", { name: "Engine" })).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => seen.length).toBe(2);
+  expect(seen[1].postDataJSON().inputs.host).toEqual([{ machine: "nB", node: "computer", port: "host" }]);
+});
+
+test("path browser handles Windows roots, parent navigation and malformed responses", async ({ page }) => {
+  const paths: string[] = [];
+  await page.route("**/api/v1/m/nB/nodes/en/call/browse", async (route) => {
+    const path = route.request().postDataJSON().path;
+    paths.push(path);
+    await route.fulfill({ json: path === "C:\\" ? { path, parent: null, entries: [{ name: "work", dir: true }] } : path === "C:\\work" ? { path, parent: "C:\\", entries: [] } : { entries: null } });
+  });
+  const node = await widgets(page, [{ name: "folder", widget: "path" }], { folder: "C:\\" });
+  await node.getByRole("button", { name: "Browse" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("button", { name: "Parent folder" })).toBeDisabled();
+  await dialog.getByRole("button", { name: "work", exact: true }).press("Enter");
+  await expect(dialog.getByText("C:\\work", { exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "Parent folder" }).click();
+  await expect(dialog.getByRole("button", { name: "work", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  const input = node.getByRole("textbox", { name: "folder" });
+  await input.fill("invalid");
+  await input.press("Enter");
+  await expect(input).toHaveValue("invalid");
+  await node.getByRole("button", { name: "Browse" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("Could not browse folders.");
+  await expect(dialog.getByRole("button", { name: "Use this folder" })).toBeDisabled();
+  expect(paths).toContain("C:\\work");
+});
+
+test("display widgets handle malformed or missing offers and clamp gauges", async ({ page }) => {
+  const node = await widgets(page, [{ name: "details", widget: "rows" }, { name: "progress", widget: "gauge" }]);
+  for (const [value, fraction] of [[2, "1"], [-1, "0"], [null, null], ["invalid", null]] as const) {
+    await emit(page, { type: "state", machine: "nB", data: { id: "en", state: { outputs: { status: { type: "status", value } }, status: { state: "ok" } } } });
+    if (fraction === null) await expect(node.getByRole("meter")).not.toHaveAttribute("aria-valuenow");
+    else await expect(node.getByRole("meter")).toHaveAttribute("aria-valuenow", fraction);
+  }
+  await emit(page, { type: "state", machine: "nB", data: { id: "en", state: { outputs: { status: { type: "status", value: { rows: [null, { label: "bad", value: {} }, { label: "Count", value: 2 }] } } }, status: { state: "ok" } } } });
+  await expect(node.locator("dt")).toHaveText(["Count"]);
+  await emit(page, { type: "machines", data: [machine("nA", { self: true }), machine("nB", { state: "offline" })] });
+  await expect(node.locator("dt")).toHaveCount(0);
+  await expect(node.getByRole("meter")).toHaveAttribute("aria-valuetext", "Not available");
+});

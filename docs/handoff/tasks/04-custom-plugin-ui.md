@@ -34,7 +34,7 @@ any drag or connection is in progress).
    iframe with `sandbox="allow-scripts"` (never `allow-same-origin`), fixed
    default size, resizable by the plugin within 120–800 px.
    Messages, all `{agenttree: 1, type, ...}`:
-   - canvas → frame: `init {node, type, state, offline, theme}`, then `update` with the same shape whenever one changes.
+   - canvas → frame: `init {node, nodeType, state, offline, theme}` (`nodeType` is the node's type object; the top-level `type` is the message kind), then `update` with the same shape whenever one changes.
    - frame → canvas: `ready`, `setField {name, value}`, `call {requestId, name, args}` (answered with `result {requestId, ok, value|error}`), `resize {width, height}`.
    Accept a message only when `event.source === iframe.contentWindow`; validate
    every field; ignore the rest. Post to the frame with target origin `"*"`

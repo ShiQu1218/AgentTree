@@ -143,6 +143,10 @@ export function deleteNode(machine: string, id: string): Promise<void> {
   return request("DELETE", nodesPath(machine, id));
 }
 
+export function nodeLog(machine: string, id: string): Promise<{ lines: string[] }> {
+  return request("GET", `${nodesPath(machine, id)}/log`);
+}
+
 /** Runs a named action of a node, such as listing the options of a select field. */
 export function callNode<T>(machine: string, id: string, action: string, args?: unknown): Promise<T> {
   return request("POST", `${nodesPath(machine, id)}/call/${encodeURIComponent(action)}`, args);

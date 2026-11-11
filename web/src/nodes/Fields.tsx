@@ -1,9 +1,13 @@
-import { useContext, useEffect, useState, type KeyboardEvent } from "react";
-import type { FieldDef } from "../api";
-import type { NodeData } from "../graph";
+import { useCallback, useContext, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { callNode, type FieldDef } from "../api";
+import { statusOffer, type NodeData } from "../graph";
+import { text } from "../i18n";
+import { Path } from "./Path";
+import { Box } from "./Box";
 import { ActionsContext } from "./Title";
 
-interface WidgetProps {
+export interface WidgetProps {
+  data: NodeData;
   field: FieldDef;
   value: unknown;
   disabled: boolean;
@@ -17,55 +21,72 @@ function keep(e: KeyboardEvent) {
 }
 
 function Toggle({ field, value, disabled, commit }: WidgetProps) {
-  return <input type="checkbox" className="nodrag" aria-label={field.label ?? field.name} checked={value === true} disabled={disabled} onChange={(e) => commit(e.target.checked)} />;
+  return <input type="checkbox" className="nodrag" aria-label={field.label ?? field.name} checked={value === true} disabled={disabled} onChange={(e) => commit(e.target.checked)} onKeyDown={keep} />;
 }
 
-/** A text or number box that stores its value on Enter or when focus leaves. */
-function Box({ field, value, disabled, commit }: WidgetProps) {
-  const numeric = field.widget === "number";
-  const shown = value == null ? "" : String(value);
-  const [draft, setDraft] = useState(shown);
-  useEffect(() => setDraft(shown), [shown]);
-  const save = () => {
-    if (draft === shown) return;
-    if (draft === "") commit(null);
-    else if (!numeric) commit(draft);
-    else if (Number.isFinite(Number(draft))) commit(Number(draft));
-    else setDraft(shown);
-  };
-  return (
-    <input
-      className="nodrag"
-      type={field.secret ? "password" : numeric ? "number" : "text"}
-      aria-label={field.label ?? field.name}
-      value={draft}
-      disabled={disabled}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={save}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") save();
-        if (e.key === "Escape") setDraft(shown);
-        keep(e);
-      }}
-    />
-  );
-}
-
-function Select({ field, value, disabled, commit }: WidgetProps) {
-  const options = Array.isArray(field.options) ? field.options.filter((o): o is string => typeof o === "string") : null;
-  // shortcut: options that come from the node ({call: ...}) fall back to a text box, until the select asks the node for them.
-  if (options === null) return <Box field={field} value={value} disabled={disabled} commit={commit} />;
+function Select(props: WidgetProps) {
+  const { data, field, value, disabled, commit } = props;
+  const action = (field.options as { call?: unknown } | null)?.call;
+  const [remote, setRemote] = useState<unknown>([]);
+  const [state, setState] = useState("");
+  const busy = useRef(false);
+  const initiallySet = useRef(value != null && value !== "");
+  const load = useCallback(async () => {
+    if (typeof action !== "string" || disabled || busy.current) return;
+    busy.current = true;
+    setState(text.loading);
+    try {
+      const result = await callNode<unknown>(data.machine.id, data.node.id, action);
+      if (!Array.isArray(result) || result.some((o) => typeof o !== "string" && !(o && typeof o.value === "string" && typeof o.label === "string"))) throw new Error();
+      setRemote(result);
+      setState("");
+    } catch {
+      setState(text.optionsFailed);
+    } finally {
+      busy.current = false;
+    }
+  }, [action, disabled, data.machine.id, data.node.id]);
+  useEffect(() => { if (initiallySet.current) void load(); }, [load]);
+  if (!Array.isArray(field.options) && typeof action !== "string") return <Box {...props} />;
+  const list = Array.isArray(field.options) ? field.options : remote;
+  const options: { value: string; label: string }[] = Array.isArray(list) ? list.flatMap((o) => typeof o === "string" ? [{ value: o, label: o }] : o && typeof o.value === "string" && typeof o.label === "string" ? [o] : []) : [];
   const current = typeof value === "string" ? value : "";
+  if (current && !options.some((o) => o.value === current)) options.unshift({ value: current, label: current });
   return (
-    <select className="nodrag" aria-label={field.label ?? field.name} value={current} disabled={disabled} onChange={(e) => commit(e.target.value === "" ? null : e.target.value)} onKeyDown={keep}>
+    <select className="nodrag" aria-label={field.label ?? field.name} value={current} disabled={disabled} onPointerDown={() => void load()} onChange={(e) => commit(e.target.value === "" ? null : e.target.value)} onKeyDown={(e) => {
+      if (["Enter", " ", "ArrowDown", "ArrowUp", "F4"].includes(e.key)) void load();
+      keep(e);
+    }}>
       <option value="" />
-      {(options.includes(current) || current === "" ? options : [current, ...options]).map((o) => (
-        <option key={o} value={o}>
-          {o}
+      {state && <option disabled>{state}</option>}
+      {options.map((o) => (
+        <option key={o.value} value={o.value}>
+          {o.label}
         </option>
       ))}
     </select>
   );
+}
+
+function Rows({ value }: WidgetProps) {
+  const rows = (value as { rows?: unknown } | null)?.rows;
+  if (!Array.isArray(rows)) return <span>{text.notAvailable}</span>;
+  return (
+    <dl className="display-rows">
+      {rows.map((row, index) => row && typeof row.label === "string" && ["string", "number", "boolean"].includes(typeof row.value) ? (
+        <div key={index}><dt>{row.label}</dt><dd>{String(row.value)}</dd></div>
+      ) : null)}
+    </dl>
+  );
+}
+
+function Gauge({ field, value }: WidgetProps) {
+  const reading = typeof value === "number" ? value : (value as Record<string, unknown> | null)?.[field.name] ?? (value as { value?: unknown } | null)?.value;
+  const fraction = typeof reading === "number" && Number.isFinite(reading) ? Math.min(1, Math.max(0, reading)) : null;
+  return <div className="meter" role="meter" aria-label={field.label ?? field.name} aria-valuemin={0} aria-valuemax={1} aria-valuenow={fraction ?? undefined} aria-valuetext={fraction === null ? text.notAvailable : undefined}>
+    <span className="meter-value mono">{fraction === null ? text.notAvailable : `${Math.round(fraction * 100)}%`}</span>
+    <span className="meter-track" aria-hidden="true"><span className="meter-fill" style={{ width: `${(fraction ?? 0) * 100}%` }} /></span>
+  </div>;
 }
 
 /**
@@ -75,6 +96,9 @@ function Select({ field, value, disabled, commit }: WidgetProps) {
 const widgets: Record<string, (props: WidgetProps) => React.ReactNode> = {
   toggle: Toggle,
   select: Select,
+  path: Path,
+  rows: Rows,
+  gauge: Gauge,
 };
 
 /** The form built from a node type's fields. */
@@ -85,17 +109,19 @@ export function Fields({ data }: { data: NodeData }) {
   return (
     <div className="fields">
       {fields.map((field) => {
-        const Widget = widgets[field.widget] ?? Box;
+        const display = field.widget === "rows" || field.widget === "gauge";
+        const Widget = field.secret && !display ? Box : widgets[field.widget] ?? Box;
         return (
-          <label className="field" key={field.name}>
+          <div className="field" key={field.name}>
             <span>{field.label ?? field.name}</span>
             <Widget
+              data={data}
               field={field}
-              value={data.node.fields[field.name] ?? field.default}
+              value={display ? statusOffer(data) : data.node.fields[field.name] ?? field.default}
               disabled={data.offline}
               commit={(value) => setField(data.machine.id, data.node.id, field.name, value)}
             />
-          </label>
+          </div>
         );
       })}
     </div>

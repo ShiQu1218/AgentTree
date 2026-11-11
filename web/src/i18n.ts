@@ -23,6 +23,17 @@ const en = {
   statusError: "Error",
   statusOfflineInput: "A computer this node depends on is offline.",
   on: "On",
+  loading: "Loading…",
+  optionsFailed: "Could not load options.",
+  browse: "Browse",
+  browseFailed: "Could not browse folders.",
+  parentFolder: "Parent folder",
+  useFolder: "Use this folder",
+  cancel: "Cancel",
+  showLog: "Show log",
+  hideLog: "Hide log",
+  logFailed: "Could not load log.",
+  emptyLog: "No log lines.",
 };
 
 export type Text = typeof en;
@@ -52,6 +63,17 @@ const zhTW: Text = {
   statusError: "錯誤",
   statusOfflineInput: "這個節點依賴的電腦離線了。",
   on: "開啟",
+  loading: "載入中…",
+  optionsFailed: "無法載入選項。",
+  browse: "瀏覽",
+  browseFailed: "無法瀏覽資料夾。",
+  parentFolder: "上一層資料夾",
+  useFolder: "使用此資料夾",
+  cancel: "取消",
+  showLog: "顯示記錄",
+  hideLog: "隱藏記錄",
+  logFailed: "無法載入記錄。",
+  emptyLog: "沒有記錄。",
 };
 
 /** The interface text for the browser's language. */

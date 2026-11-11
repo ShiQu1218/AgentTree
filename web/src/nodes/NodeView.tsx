@@ -1,11 +1,12 @@
 import { Handle, Position, type NodeProps } from "@xyflow/react";
-import type { ComponentType } from "react";
+import { useContext, type ComponentType, type KeyboardEvent } from "react";
 import type { FlowNode, NodeData } from "../graph";
 import { text } from "../i18n";
 import { ComputerFace } from "./ComputerNode";
 import { Fields } from "./Fields";
 import { LoadFace } from "./LoadNode";
-import { Title } from "./Title";
+import { ActionsContext, Title } from "./Title";
+import { NodeLog } from "./NodeLog";
 
 /**
  * Bodies for node types that are not a plain form. A type picks one with its
@@ -36,8 +37,16 @@ function Status({ data }: { data: NodeData }) {
 }
 
 /** Every node on the canvas: ports from its type, then its face or its field form. */
-export function NodeView({ data }: NodeProps<FlowNode>) {
+export function NodeView({ data, selected }: NodeProps<FlowNode>) {
   const { machine, node, offline, type } = data;
+  const { addFromOutput } = useContext(ActionsContext);
+  const addKey = (event: KeyboardEvent, port: string) => {
+    if (event.key !== "Enter" || offline) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const rect = event.currentTarget.closest(".node")!.getBoundingClientRect();
+    addFromOutput({ machine: machine.id, node: node.id, port }, { x: rect.right + 12, y: rect.top });
+  };
   // Without its type, a node still shows the wires it has, so they do not vanish from the canvas.
   const inputs = type?.inputs ?? Object.keys(node.inputs).map((name) => ({ name, type: name === "host" ? "host" : "unknown" }));
   const outputs = type?.outputs ?? [];
@@ -50,7 +59,7 @@ export function NodeView({ data }: NodeProps<FlowNode>) {
       {hostIn && <Handle type="target" position={Position.Left} id={hostIn.name} className="port-host" />}
       <header>
         {type?.face === "computer" && <span className={`dot ${machine.state}`} aria-hidden="true" />}
-        <Title machine={machine.id} node={node.id} title={node.title} locked={offline} />
+        <Title machine={machine.id} node={node.id} title={node.title} locked={offline} selected={selected} />
       </header>
       {inputs
         .filter((p) => p !== hostIn)
@@ -65,12 +74,13 @@ export function NodeView({ data }: NodeProps<FlowNode>) {
         .map((p) => (
           <div className="port-row out" key={p.name}>
             {p.name}
-            <Handle type="source" position={Position.Right} id={p.name} className={`port-${p.type}`} title={p.type} />
+            <Handle type="source" position={Position.Right} id={p.name} className={`port-${p.type}`} title={p.type} tabIndex={offline ? -1 : 0} role="button" aria-label={`${text.addNode}: ${p.name}`} onKeyDown={(e) => addKey(e, p.name)} />
           </div>
         ))}
       {Face ? <Face data={data} /> : type && <Fields data={data} />}
       <Status data={data} />
-      {hostOut && <Handle type="source" position={Position.Right} id={hostOut.name} className="port-host" title={text.addMenu} />}
+      {(data.state?.status.state === "error" || data.state?.status.state === "starting") && <NodeLog data={data} />}
+      {hostOut && <Handle type="source" position={Position.Right} id={hostOut.name} className="port-host" title={text.addMenu} tabIndex={offline ? -1 : 0} role="button" aria-label={text.addMenu} onKeyDown={(e) => addKey(e, hostOut.name)} />}
     </div>
   );
 }

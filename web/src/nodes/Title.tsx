@@ -1,4 +1,5 @@
-import { createContext, useContext, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
+import type { Position, Ref } from "../api";
 import { text } from "../i18n";
 
 /** What a node may ask the canvas to do. */
@@ -6,21 +7,33 @@ export interface Actions {
   rename: (machine: string, node: string, title: string) => void;
   /** Stores one field; null returns it to its default. */
   setField: (machine: string, node: string, name: string, value: unknown) => void;
+  addFromOutput: (from: Ref, screen: Position) => void;
 }
 
-export const ActionsContext = createContext<Actions>({ rename: () => {}, setField: () => {} });
+export const ActionsContext = createContext<Actions>({ rename: () => {}, setField: () => {}, addFromOutput: () => {} });
 
 interface TitleProps {
   machine: string;
   node: string;
   title: string;
   locked: boolean;
+  selected: boolean;
 }
 
 /** A node title that turns into a text box on double-click. */
-export function Title({ machine, node, title, locked }: TitleProps) {
+export function Title({ machine, node, title, locked, selected }: TitleProps) {
   const { rename } = useContext(ActionsContext);
   const [draft, setDraft] = useState<string | null>(null);
+  useEffect(() => {
+    if (!selected || locked) return;
+    const renameKey = (event: globalThis.KeyboardEvent) => {
+      if (event.defaultPrevented || event.key !== "F2" || document.querySelector("dialog[open]") || (event.target instanceof Element && event.target.closest("input, select, textarea, button, [contenteditable=true]"))) return;
+      event.preventDefault();
+      setDraft(title);
+    };
+    document.addEventListener("keydown", renameKey);
+    return () => document.removeEventListener("keydown", renameKey);
+  }, [selected, locked, title]);
 
   if (draft === null) {
     return (
