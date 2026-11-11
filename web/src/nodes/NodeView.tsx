@@ -52,6 +52,7 @@ export function NodeView({ data }: NodeProps<FlowNode>) {
         {type?.face === "computer" && <span className={`dot ${machine.state}`} aria-hidden="true" />}
         <Title machine={machine.id} node={node.id} title={node.title} locked={offline} />
       </header>
+      {node.type !== "computer" && data.showDns && <p className="sub mono">{machine.dnsName}</p>}
       {inputs
         .filter((p) => p !== hostIn)
         .map((p) => (

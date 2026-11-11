@@ -422,3 +422,13 @@ test("a node whose plugin is missing says so and keeps its place", async ({ page
   await expect(engine.locator(".react-flow__handle.source")).toHaveCount(0);
   await expect(page.locator(".react-flow__edge")).toHaveCount(2); // its host wire is still drawn
 });
+
+
+test("hosted nodes sharing a computer name show DNS", async ({ page }) => {
+ await open(page, [
+  { type: "machines", data: [machine("nA", {self: true, name: "same"}), machine("nB", {name: "same"})] },
+  { type: "snapshot", machine: "nA", data: {nodes: [computer(0)]} },
+  { type: "snapshot", machine: "nB", data: {nodes: [computer(220), load("nB", 220)]} },
+ ]);
+ await expect(page.locator('[data-id="nB/aaaa"]')).toContainText("nB.example.ts.net");
+});

@@ -176,7 +176,7 @@ export function toFlow(state: State): { nodes: FlowNode[]; edges: FlowEdge[] } {
       const id = flowId(machine.id, node.id);
       const isComputer = node.type === "computer";
       const type = types[node.type];
-      const data: NodeData = { machine, node, offline: !online, showDns: isComputer && (nameCount.get(machine.name) ?? 0) > 1, type };
+      const data: NodeData = { machine, node, offline: !online, showDns: (isComputer || !!type?.inputs?.some((p) => p.type === "host")) && (nameCount.get(machine.name) ?? 0) > 1, type };
       if (online) {
         data.state = state.states[machine.id]?.[node.id];
       }
