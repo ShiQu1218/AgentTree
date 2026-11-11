@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { GraphNode, Machine, ServerEvent } from "./api";
-import { empty, formatBytes, reduce, toFlow, type State } from "./graph";
+import { empty, formatBytes, reduce, statusOffer, toFlow, type State } from "./graph";
 
 function machine(id: string, over: Partial<Machine> = {}): Machine {
   return { id, name: `host-${id}`, dnsName: `${id}.example.ts.net`, os: "linux", state: "online", self: false, version: "test", protocol: 1, ...over };
@@ -234,5 +234,17 @@ describe("formatBytes", () => {
     expect(formatBytes(536870912)).toBe("512 MB");
     expect(formatBytes(1610612736)).toBe("1.5 GB");
     expect(formatBytes(0)).toBe("0 MB");
+  });
+});
+
+
+describe("statusOffer", () => {
+  test("reads a status offer by type from this node only", () => {
+    const data = toFlow(apply(wired)).nodes.find((n) => n.id === "nB/en")!.data;
+    expect(statusOffer(data)).toBeUndefined();
+    const value = { rows: [{ label: "Model", value: "m1" }], progress: 0.5 };
+    data.state = { outputs: { llm: { type: "llm", value: "ignore" }, health: { type: "status", value } }, status: { state: "ok" } };
+    expect(statusOffer(data)).toBe(value);
+    expect(statusOffer({ ...data, state: undefined })).toBeUndefined();
   });
 });

@@ -83,8 +83,15 @@ function Graph() {
     () => ({
       rename: (machine, node, title) => patch(machine, node, { title }),
       setField: (machine, node, name, value) => patch(machine, node, { fields: { [name]: value } }),
+      addFromOutput: (from, screen) => {
+        const source = nodes.find((n) => n.data.machine.id === from.machine && n.data.node.id === from.node);
+        const port = outputPort(source?.data.type, from.port);
+        if (!port || source?.data.offline) return;
+        const choices = Object.values(typesOf(state, from.machine)).filter((t) => t.name !== "computer" && t.inputs?.some((p) => p.type === port.type));
+        if (choices.length) setMenu({ from, portType: port.type, choices: choices.sort((a, b) => a.title.localeCompare(b.title)), screen, flow: screenToFlowPosition(screen) });
+      },
     }),
-    [patch],
+    [patch, nodes, state, screenToFlowPosition],
   );
 
   const onNodesChange = useCallback((changes: NodeChange<FlowNode>[]) => setNodes((current) => applyNodeChanges(changes, current)), []);
@@ -189,20 +196,10 @@ function Graph() {
       const droppedOnCanvas = event.target instanceof Element && event.target.classList.contains("react-flow__pane");
       const port = outputPort(from?.data.type, connection.fromHandle?.id);
       if (connection.isValid || !droppedOnCanvas || !from || !port || from.data.offline || connection.fromHandle?.type !== "source") return;
-      // The new node lives where the wire starts, so only that computer's types can take it.
-      const choices = Object.values(typesOf(state, from.data.machine.id)).filter((t) => t.name !== "computer" && t.inputs?.some((p) => p.type === port.type));
-      if (choices.length === 0) return;
       const point = "changedTouches" in event ? event.changedTouches[0] : event;
-      const screen = { x: point.clientX, y: point.clientY };
-      setMenu({
-        from: { machine: from.data.machine.id, node: from.data.node.id, port: port.name },
-        portType: port.type,
-        choices: choices.sort((a, b) => a.title.localeCompare(b.title)),
-        screen,
-        flow: screenToFlowPosition(screen),
-      });
+      actions.addFromOutput({ machine: from.data.machine.id, node: from.data.node.id, port: port.name }, { x: point.clientX, y: point.clientY });
     },
-    [screenToFlowPosition, state],
+    [actions],
   );
 
   const add = (target: AddMenu, type: NodeType) => {
@@ -263,7 +260,15 @@ function Graph() {
           role="menu"
           aria-label={menu.portType === "host" ? text.addMenu : text.addNode}
           style={{ left: menu.screen.x, top: menu.screen.y }}
-          onKeyDown={(e) => e.key === "Escape" && setMenu(null)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setMenu(null);
+            if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+            e.preventDefault();
+            const items = Array.from(e.currentTarget.querySelectorAll("button"));
+            const index = items.indexOf(document.activeElement as HTMLButtonElement);
+            const next = e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : (index + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+            items[next]?.focus();
+          }}
         >
           {menu.choices.map((type, index) => (
             <button type="button" role="menuitem" key={type.name} autoFocus={index === 0} onClick={() => add(menu, type)}>
