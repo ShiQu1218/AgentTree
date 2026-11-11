@@ -480,3 +480,21 @@ func TestFirstStartServesWaitingPageThenCanvas(t *testing.T) {
 		return res.StatusCode == 200
 	})
 }
+
+func TestTailnetEventsFollowAvailability(t *testing.T) {
+	fake := &tailnet.Fake{Users: users(7)}
+	fake.Set(tailnet.Status{Self: mach("nA", "alpha", "127.0.0.2")}, nil)
+	r := start(t, fake, freePort(t), "")
+	ch := r.events()
+	waitEvent(t, ch, "tailnet available", func(e event.Event) bool {
+		return e.Type == "tailnet" && strings.Contains(string(e.Data), `"available":true`)
+	})
+	fake.Set(tailnet.Status{}, errors.New("signed out"))
+	waitEvent(t, ch, "tailnet unavailable", func(e event.Event) bool {
+		return e.Type == "tailnet" && strings.Contains(string(e.Data), `"available":false`) && strings.Contains(string(e.Data), "signed out")
+	})
+	fake.Set(tailnet.Status{Self: mach("nA", "alpha", "127.0.0.2")}, nil)
+	waitEvent(t, ch, "tailnet recovers", func(e event.Event) bool {
+		return e.Type == "tailnet" && strings.Contains(string(e.Data), `"available":true`)
+	})
+}

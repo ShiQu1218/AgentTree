@@ -156,7 +156,14 @@ func Run(ctx context.Context, o Options) error {
 		}
 	}
 	api := server.New(server.Options{
-		Store:   st,
+		Store: st,
+		Tailnet: func() server.TailnetStatus {
+			_, err := d.source.Status(context.Background())
+			if err != nil {
+				return server.TailnetStatus{Reason: err.Error()}
+			}
+			return server.TailnetStatus{Available: true}
+		},
 		Types:   registry,
 		Engine:  engine,
 		Info:    d.info,
@@ -252,6 +259,14 @@ func (d *daemon) watch(ctx context.Context, handler http.Handler) {
 		if st, err := d.source.refresh(ctx); err == nil {
 			d.adopt(st.Self)
 			d.bind(handler)
+		} else {
+			d.mu.Lock()
+			d.ip = ""
+			if d.tailnet != nil {
+				_ = d.tailnet.Close()
+				d.tailnet = nil
+			}
+			d.mu.Unlock()
 		}
 	}
 }

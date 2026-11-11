@@ -95,7 +95,7 @@ export interface ServerEvent {
   data: unknown;
 }
 
-export const EVENT_TYPES = ["machines", "snapshot", "node", "node.deleted", "state", "types", "metrics"] as const;
+export const EVENT_TYPES = ["tailnet", "machines", "snapshot", "node", "node.deleted", "state", "types", "metrics"] as const;
 
 export type NewNode = Pick<GraphNode, "type" | "title" | "position" | "inputs"> & { fields?: Record<string, unknown> };
 

@@ -277,6 +277,7 @@ function Graph() {
       </ReactFlow>
 
       {nodes.length === 0 && <p className="empty">{text.connecting}</p>}
+      {state.tailnet?.available === false && <p className="bar" role="status" data-testid="tailnet-bar">{text.tailnetDown} {state.tailnet.reason}</p>}
       {!connected && (
         <p className="bar" role="status">
           {expired ? text.tokenExpired : text.reconnecting}

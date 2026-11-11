@@ -4,6 +4,7 @@ import type { Edge, Node } from "@xyflow/react";
 import type { GraphNode, Machine, Metrics, NodeState, NodeType, PortDef, Ref, ServerEvent } from "./api";
 
 export interface State {
+ tailnet?: { available: boolean; reason: string };
   machines: Record<string, Machine>;
   nodes: Record<string, Record<string, GraphNode>>;
   /** Node types by machine, then by name. Each machine has its own plugins. */
@@ -92,10 +93,15 @@ function pick<T>(source: Record<string, T>, keep: (key: string) => boolean): Rec
 /** Applies one server event. Unknown or malformed events return the same state. */
 export function reduce(state: State, event: ServerEvent): State {
   const { type, machine, data } = event;
+  if (type === "tailnet") {
+    if (!machine || !state.machines[machine]?.self || !isRecord(data) || typeof data.available !== "boolean") return state;
+    return {...state, tailnet: {available: data.available, reason: typeof data.reason === "string" ? data.reason : ""}};
+  }
   if (type === "machines") {
     if (!Array.isArray(data)) return state;
     const machines = Object.fromEntries((data as Machine[]).map((m) => [m.id, m]));
     return {
+      ...state,
       machines,
       nodes: pick(state.nodes, (id) => id in machines),
       types: pick(state.types, (id) => id in machines),

@@ -150,8 +150,27 @@ func (s *server) localFeed(ctx context.Context, withMetrics bool) <-chan event.E
 		if !send(event.New("snapshot", map[string]any{"nodes": s.publicNodes(nodes), "types": s.publicTypes(), "states": states})) {
 			return
 		}
+		ticker := time.NewTicker(min(s.o.Ping, time.Second))
+		defer ticker.Stop()
+		var tailnet TailnetStatus
+		if s.o.Tailnet != nil {
+			tailnet = s.o.Tailnet()
+			if !send(event.New("tailnet", tailnet)) {
+				return
+			}
+		}
 		for {
 			select {
+			case <-ticker.C:
+				if s.o.Tailnet != nil {
+					next := s.o.Tailnet()
+					if next != tailnet {
+						tailnet = next
+						if !send(event.New("tailnet", next)) {
+							return
+						}
+					}
+				}
 			case <-ctx.Done():
 				return
 			case m, ok := <-snapshots:

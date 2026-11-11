@@ -36,7 +36,13 @@ type Info struct {
 	Protocol int      `json:"protocol"`
 }
 
+type TailnetStatus struct {
+	Available bool   `json:"available"`
+	Reason    string `json:"reason"`
+}
+
 type Options struct {
+	Tailnet func() TailnetStatus // nil: no availability events
 	Store   *store.Store
 	Types   TypeSource // nil: the built-in types
 	Engine  Resolver   // nil: nodes have no state and no actions

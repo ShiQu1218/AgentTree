@@ -494,3 +494,13 @@ test("store load warnings are shown once", async ({ page }) => {
  await expect(page.getByTestId("error-bar")).toHaveCount(0);
  expect(reads).toBe(initialReads);
 });
+
+
+test("Tailscale availability has a recoverable banner", async ({ page }) => {
+ await open(page, twoMachines);
+ await expect(page.getByTestId("node-computer")).toHaveCount(2);
+ await emit(page, {type: "tailnet", machine: "nA", data: {available: false, reason: "signed out"}});
+ await expect(page.getByTestId("tailnet-bar")).toContainText("signed out");
+ await emit(page, {type: "tailnet", machine: "nA", data: {available: true, reason: ""}});
+ await expect(page.getByTestId("tailnet-bar")).toHaveCount(0);
+});
