@@ -519,3 +519,31 @@ test("a saved secret can be cleared without exposing it", async ({ page }) => {
  expect(seen[0].postDataJSON()).toEqual({fields: {key: ""}});
  await expect(page.getByRole("textbox", {name: "key"})).toHaveValue("");
 });
+
+
+test("a failed move restores dependent wires before removing the copy", async ({ page }) => {
+ const seen = writes(page);
+ await page.route("**/api/v1/m/nA/nodes", route => route.fulfill({status: 201, json: hosted("nA", "new", "test.engine", 340, 260)}));
+ await page.route("**/api/v1/m/nA/nodes/ag", route => route.fulfill({json: hosted("nA", "ag", "test.agent", 700, 0)}));
+ await page.route("**/api/v1/m/nB/nodes/en", route => route.fulfill({status: 500, json: {error: {message: "Could not delete original"}}}));
+ await page.route("**/api/v1/m/nA/nodes/new", route => route.fulfill({status: 204}));
+ await open(page, plugins({model: [wire]}));
+ await dragHostTo(page, "nA", "nB/en");
+ await expect.poll(() => seen.length).toBe(5);
+ expect(seen.map(r => r.method())).toEqual(["POST", "PATCH", "DELETE", "PATCH", "DELETE"]);
+ expect(seen[3].postDataJSON()).toEqual({inputs: {model: [wire]}});
+ await expect(page.getByTestId("error-bar")).toContainText("Could not delete original");
+});
+
+test("a move skips and warns about dependents on offline computers", async ({ page }) => {
+ const seen = writes(page);
+ const events = plugins();
+ events[0] = {type: "machines", data: [machine("nA", {self: true}), machine("nB"), machine("nC", {state: "offline"})]} as typeof events[0];
+ events.push({type: "snapshot", machine: "nC", data: {nodes: [computer(500), hosted("nC", "ag", "test.agent", 700, 0, {model: [wire]})], types: [...builtins, agentType], states: {}}});
+ await page.route("**/api/v1/m/nA/nodes", route => route.fulfill({status: 201, json: hosted("nA", "new", "test.engine", 340, 260)}));
+ await page.route("**/api/v1/m/nB/nodes/en", route => route.fulfill({status: 204}));
+ await open(page, events);
+ await dragHostTo(page, "nA", "nB/en");
+ await expect(page.getByTestId("error-bar")).toContainText("offline computers were skipped");
+ expect(seen.map(r => r.method())).toEqual(["POST", "DELETE"]);
+});
