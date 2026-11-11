@@ -27,12 +27,13 @@ const (
 )
 
 type Info struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	DNSName  string `json:"dnsName"`
-	OS       string `json:"os"`
-	Version  string `json:"version"`
-	Protocol int    `json:"protocol"`
+	Warnings []string `json:"warnings,omitempty"`
+	ID       string   `json:"id"`
+	Name     string   `json:"name"`
+	DNSName  string   `json:"dnsName"`
+	OS       string   `json:"os"`
+	Version  string   `json:"version"`
+	Protocol int      `json:"protocol"`
 }
 
 type Options struct {
@@ -57,7 +58,11 @@ func New(o Options) http.Handler {
 	}
 	s := &server{o: o}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/v1/local/info", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, http.StatusOK, o.Info()) })
+	mux.HandleFunc("GET /api/v1/local/info", func(w http.ResponseWriter, _ *http.Request) {
+		info := o.Info()
+		info.Warnings = o.Store.Warnings()
+		writeJSON(w, http.StatusOK, info)
+	})
 	mux.HandleFunc("GET /api/v1/local/nodes", s.listNodes)
 	mux.HandleFunc("POST /api/v1/local/nodes", s.createNode)
 	mux.HandleFunc("PATCH /api/v1/local/nodes/{id}", s.patchNode)

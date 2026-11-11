@@ -12,7 +12,7 @@ import {
   type NodeChange,
 } from "@xyflow/react";
 import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
-import { ApiError, connect, createNode, deleteNode, patchNode, type NodeType, type Position, type Ref } from "./api";
+import { ApiError, localInfo, connect, createNode, deleteNode, patchNode, type NodeType, type Position, type Ref } from "./api";
 import { empty, inputPort, outputPort, reduce, toFlow, typesOf, type FlowEdge, type FlowNode } from "./graph";
 import { text } from "./i18n";
 import { NodeView } from "./nodes/NodeView";
@@ -60,6 +60,14 @@ function Graph() {
   const { screenToFlowPosition } = useReactFlow();
 
   useEffect(() => connect(dispatch, setConnected, setExpired), []);
+
+  useEffect(() => {
+    let active = true;
+    void localInfo().then((info) => {
+      if (active && info.warnings?.length) setError(info.warnings.join("\n"));
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, []);
 
   const flow = useMemo(() => toFlow(state), [state]);
   useEffect(() => setNodes((previous) => merge(previous, flow.nodes)), [flow, resync]);

@@ -481,3 +481,16 @@ test("saved secrets are indicated without putting them in the input", async ({ p
  await expect(page.getByTestId("error-bar")).toContainText("saved secrets");
  expect(seen).toHaveLength(0);
 });
+
+
+test("store load warnings are shown once", async ({ page }) => {
+ let reads = 0;
+ await page.route("**/api/v1/local/info", route => { reads++; return route.fulfill({json: {warnings: ["nodes.json was unreadable; kept nodes.corrupt-1.json"]}}); });
+ await open(page, twoMachines);
+ await expect(page.getByTestId("error-bar")).toContainText("nodes.corrupt-1.json");
+ await page.getByRole("button", {name: "Dismiss"}).click();
+ const initialReads = reads;
+ await emit(page, twoMachines[0]);
+ await expect(page.getByTestId("error-bar")).toHaveCount(0);
+ expect(reads).toBe(initialReads);
+});

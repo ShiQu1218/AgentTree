@@ -175,3 +175,7 @@ export function connect(onEvent: (event: ServerEvent) => void, onStatus: (connec
   }
   return () => { generation++; source.close(); };
 }
+
+export function localInfo(): Promise<{warnings?: string[]}> {
+ return request("GET", "/api/v1/local/info");
+}

@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -292,5 +294,19 @@ func TestSecretFieldsNeverLeaveStore(t *testing.T) {
 	stored, _ := st.Get(n.ID)
 	if stored.Fields["key"] != "top-secret" {
 		t.Fatal("runtime lost secret")
+	}
+}
+
+func TestInfoReportsCorruptStore(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "nodes.json"), []byte("broken"), 0600)
+	st, err := store.Open(dir, self, "Computer", graph.Builtins())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newFixture(t, func(o *Options) { o.Store = st })
+	status, raw := f.do("GET", "/api/v1/local/info", "")
+	if status != 200 || !strings.Contains(string(raw), `"warnings":[`) || !strings.Contains(string(raw), "nodes.corrupt-") {
+		t.Fatalf("info %d: %s", status, raw)
 	}
 }
