@@ -46,10 +46,22 @@ type Config struct {
 	Log      func(format string, args ...any) // default log.Printf
 }
 
+// peerNode carries browser-only secret presence without adding it to stored graph nodes.
+type peerNode struct {
+	graph.Node
+	SecretSet []string `json:"secretSet,omitempty"`
+}
+
+func (n peerNode) Clone() peerNode {
+	n.Node = n.Node.Clone()
+	n.SecretSet = append([]string(nil), n.SecretSet...)
+	return n
+}
+
 type peer struct {
 	machine     server.Machine
 	address     tailnet.Machine // where to reach it; set while Tailscale lists it
-	nodes       map[string]graph.Node
+	nodes       map[string]peerNode
 	types       json.RawMessage            // the peer's node types, passed on as received
 	states      map[string]json.RawMessage // live node states; never cached on disk
 	hasSnapshot bool
@@ -345,14 +357,14 @@ func (m *Mesh) handle(id string, e event.Event) {
 	switch e.Type {
 	case "snapshot":
 		var data struct {
-			Nodes  []graph.Node
+			Nodes  []peerNode
 			Types  json.RawMessage
 			States map[string]json.RawMessage
 		}
 		if json.Unmarshal(e.Data, &data) != nil {
 			return
 		}
-		p.nodes = make(map[string]graph.Node, len(data.Nodes))
+		p.nodes = make(map[string]peerNode, len(data.Nodes))
 		for _, n := range data.Nodes {
 			p.nodes[n.ID] = n.Clone()
 		}
@@ -363,7 +375,7 @@ func (m *Mesh) handle(id string, e event.Event) {
 		p.hasSnapshot = true
 		e = snapshotEvent(id, p, false)
 	case "node":
-		var data struct{ Node graph.Node }
+		var data struct{ Node peerNode }
 		if json.Unmarshal(e.Data, &data) != nil || data.Node.ID == "" || !p.hasSnapshot {
 			return
 		}
@@ -402,8 +414,8 @@ func (m *Mesh) handle(id string, e event.Event) {
 	m.emit(e)
 }
 
-func sortedNodes(nodes map[string]graph.Node) []graph.Node {
-	out := make([]graph.Node, 0, len(nodes))
+func sortedNodes(nodes map[string]peerNode) []peerNode {
+	out := make([]peerNode, 0, len(nodes))
 	for _, n := range nodes {
 		out = append(out, n.Clone())
 	}
