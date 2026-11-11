@@ -19,6 +19,7 @@ import (
 
 	"github.com/ShiQu1218/AgentTree/internal/daemon"
 	"github.com/ShiQu1218/AgentTree/internal/install"
+	"github.com/ShiQu1218/AgentTree/internal/proc"
 	"github.com/ShiQu1218/AgentTree/internal/tailnet"
 	"github.com/ShiQu1218/AgentTree/internal/web"
 )
@@ -198,6 +199,7 @@ func openCanvas() error {
 }
 
 func launchBrowser(cmd *exec.Cmd, url string, out io.Writer) error {
+	proc.HideWindow(cmd)
 	if err := cmd.Run(); err != nil {
 		// A headless machine has no browser; the address is still useful over SSH forwarding.
 		fmt.Fprintln(out, "Open this address in a browser on this computer:")
