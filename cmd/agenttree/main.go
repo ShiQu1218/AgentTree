@@ -36,6 +36,7 @@ const usage = `AgentTree wires your computers, engines and agents together on on
 
 Usage:
   agenttree install    install for this user, start at sign-in, open the canvas
+  agenttree update     download, verify and install the latest release
   agenttree uninstall  stop and remove it (your settings are kept)
   agenttree open       open the canvas in your browser
   agenttree run        run in this terminal
@@ -68,6 +69,8 @@ func dispatch(args []string) error {
 		return install.StartDetached(exe)
 	case "install":
 		return installSelf()
+	case "update":
+		return updateSelf()
 	case "uninstall":
 		if err := install.Uninstall(); err != nil {
 			return err
