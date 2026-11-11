@@ -17,6 +17,7 @@ import (
 
 type Manifest struct {
 	Name, Version string
+	Install       string
 	Backend       *BackendSpec
 	Nodes         []NodeSpec
 }
@@ -56,6 +57,7 @@ func load(file, folder string) (Manifest, error) {
 	}
 	var wire struct {
 		Name    string
+		Install string
 		Version string
 		Backend *BackendSpec
 		Nodes   []struct {
@@ -87,7 +89,7 @@ func load(file, folder string) (Manifest, error) {
 			return Manifest{}, fmt.Errorf("backend.command[0] must not be empty")
 		}
 	}
-	m := Manifest{Name: wire.Name, Version: wire.Version, Backend: wire.Backend}
+	m := Manifest{Name: wire.Name, Version: wire.Version, Install: wire.Install, Backend: wire.Backend}
 	seen := map[string]bool{}
 	for i, n := range wire.Nodes {
 		if !strings.HasPrefix(n.Type, m.Name+".") || seen[n.Type] {
@@ -98,6 +100,9 @@ func load(file, folder string) (Manifest, error) {
 			return Manifest{}, fmt.Errorf("nodes[%d]: use at most one of process and pty", i)
 		}
 		t := graph.Type{Name: n.Type, Title: n.Title, Plugin: m.Name, Inputs: n.Inputs, Outputs: n.Outputs, Fields: n.Fields}
+		if n.PTY != nil {
+			t.Face = "agent"
+		}
 		if n.UI {
 			root, err := os.OpenRoot(filepath.Dir(file))
 			if err != nil {

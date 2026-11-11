@@ -320,7 +320,7 @@ function Graph() {
 
 /** Built-in types are named in the reader's language; plugin types name themselves. */
 function titleOf(type: NodeType): string {
-  return type.name === "load" ? text.load : type.name === "screen-view" ? text.screenView : type.name === "terminal" ? text.terminal : type.title;
+  return type.name === "load" ? text.load : type.name === "screen-view" ? text.screenView : type.name === "terminal" ? text.terminal : type.name === "workspace" ? text.workspace : type.title;
 }
 
 export function Canvas() {

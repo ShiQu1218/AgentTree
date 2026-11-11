@@ -17,6 +17,7 @@ import (
 	"github.com/ShiQu1218/AgentTree/internal/graph"
 	"github.com/ShiQu1218/AgentTree/internal/proctree"
 	"github.com/ShiQu1218/AgentTree/internal/resolve"
+	"github.com/ShiQu1218/AgentTree/internal/session"
 )
 
 const maxLine = 1 << 20
@@ -24,12 +25,13 @@ const maxLine = 1 << 20
 // Backends supplies one lazily started runtime per plugin. Backends run with
 // the user's rights; installing a backend grants it the same trust as a program.
 type Backends struct {
-	mu      sync.Mutex
-	ctx     context.Context
-	engine  *resolve.Engine
-	Logs    *Logs
-	plugins map[string]*backend
-	closed  bool
+	Sessions *session.Manager
+	mu       sync.Mutex
+	ctx      context.Context
+	engine   *resolve.Engine
+	Logs     *Logs
+	plugins  map[string]*backend
+	closed   bool
 }
 
 func NewBackends(ctx context.Context, engine *resolve.Engine) *Backends {
@@ -54,7 +56,7 @@ func (k *Backends) Runtime(m Manifest, _ NodeSpec, dir string) (resolve.Runtime,
 	}
 	if b == nil {
 		ctx, cancel := context.WithCancel(k.ctx)
-		b = &backend{ctx: ctx, cancel: cancel, engine: k.engine, logs: k.Logs, dir: dir, command: append([]string{}, m.Backend.Command...), nodes: map[string]bool{}, children: map[string]*proctree.Process{}}
+		b = &backend{ctx: ctx, cancel: cancel, engine: k.engine, logs: k.Logs, dir: dir, command: append([]string{}, m.Backend.Command...), ptys: k.Sessions, nodes: map[string]bool{}, children: map[string]*proctree.Process{}}
 		k.plugins[dir] = b
 	}
 	return b, nil
@@ -80,6 +82,8 @@ func (k *Backends) remove(dir string) {
 }
 
 type backend struct {
+	ptys     *session.Manager
+	ptyIDs   map[string]bool
 	ctx      context.Context
 	cancel   context.CancelFunc
 	engine   *resolve.Engine
@@ -174,6 +178,10 @@ func (b *backend) Call(ctx context.Context, node graph.Node, name string, args j
 func (b *backend) Remove(id string) {
 	b.mu.Lock()
 	delete(b.nodes, id)
+	if b.ptyIDs[id] {
+		delete(b.ptyIDs, id)
+		_ = b.ptys.Close(id)
+	}
 	p := b.children[id]
 	delete(b.children, id)
 	s := b.session
@@ -202,6 +210,10 @@ func (b *backend) close() {
 
 func (b *backend) stopChildren() {
 	b.mu.Lock()
+	for id := range b.ptyIDs {
+		_ = b.ptys.Close(id)
+	}
+	b.ptyIDs = nil
 	children := b.children
 	b.children = map[string]*proctree.Process{}
 	b.mu.Unlock()
@@ -464,7 +476,7 @@ func (b *backend) handle(ctx context.Context, method string, raw json.RawMessage
 		return nil, err
 	}
 	switch method {
-	case "host.emit", "host.log", "host.process.start", "host.process.stop":
+	case "host.emit", "host.log", "host.process.start", "host.process.stop", "host.pty.open", "host.pty.close":
 	default:
 		return nil, errMethod
 	}
@@ -475,6 +487,8 @@ func (b *backend) handle(ctx context.Context, method string, raw json.RawMessage
 		Line    string                     `json:"line"`
 		Command []string                   `json:"command"`
 		Dir     string                     `json:"dir"`
+		Cols    int                        `json:"cols"`
+		Rows    int                        `json:"rows"`
 		Env     []string                   `json:"env"`
 	}
 	if json.Unmarshal(raw, &args) != nil || args.ID == "" {
@@ -486,6 +500,35 @@ func (b *backend) handle(ctx context.Context, method string, raw json.RawMessage
 		return nil, errors.New("Node does not belong to this plugin")
 	}
 	switch method {
+	case "host.pty.open", "host.pty.close":
+		if b.ptys == nil {
+			return nil, errors.New("Terminal sessions are unavailable")
+		}
+		if method == "host.pty.close" {
+			if !b.ptyIDs[args.ID] {
+				return nil, nil
+			}
+			err := b.ptys.Close(args.ID)
+			if errors.Is(err, session.ErrNotFound) {
+				err = nil
+			}
+			delete(b.ptyIDs, args.ID)
+			return nil, err
+		}
+		if args.Cols == 0 {
+			args.Cols = 80
+		}
+		if args.Rows == 0 {
+			args.Rows = 25
+		}
+		if err := b.ptys.Open(args.ID, session.Spec{Command: args.Command, Dir: args.Dir, Env: mergeEnvironment(args.Env), Cols: args.Cols, Rows: args.Rows}); err != nil {
+			return nil, err
+		}
+		if b.ptyIDs == nil {
+			b.ptyIDs = map[string]bool{}
+		}
+		b.ptyIDs[args.ID] = true
+		return map[string]string{"sessionId": args.ID}, nil
 	case "host.emit":
 		b.engine.Emit(args.ID, resolve.Result{Outputs: args.Outputs, Status: args.Status})
 	case "host.log":
