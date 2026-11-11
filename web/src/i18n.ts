@@ -24,6 +24,8 @@ const en = {
   statusError: "Error",
   statusOfflineInput: "A computer this node depends on is offline.",
   on: "On",
+  moveOffline: "Wires on offline computers were skipped. Reconnect them when those computers return.",
+  moveIncomplete: "The move could not be rolled back. Both copies were kept; check their wires before deleting either.",
 };
 
 export type Text = typeof en;
@@ -54,6 +56,8 @@ const zhTW: Text = {
   statusError: "錯誤",
   statusOfflineInput: "這個節點依賴的電腦離線了。",
   on: "開啟",
+  moveOffline: "已略過離線電腦上的連線，請在電腦恢復連線後重新接線。",
+  moveIncomplete: "無法復原移轉，已保留兩份節點；刪除前請先檢查連線。",
 };
 
 /** The interface text for the browser's language. */

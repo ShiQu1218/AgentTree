@@ -451,3 +451,16 @@ test("a mismatched remote offer shows the engine's wire type error", async ({ pa
  }}}});
  await expect(page.locator('[data-id="nA/ag"]').getByTestId("node-status")).toContainText("takes llm wires");
 });
+
+
+test("moving an engine rewires its dependent before deleting the source", async ({ page }) => {
+ const seen = writes(page);
+ await page.route("**/api/v1/m/nA/nodes", route => route.fulfill({status: 201, json: hosted("nA", "new", "test.engine", 340, 260)}));
+ await page.route("**/api/v1/m/nA/nodes/ag", route => route.fulfill({json: hosted("nA", "ag", "test.agent", 700, 0, {model: [{...wire, machine: "nA", node: "new"}]})}));
+ await page.route("**/api/v1/m/nB/nodes/en", route => route.fulfill({status: 204}));
+ await open(page, plugins({model: [wire]}));
+ await dragHostTo(page, "nA", "nB/en");
+ await expect.poll(() => seen.length).toBe(3);
+ expect(seen.map(r => r.method())).toEqual(["POST", "PATCH", "DELETE"]);
+ expect(seen[1].postDataJSON()).toEqual({inputs: {model: [{...wire, machine: "nA", node: "new"}]}});
+});
