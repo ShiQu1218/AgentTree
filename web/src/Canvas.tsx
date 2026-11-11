@@ -163,6 +163,8 @@ function Graph() {
       if (!source || !target || !port || !connection.sourceHandle) return;
       const { node, machine } = target.data;
       if (port.type === "host") {
+        // shortcut: saved secrets stay on their owner; a server-side move is needed to migrate them.
+        if (node.secretSet?.length) { setError(text.moveSecrets); return; }
         const to = source.data.machine.id;
         // Create first: if that fails, nothing has been deleted.
         createNode(to, { type: node.type, title: node.title, position: node.position, fields: node.fields, inputs: { ...node.inputs, [port.name]: [hostRef(to)] } })

@@ -1,12 +1,14 @@
 import { useContext, useEffect, useState, type KeyboardEvent } from "react";
 import type { FieldDef } from "../api";
 import type { NodeData } from "../graph";
+import { text } from "../i18n";
 import { ActionsContext } from "./Title";
 
 interface WidgetProps {
   field: FieldDef;
   value: unknown;
   disabled: boolean;
+  secretSet?: boolean;
   /** Stores a new value; null returns the field to its default. */
   commit: (value: unknown) => void;
 }
@@ -21,7 +23,7 @@ function Toggle({ field, value, disabled, commit }: WidgetProps) {
 }
 
 /** A text or number box that stores its value on Enter or when focus leaves. */
-function Box({ field, value, disabled, commit }: WidgetProps) {
+function Box({ field, value, disabled, commit, secretSet }: WidgetProps) {
   const numeric = field.widget === "number";
   const shown = value == null ? "" : String(value);
   const [draft, setDraft] = useState(shown);
@@ -29,7 +31,7 @@ function Box({ field, value, disabled, commit }: WidgetProps) {
   const save = () => {
     if (draft === shown) return;
     if (draft === "") commit(null);
-    else if (!numeric) commit(draft);
+    else if (!numeric) { commit(draft); if (field.secret) setDraft(""); }
     else if (Number.isFinite(Number(draft))) commit(Number(draft));
     else setDraft(shown);
   };
@@ -38,6 +40,7 @@ function Box({ field, value, disabled, commit }: WidgetProps) {
       className="nodrag"
       type={field.secret ? "password" : numeric ? "number" : "text"}
       aria-label={field.label ?? field.name}
+      placeholder={secretSet ? text.secretSaved : undefined}
       value={draft}
       disabled={disabled}
       onChange={(e) => setDraft(e.target.value)}
@@ -85,13 +88,14 @@ export function Fields({ data }: { data: NodeData }) {
   return (
     <div className="fields">
       {fields.map((field) => {
-        const Widget = widgets[field.widget] ?? Box;
+        const Widget = field.secret ? Box : widgets[field.widget] ?? Box;
         return (
           <label className="field" key={field.name}>
             <span>{field.label ?? field.name}</span>
             <Widget
               field={field}
-              value={data.node.fields[field.name] ?? field.default}
+              value={field.secret ? "" : data.node.fields[field.name] ?? field.default}
+              secretSet={data.node.secretSet?.includes(field.name)}
               disabled={data.offline}
               commit={(value) => setField(data.machine.id, data.node.id, field.name, value)}
             />

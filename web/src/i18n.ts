@@ -24,6 +24,8 @@ const en = {
   statusError: "Error",
   statusOfflineInput: "A computer this node depends on is offline.",
   on: "On",
+  secretSaved: "Saved",
+  moveSecrets: "This node has saved secrets. Create it on the destination and enter its secrets there before removing the original.",
   moveOffline: "Wires on offline computers were skipped. Reconnect them when those computers return.",
   moveIncomplete: "The move could not be rolled back. Both copies were kept; check their wires before deleting either.",
 };
@@ -56,6 +58,8 @@ const zhTW: Text = {
   statusError: "錯誤",
   statusOfflineInput: "這個節點依賴的電腦離線了。",
   on: "開啟",
+  secretSaved: "已儲存",
+  moveSecrets: "此節點含有已儲存的機密值，請先在目的電腦建立節點並輸入機密值，再移除原節點。",
   moveOffline: "已略過離線電腦上的連線，請在電腦恢復連線後重新接線。",
   moveIncomplete: "無法復原移轉，已保留兩份節點；刪除前請先檢查連線。",
 };

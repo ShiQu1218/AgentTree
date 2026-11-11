@@ -30,6 +30,7 @@ export interface GraphNode {
   type: string;
   title: string;
   fields: Record<string, unknown>;
+  secretSet?: string[];
   inputs: Record<string, Ref[]>;
   position: Position;
 }

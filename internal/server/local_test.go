@@ -258,3 +258,39 @@ func TestEventsMetrics(t *testing.T) {
 		t.Fatalf("metrics = %+v", got)
 	}
 }
+
+func TestSecretFieldsNeverLeaveStore(t *testing.T) {
+	types := graph.Builtins()
+	types["test.secret"] = graph.Type{Name: "test.secret", Title: "Secret", Fields: []graph.Field{{Name: "key", Widget: "text", Secret: true}, {Name: "label", Widget: "text"}}}
+	st, err := store.Open(t.TempDir(), self, "Computer", types)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newFixture(t, func(o *Options) { o.Store = st; o.Types = fixedTypes(graph.SortedTypes(types)) })
+	ch := f.stream("/api/v1/local/events")
+	nextEvent(t, ch, "snapshot")
+	status, raw := f.do("POST", "/api/v1/local/nodes", `{"type":"test.secret","title":"Secret","fields":{"key":"top-secret","label":"visible"}}`)
+	if status != 201 {
+		t.Fatalf("create %d: %s", status, raw)
+	}
+	var n graph.Node
+	json.Unmarshal(raw, &n)
+	check := func(raw []byte) {
+		t.Helper()
+		if strings.Contains(string(raw), "top-secret") || !strings.Contains(string(raw), `"secretSet":["key"]`) || !strings.Contains(string(raw), `"key":""`) {
+			t.Fatalf("not redacted: %s", raw)
+		}
+	}
+	check(raw)
+	check(nextEvent(t, ch, "node").Data)
+	_, raw = f.do("GET", "/api/v1/local/nodes", "")
+	check(raw)
+	snapshot := f.stream("/api/v1/local/events")
+	check(nextEvent(t, snapshot, "snapshot").Data)
+	_, raw = f.do("PATCH", "/api/v1/local/nodes/"+n.ID, `{"fields":{"label":"changed"}}`)
+	check(raw)
+	stored, _ := st.Get(n.ID)
+	if stored.Fields["key"] != "top-secret" {
+		t.Fatal("runtime lost secret")
+	}
+}

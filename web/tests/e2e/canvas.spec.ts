@@ -464,3 +464,20 @@ test("moving an engine rewires its dependent before deleting the source", async 
  expect(seen.map(r => r.method())).toEqual(["POST", "PATCH", "DELETE"]);
  expect(seen[1].postDataJSON()).toEqual({inputs: {model: [{...wire, machine: "nA", node: "new"}]}});
 });
+
+
+test("saved secrets are indicated without putting them in the input", async ({ page }) => {
+ const events = plugins();
+ const data = events[2].data as {nodes: unknown[]; types: unknown[]};
+ data.nodes = [computer(260), {...hosted("nB", "en", "test.engine", 340, 260), fields: {key: ""}, secretSet: ["key"]}];
+ data.types = [...builtins, {...engineType, fields: [{name: "key", widget: "text", secret: true}]}];
+ await open(page, events);
+ const input = page.getByRole("textbox", {name: "key"});
+ await expect(input).toHaveValue("");
+ await expect(input).toHaveAttribute("placeholder", "Saved");
+ await expect(input).toHaveAttribute("type", "password");
+ const seen = writes(page);
+ await dragHostTo(page, "nA", "nB/en");
+ await expect(page.getByTestId("error-bar")).toContainText("saved secrets");
+ expect(seen).toHaveLength(0);
+});
