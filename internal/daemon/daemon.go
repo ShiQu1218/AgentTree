@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,6 +25,7 @@ import (
 	"github.com/ShiQu1218/AgentTree/internal/server"
 	"github.com/ShiQu1218/AgentTree/internal/store"
 	"github.com/ShiQu1218/AgentTree/internal/tailnet"
+	"github.com/ShiQu1218/AgentTree/internal/tunnel"
 )
 
 const (
@@ -111,7 +113,14 @@ func Run(ctx context.Context, o Options) error {
 		return err
 	}
 	peers := mesh.New(mesh.Config{Source: d.source, Port: o.Port, Protocol: server.Protocol, CacheDir: o.DataDir, Poll: o.Poll, Idle: o.Idle})
-	engine := resolve.New(resolve.Options{Self: d.id.Machine, Store: st, Registry: registry, Peers: quietPeers{peers}})
+	listener, err := net.Listen("tcp", o.LoopbackAddr)
+	if err != nil {
+		return fmt.Errorf("AgentTree is already running or port %d is in use: %w", o.Port, err)
+	}
+	defer listener.Close()
+	_, d.loopPort, _ = net.SplitHostPort(listener.Addr().String())
+	tunnels := tunnel.New(d.id.Machine, st, "http://127.0.0.1:"+d.loopPort, peers.Forward)
+	engine := resolve.New(resolve.Options{Self: d.id.Machine, Store: st, Registry: registry, Peers: quietPeers{peers}, Publish: tunnels.Publish, Deliver: tunnels.Deliver})
 	if o.Setup != nil {
 		if err := o.Setup(ctx, Core{Self: d.id.Machine, DataDir: o.DataDir, Store: st, Registry: registry, Engine: engine}); err != nil {
 			return fmt.Errorf("set up node types: %w", err)
@@ -128,19 +137,41 @@ func Run(ctx context.Context, o Options) error {
 		Ping:    o.Ping,
 	})
 
-	listener, err := net.Listen("tcp", o.LoopbackAddr)
-	if err != nil {
-		return fmt.Errorf("AgentTree is already running or port %d is in use: %w", o.Port, err)
-	}
-	_, d.loopPort, _ = net.SplitHostPort(listener.Addr().String())
+	protected := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, tunnel.ProviderPrefix) {
+			tunnels.Provider(w, r)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/t/") {
+			http.NotFound(w, r)
+			return
+		}
+		api.ServeHTTP(w, r)
+	})
+	loopAuth := auth.Middleware(auth.Config{Mode: auth.Loopback, Hosts: d.loopbackHosts, Token: token})(protected)
 	loopback := &http.Server{
-		Handler:           auth.Middleware(auth.Config{Mode: auth.Loopback, Hosts: d.loopbackHosts, Token: token})(api),
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasPrefix(r.URL.Path, "/t/") {
+				if !slices.Contains(d.loopbackHosts(), r.Host) || (r.Header.Get("Origin") != "" && r.Header.Get("Origin") != "http://"+r.Host) || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+					auth.Error(w, http.StatusForbidden, "host", "This address or origin is not accepted.")
+					return
+				}
+				if r.Header.Get("Authorization") == "Bearer "+token {
+					r = r.Clone(r.Context())
+					r.Header.Del("Authorization")
+				}
+				tunnels.Consumer(w, r)
+				return
+			}
+			loopAuth.ServeHTTP(w, r)
+		}),
 		ReadHeaderTimeout: readHeaderTimeout,
 	}
-	tailnetHandler := auth.Middleware(auth.Config{Mode: auth.Tailnet, Hosts: d.tailnetHosts, Source: d.source, SelfUser: d.user, SelfIP: d.selfIP})(api)
+	tailnetHandler := auth.Middleware(auth.Config{Mode: auth.Tailnet, Hosts: d.tailnetHosts, Source: d.source, SelfUser: d.user, SelfIP: d.selfIP})(protected)
 
 	var wg sync.WaitGroup
-	wg.Add(4)
+	wg.Add(5)
+	go func() { defer wg.Done(); tunnels.Run(ctx) }()
 	go func() { defer wg.Done(); peers.Run(ctx) }()
 	go func() { defer wg.Done(); engine.Run(ctx) }()
 	go func() { defer wg.Done(); d.watch(ctx, tailnetHandler) }()

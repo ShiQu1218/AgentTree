@@ -60,13 +60,14 @@ type peer struct {
 type Mesh struct {
 	cfg Config
 
-	mu        sync.Mutex
-	ctx       context.Context // set by Run
-	peers     map[string]*peer
-	subs      map[chan event.Event]bool // true: the subscriber wants load readings
-	notPeer   map[string]bool           // devices already reported as not running AgentTree
-	dirty     bool
-	lastSaved time.Time
+	mu               sync.Mutex
+	ctx              context.Context // set by Run
+	peers            map[string]*peer
+	subs             map[chan event.Event]bool // true: the subscriber wants load readings
+	notPeer          map[string]bool           // devices already reported as not running AgentTree
+	dirty            bool
+	lastSaved        time.Time
+	forwardTransport http.RoundTripper
 }
 
 func New(c Config) *Mesh {
@@ -93,6 +94,13 @@ func New(c Config) *Mesh {
 		c.Log = log.Printf
 	}
 	m := &Mesh{cfg: c, peers: map[string]*peer{}, subs: map[chan event.Event]bool{}, notPeer: map[string]bool{}}
+	m.forwardTransport = c.Client.Transport
+	if t, ok := c.Client.Transport.(*http.Transport); ok {
+		forward := t.Clone()
+		forward.DialContext = (&net.Dialer{Timeout: 30 * time.Second}).DialContext
+		forward.ResponseHeaderTimeout = 30 * time.Second
+		m.forwardTransport = forward
+	}
 	m.loadCache()
 	return m
 }
@@ -525,7 +533,7 @@ func (m *Mesh) Forward(machine string) (http.Handler, bool) {
 		return nil, false
 	}
 	return &httputil.ReverseProxy{
-		Transport:     m.cfg.Client.Transport,
+		Transport:     m.forwardTransport,
 		FlushInterval: -1,
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(target)
