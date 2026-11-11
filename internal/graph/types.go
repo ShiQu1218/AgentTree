@@ -65,8 +65,9 @@ var (
 // Builtins returns the types that need no plugin.
 func Builtins() TypeSet {
 	return TypeSet{
-		TypeComputer: {Name: TypeComputer, Title: "Computer", Face: TypeComputer, Outputs: []Port{{Name: PortHost, Type: PortHost}}},
-		TypeLoad:     {Name: TypeLoad, Title: "Load", Face: TypeLoad, Inputs: []Port{{Name: PortHost, Type: PortHost}}},
+		TypeComputer:  {Name: TypeComputer, Title: "Computer", Face: TypeComputer, Outputs: []Port{{Name: PortHost, Type: PortHost}, {Name: "screen", Type: "screen"}}},
+		TypeLoad:      {Name: TypeLoad, Title: "Load", Face: TypeLoad, Inputs: []Port{{Name: PortHost, Type: PortHost}}},
+		"screen-view": {Name: "screen-view", Title: "Screen view", Face: "screen", Inputs: []Port{{Name: "screen", Type: "screen"}}},
 	}
 }
 

@@ -23,6 +23,12 @@ const en = {
   statusError: "Error",
   statusOfflineInput: "A computer this node depends on is offline.",
   on: "On",
+  screenView: "Screen view",
+  allowScreenView: "Allow screen view",
+  screenWarning: "Shares the entire primary screen with devices of your Tailscale user.",
+  noSignal: "No signal",
+  screenUnsupported: "Not supported on this system",
+  resizeScreen: "Resize screen view",
 };
 
 export type Text = typeof en;
@@ -52,6 +58,12 @@ const zhTW: Text = {
   statusError: "錯誤",
   statusOfflineInput: "這個節點依賴的電腦離線了。",
   on: "開啟",
+  screenView: "螢幕檢視",
+  allowScreenView: "允許螢幕檢視",
+  screenWarning: "與相同 Tailscale 使用者的裝置分享整個主螢幕。",
+  noSignal: "沒有訊號",
+  screenUnsupported: "此系統不支援",
+  resizeScreen: "調整螢幕檢視大小",
 };
 
 /** The interface text for the browser's language. */

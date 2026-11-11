@@ -15,6 +15,7 @@ import (
 	"github.com/ShiQu1218/AgentTree/internal/auth"
 	"github.com/ShiQu1218/AgentTree/internal/event"
 	"github.com/ShiQu1218/AgentTree/internal/graph"
+	"github.com/ShiQu1218/AgentTree/internal/screen"
 	"github.com/ShiQu1218/AgentTree/internal/store"
 )
 
@@ -44,6 +45,7 @@ type Options struct {
 	Peers   Peers
 	Web     fs.FS
 	Ping    time.Duration // default 15s
+	Screen  *screen.Manager
 }
 
 type server struct{ o Options }
@@ -64,6 +66,10 @@ func New(o Options) http.Handler {
 	mux.HandleFunc("DELETE /api/v1/local/nodes/{id}", s.deleteNode)
 	mux.HandleFunc("POST /api/v1/local/nodes/{id}/call/{action}", s.callNode)
 	mux.HandleFunc("GET /api/v1/local/events", s.localEvents)
+	mux.HandleFunc("GET /api/v1/local/screen/ws", s.screenWS)
+	// Settings have no /m/ route: only this machine's authenticated loopback canvas may change them.
+	mux.HandleFunc("GET /api/v1/local/screen/settings", s.screenSettings)
+	mux.HandleFunc("PATCH /api/v1/local/screen/settings", s.screenSettings)
 	s.canvasRoutes(mux)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		auth.Error(w, http.StatusNotFound, "not_found", "No such API route.")
@@ -96,7 +102,7 @@ func (s *server) web(w http.ResponseWriter, r *http.Request) {
 	h.Set("X-Frame-Options", "DENY")
 	h.Set("Referrer-Policy", "no-referrer")
 	// The graph library positions nodes with inline styles.
-	h.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'")
+	h.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-ancestors 'none'")
 	if name == "index.html" {
 		h.Set("Cache-Control", "no-cache")
 		raw, err := fs.ReadFile(s.o.Web, name)

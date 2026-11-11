@@ -148,6 +148,10 @@ export function callNode<T>(machine: string, id: string, action: string, args?: 
   return request("POST", `${nodesPath(machine, id)}/call/${encodeURIComponent(action)}`, args);
 }
 
+export function screenSettings(allow?: boolean): Promise<{ allowScreenView: boolean }> {
+  return request(allow === undefined ? "GET" : "PATCH", "/api/v1/local/screen/settings", allow === undefined ? undefined : { allowScreenView: allow });
+}
+
 /**
  * Opens the event stream. The browser reconnects by itself; each reconnect
  * starts with the machine list and a snapshot per machine.

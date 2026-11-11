@@ -21,6 +21,7 @@ import (
 	"github.com/ShiQu1218/AgentTree/internal/mesh"
 	"github.com/ShiQu1218/AgentTree/internal/metrics"
 	"github.com/ShiQu1218/AgentTree/internal/resolve"
+	"github.com/ShiQu1218/AgentTree/internal/screen"
 	"github.com/ShiQu1218/AgentTree/internal/server"
 	"github.com/ShiQu1218/AgentTree/internal/store"
 	"github.com/ShiQu1218/AgentTree/internal/tailnet"
@@ -112,6 +113,13 @@ func Run(ctx context.Context, o Options) error {
 	}
 	peers := mesh.New(mesh.Config{Source: d.source, Port: o.Port, Protocol: server.Protocol, CacheDir: o.DataDir, Poll: o.Poll, Idle: o.Idle})
 	engine := resolve.New(resolve.Options{Self: d.id.Machine, Store: st, Registry: registry, Peers: quietPeers{peers}})
+	screens, err := screen.New(ctx, o.DataDir, screen.Supported(), screen.Capture)
+	if err != nil {
+		return err
+	}
+	if err := screens.Register(registry, engine, d.id.Machine); err != nil {
+		return err
+	}
 	if o.Setup != nil {
 		if err := o.Setup(ctx, Core{Self: d.id.Machine, DataDir: o.DataDir, Store: st, Registry: registry, Engine: engine}); err != nil {
 			return fmt.Errorf("set up node types: %w", err)
@@ -126,6 +134,7 @@ func Run(ctx context.Context, o Options) error {
 		Peers:   peers,
 		Web:     o.Web,
 		Ping:    o.Ping,
+		Screen:  screens,
 	})
 
 	listener, err := net.Listen("tcp", o.LoopbackAddr)

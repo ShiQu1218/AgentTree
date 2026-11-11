@@ -3,6 +3,7 @@ module github.com/ShiQu1218/AgentTree
 go 1.27.3
 
 require (
+	github.com/coder/websocket v1.8.14
 	github.com/shirou/gopsutil/v4 v4.26.10
 	golang.org/x/sys v0.48.0
 )

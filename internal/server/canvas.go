@@ -40,6 +40,7 @@ var nodeIDPattern = regexp.MustCompile(`^[a-z0-9]{1,64}$`)
 func (s *server) canvasRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/machines", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, http.StatusOK, s.machines()) })
 	mux.HandleFunc("GET /api/v1/events", s.canvasEvents)
+	mux.HandleFunc("GET /api/v1/m/{machine}/screen/ws", s.onMachine(s.screenWS))
 	mux.HandleFunc("GET /api/v1/m/{machine}/nodes", s.onMachine(s.listNodes))
 	mux.HandleFunc("POST /api/v1/m/{machine}/nodes", s.onMachine(s.createNode))
 	mux.HandleFunc("PATCH /api/v1/m/{machine}/nodes/{id}", s.onMachine(s.patchNode))
@@ -74,6 +75,9 @@ func (s *server) onMachine(local http.HandlerFunc) http.HandlerFunc {
 				out := r.Clone(r.Context())
 				// Every /m/{machine}/... route has the same shape under /local/.
 				out.URL.Path = "/api/v1/local/nodes"
+				if r.Pattern == "GET /api/v1/m/{machine}/screen/ws" {
+					out.URL.Path = "/api/v1/local/screen/ws"
+				}
 				if id != "" {
 					out.URL.Path += "/" + id
 				}

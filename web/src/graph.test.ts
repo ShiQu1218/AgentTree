@@ -24,6 +24,20 @@ const twoMachines: ServerEvent[] = [
   { type: "snapshot", machine: "nB", data: { nodes: [computer(), load("nB")] } },
 ];
 
+test("screen view follows only a live, matching screen offer", () => {
+  const view: GraphNode = { id: "view", type: "screen-view", title: "Screen", fields: {}, inputs: { screen: [{ machine: "nB", node: "computer", port: "screen" }] }, position: { x: 0, y: 0 } };
+  const base = apply([...twoMachines, { type: "node", machine: "nA", data: { node: view } }]);
+  const withOffer = (machine: string, supported: unknown) => reduce(base, { type: "state", machine: "nB", data: { id: "computer", state: { outputs: { screen: { type: "screen", value: { machine, supported } } }, status: { state: "ok" } } } });
+  const screen = (state: State) => toFlow(state).nodes.find((n) => n.id === "nA/view")?.data.screen;
+  expect(screen(withOffer("nB", true))).toEqual({ machine: "nB", supported: true });
+  expect(screen(withOffer("nB", false))).toEqual({ machine: "nB", supported: false });
+  expect(screen(withOffer("other", true))).toBeUndefined();
+  expect(screen(withOffer("nB", "yes"))).toBeUndefined();
+  expect(screen(base)).toBeUndefined();
+  const offline = reduce(withOffer("nB", true), { type: "machines", data: [machine("nA"), machine("nB", { state: "offline" })] });
+  expect(screen(offline)).toBeUndefined();
+});
+
 describe("reduce", () => {
   test("a snapshot replaces only that machine's nodes", () => {
     const state = apply([...twoMachines, { type: "snapshot", machine: "nB", data: { nodes: [computer()] } }]);
