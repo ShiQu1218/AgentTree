@@ -104,6 +104,25 @@ export type NodePatch = Partial<Pick<GraphNode, "title" | "position" | "fields" 
 /** An error whose message is safe to show to the person using the canvas. */
 export class ApiError extends Error {}
 
+export interface PluginSource { url: string; commit: string }
+export interface PluginInfo { name: string; version: string; types: string[]; source?: PluginSource; error?: string }
+
+function pluginsPath(machine: string): string {
+  return `/api/v1/m/${encodeURIComponent(machine)}/plugins`;
+}
+
+export function listPlugins(machine: string): Promise<PluginInfo[]> {
+  return request("GET", pluginsPath(machine));
+}
+
+export function installPlugin(machine: string, source: PluginSource, replace = false): Promise<PluginInfo> {
+  return request("POST", pluginsPath(machine), { ...source, replace });
+}
+
+export function uninstallPlugin(machine: string, name: string): Promise<void> {
+  return request("DELETE", `${pluginsPath(machine)}/${encodeURIComponent(name)}`);
+}
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   let response: Response;
   try {

@@ -2,6 +2,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -37,15 +38,17 @@ type Info struct {
 }
 
 type Options struct {
-	Store   *store.Store
-	Types   TypeSource // nil: the built-in types
-	Engine  Resolver   // nil: nodes have no state and no actions
-	Info    func() Info
-	Metrics MetricsSource
-	Peers   Peers
-	Web     fs.FS
-	Ping    time.Duration        // default 15s
-	Plugins func() []plugin.Info // nil: no plugins installed
+	Store           *store.Store
+	Types           TypeSource // nil: the built-in types
+	Engine          Resolver   // nil: nodes have no state and no actions
+	Info            func() Info
+	Metrics         MetricsSource
+	Peers           Peers
+	Web             fs.FS
+	Ping            time.Duration        // default 15s
+	Plugins         func() []plugin.Info // nil: no plugins installed
+	InstallPlugin   func(context.Context, string, string, bool) (plugin.Info, error)
+	UninstallPlugin func(string) error
 }
 
 type server struct{ o Options }
@@ -62,6 +65,8 @@ func New(o Options) http.Handler {
 	mux.HandleFunc("GET /api/v1/local/info", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, http.StatusOK, o.Info()) })
 	mux.HandleFunc("GET /api/v1/local/nodes", s.listNodes)
 	mux.HandleFunc("GET /api/v1/local/plugins", s.listPlugins)
+	mux.HandleFunc("POST /api/v1/local/plugins", s.installPlugin)
+	mux.HandleFunc("DELETE /api/v1/local/plugins/{name}", s.uninstallPlugin)
 	mux.HandleFunc("POST /api/v1/local/nodes", s.createNode)
 	mux.HandleFunc("PATCH /api/v1/local/nodes/{id}", s.patchNode)
 	mux.HandleFunc("DELETE /api/v1/local/nodes/{id}", s.deleteNode)

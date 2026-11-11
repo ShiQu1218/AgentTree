@@ -42,6 +42,8 @@ func (s *server) canvasRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/machines", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, http.StatusOK, s.machines()) })
 	mux.HandleFunc("GET /api/v1/events", s.canvasEvents)
 	mux.HandleFunc("GET /api/v1/m/{machine}/plugins", s.onMachine(s.listPlugins))
+	mux.HandleFunc("POST /api/v1/m/{machine}/plugins", s.onMachine(s.installPlugin))
+	mux.HandleFunc("DELETE /api/v1/m/{machine}/plugins/{name}", s.onMachine(s.uninstallPlugin))
 	mux.HandleFunc("GET /api/v1/m/{machine}/nodes", s.onMachine(s.listNodes))
 	mux.HandleFunc("POST /api/v1/m/{machine}/nodes", s.onMachine(s.createNode))
 	mux.HandleFunc("PATCH /api/v1/m/{machine}/nodes/{id}", s.onMachine(s.patchNode))
@@ -62,6 +64,11 @@ func (s *server) machines() []Machine {
 func (s *server) onMachine(local http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
+		name := r.PathValue("name")
+		if name != "" && !pluginNamePattern.MatchString(name) {
+			auth.Error(w, http.StatusBadRequest, "invalid", "The plugin name is invalid.")
+			return
+		}
 		if id != "" && !nodeIDPattern.MatchString(id) {
 			auth.Error(w, http.StatusBadRequest, "invalid", "The node ID is not valid.")
 			return
@@ -76,10 +83,13 @@ func (s *server) onMachine(local http.HandlerFunc) http.HandlerFunc {
 				out := r.Clone(r.Context())
 				// Every /m/{machine}/... route has the same shape under /local/.
 				resource := "nodes"
-				if strings.HasSuffix(r.Pattern, "/plugins") {
+				if strings.Contains(r.Pattern, "/plugins") {
 					resource = "plugins"
 				}
 				out.URL.Path = "/api/v1/local/" + resource
+				if name != "" {
+					out.URL.Path += "/" + name
+				}
 				if id != "" {
 					out.URL.Path += "/" + id
 				}

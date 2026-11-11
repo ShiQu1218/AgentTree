@@ -104,13 +104,15 @@ func runDaemon() error {
 	defer stop()
 	p := &providers{}
 	return daemon.Run(ctx, daemon.Options{
-		DataDir: dir,
-		Source:  tailnet.NewCLI(),
-		Web:     web.FS(),
-		Version: version,
-		Setup:   p.setup,
-		Plugins: p.plugins,
-		Ready:   func(url string) { log.Printf("serving on %s; run \"agenttree open\" to open the canvas", url) },
+		DataDir:         dir,
+		Source:          tailnet.NewCLI(),
+		Web:             web.FS(),
+		Version:         version,
+		Setup:           p.setup,
+		Plugins:         p.plugins,
+		InstallPlugin:   p.installPlugin,
+		UninstallPlugin: p.uninstallPlugin,
+		Ready:           func(url string) { log.Printf("serving on %s; run \"agenttree open\" to open the canvas", url) },
 	})
 }
 

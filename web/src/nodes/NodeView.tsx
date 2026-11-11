@@ -1,11 +1,12 @@
 import { Handle, Position, type NodeProps } from "@xyflow/react";
-import type { ComponentType } from "react";
+import { useContext, type ComponentType } from "react";
 import type { FlowNode, NodeData } from "../graph";
 import { text } from "../i18n";
 import { ComputerFace } from "./ComputerNode";
 import { Fields } from "./Fields";
 import { LoadFace } from "./LoadNode";
 import { Title } from "./Title";
+import { PluginsContext } from "../Plugins";
 
 /**
  * Bodies for node types that are not a plain form. A type picks one with its
@@ -37,6 +38,7 @@ function Status({ data }: { data: NodeData }) {
 
 /** Every node on the canvas: ports from its type, then its face or its field form. */
 export function NodeView({ data }: NodeProps<FlowNode>) {
+  const plugins = useContext(PluginsContext);
   const { machine, node, offline, type } = data;
   // Without its type, a node still shows the wires it has, so they do not vanish from the canvas.
   const inputs = type?.inputs ?? Object.keys(node.inputs).map((name) => ({ name, type: name === "host" ? "host" : "unknown" }));
@@ -70,6 +72,9 @@ export function NodeView({ data }: NodeProps<FlowNode>) {
         ))}
       {Face ? <Face data={data} /> : type && <Fields data={data} />}
       <Status data={data} />
+      {!offline && (!type || data.state?.status.state === "plugin-missing") && plugins.canInstall(node.type) && (
+        <button type="button" className="nodrag" onKeyDown={(e) => e.stopPropagation()} onClick={() => plugins.installMissing(machine.id, node.type)}>{text.installPlugin}</button>
+      )}
       {hostOut && <Handle type="source" position={Position.Right} id={hostOut.name} className="port-host" title={text.addMenu} />}
     </div>
   );

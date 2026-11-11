@@ -15,6 +15,7 @@ import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
 import { ApiError, connect, createNode, deleteNode, patchNode, type NodeType, type Position, type Ref } from "./api";
 import { empty, inputPort, outputPort, reduce, toFlow, typesOf, type FlowEdge, type FlowNode } from "./graph";
 import { text } from "./i18n";
+import { PluginControls } from "./Plugins";
 import { NodeView } from "./nodes/NodeView";
 import { ActionsContext, type Actions } from "./nodes/Title";
 
@@ -220,6 +221,7 @@ function Graph() {
 
   return (
     <ActionsContext.Provider value={actions}>
+      <PluginControls state={state}>
       <ReactFlow
         nodes={nodes}
         edges={edges}
@@ -272,6 +274,7 @@ function Graph() {
           ))}
         </div>
       )}
+      </PluginControls>
     </ActionsContext.Provider>
   );
 }

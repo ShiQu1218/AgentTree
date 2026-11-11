@@ -23,3 +23,12 @@ func (p *providers) setup(ctx context.Context, c daemon.Core) error {
 }
 
 func (p *providers) plugins() []plugin.Info { return p.host.Plugins() }
+
+func (p *providers) installPlugin(ctx context.Context, url, commit string, replace bool) (plugin.Info, error) {
+	if replace {
+		return p.host.Update(ctx, url, commit)
+	}
+	return p.host.Install(ctx, url, commit)
+}
+
+func (p *providers) uninstallPlugin(name string) error { return p.host.Uninstall(name) }

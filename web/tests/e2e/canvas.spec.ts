@@ -92,6 +92,101 @@ async function dragHostTo(page: Page, fromMachine: string, toNode: string): Prom
 
 const emptySpot = { x: 1100, y: 690 };
 
+test("plugin installation requires confirmation showing URL and commit", async ({ page }) => {
+  const commit = "a".repeat(40);
+  const seen = writes(page);
+  await page.route("**/api/v1/m/*/plugins", async (route) => {
+    await route.fulfill({ json: route.request().method() === "GET" ? [] : { name: "test", source: { url: "https://example.com/test.git", commit } } });
+  });
+  await open(page, twoMachines);
+  await page.getByRole("button", { name: "Plugins", exact: true }).click();
+  const panel = page.getByRole("dialog");
+  await panel.getByLabel("Git URL").fill("https://example.com/test.git");
+  await panel.getByLabel("Commit", { exact: true }).fill(commit);
+  await panel.getByRole("button", { name: "Install", exact: true }).click();
+  await expect(panel).toContainText("with your rights");
+  await expect(panel).toContainText("https://example.com/test.git");
+  await expect(panel).toContainText(commit);
+  expect(seen).toHaveLength(0);
+  await panel.getByRole("button", { name: "Cancel", exact: true }).click();
+  expect(seen).toHaveLength(0);
+  await panel.getByRole("button", { name: "Install", exact: true }).click();
+  await panel.getByRole("button", { name: "Confirm install", exact: true }).click();
+  await expect.poll(() => seen.length).toBe(1);
+  expect(seen[0].postDataJSON()).toEqual({ url: "https://example.com/test.git", commit, replace: false });
+});
+
+test("install on all pins the resolved commit and skips offline machines", async ({ page }) => {
+  const commit = "b".repeat(40);
+  const seen = writes(page);
+  await page.route("**/api/v1/m/*/plugins", async (route) => {
+    if (route.request().method() === "POST" && route.request().url().includes("/nB/")) {
+      await route.fulfill({ status: 400, json: { error: { message: "Git download failed" } } });
+      return;
+    }
+    await route.fulfill({ json: route.request().method() === "GET" ? [] : { name: "test", source: { url: "https://example.com/test.git", commit } } });
+  });
+  await open(page, [{ type: "machines", data: [machine("nA", { self: true }), machine("nB"), machine("nC", { state: "offline" }), machine("nD")] }]);
+  await page.getByRole("button", { name: "Plugins", exact: true }).click();
+  const panel = page.getByRole("dialog");
+  await panel.getByLabel("Git URL").fill("https://example.com/test.git");
+  await panel.getByRole("button", { name: "Install on all computers", exact: true }).click();
+  expect(seen).toHaveLength(0);
+  await panel.getByRole("button", { name: "Confirm install", exact: true }).click();
+  await expect.poll(() => seen.length).toBe(3);
+  expect(seen.map((r) => new URL(r.url()).pathname)).toEqual(["/api/v1/m/nA/plugins", "/api/v1/m/nB/plugins", "/api/v1/m/nD/plugins"]);
+  expect(seen[0].postDataJSON().commit).toBe("");
+  expect(seen[1].postDataJSON().commit).toBe(commit);
+  expect(seen[2].postDataJSON().commit).toBe(commit);
+  await expect(panel).toContainText(`host-nA · Installed ${commit}`);
+  await expect(panel).toContainText("host-nB · Git download failed");
+  await expect(panel).toContainText(`host-nD · Installed ${commit}`);
+});
+
+test("missing plugin installs a recorded source on the node owner", async ({ page }) => {
+  const commit = "c".repeat(40);
+  const source = { url: "https://example.com/test.git", commit };
+  const seen = writes(page);
+  await page.route("**/api/v1/m/*/plugins", async (route) => {
+    if (route.request().url().includes("/nBroken/")) {
+      await route.fulfill({ status: 502, json: { error: { message: "Offline" } } });
+      return;
+    }
+    await route.fulfill({ json: route.request().method() === "GET" ? [{ name: "test", version: "1", types: ["test.node"], source }] : { name: "test", source } });
+  });
+  await open(page, [
+    { type: "machines", data: [machine("nBroken"), machine("nA", { self: true }), machine("nB")] },
+    { type: "snapshot", machine: "nBroken", data: { nodes: [], types: [{ name: "test.node", title: "Test", plugin: "test" }] } },
+    { type: "snapshot", machine: "nA", data: { nodes: [computer(0)], types: [{ name: "test.node", title: "Test", plugin: "test" }] } },
+    { type: "snapshot", machine: "nB", data: { nodes: [{ ...load("nB", 0), type: "test.node" }], types: [], states: { aaaa: { outputs: {}, status: { state: "plugin-missing" } } } } },
+  ]);
+  await page.locator('[data-id="nB/aaaa"]').getByRole("button", { name: "Install", exact: true }).click();
+  const panel = page.getByRole("dialog");
+  await expect(panel).toContainText(commit);
+  expect(seen).toHaveLength(0);
+  await panel.getByRole("button", { name: "Confirm install", exact: true }).click();
+  await expect.poll(() => seen.length).toBe(1);
+  expect(new URL(seen[0].url()).pathname).toBe("/api/v1/m/nB/plugins");
+  expect(seen[0].postDataJSON()).toEqual({ ...source, replace: false });
+});
+
+test("all-machine install stops when the first commit cannot be resolved", async ({ page }) => {
+  const seen = writes(page);
+  await page.route("**/api/v1/m/*/plugins", async (route) => {
+    if (route.request().method() === "GET") await route.fulfill({ json: [] });
+    else await route.fulfill({ status: 400, json: { error: { message: "Git download failed" } } });
+  });
+  await open(page, twoMachines);
+  await page.getByRole("button", { name: "Plugins", exact: true }).click();
+  const panel = page.getByRole("dialog");
+  await panel.getByLabel("Git URL").fill("https://example.com/test.git");
+  await panel.getByRole("button", { name: "Install on all computers", exact: true }).click();
+  await panel.getByRole("button", { name: "Confirm install", exact: true }).click();
+  await expect(panel).toContainText("Git download failed");
+  await expect(panel).toContainText("beta · Skipped because the first computer could not resolve a commit.");
+  expect(seen).toHaveLength(1);
+});
+
 test("shows one computer node per machine", async ({ page }) => {
   await open(page, twoMachines);
   await expect(page.getByTestId("node-computer")).toHaveCount(2);
