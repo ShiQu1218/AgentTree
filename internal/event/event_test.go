@@ -82,3 +82,15 @@ func TestReadSkipsMalformed(t *testing.T) {
 		t.Fatalf("events = %+v", got)
 	}
 }
+
+func TestReadCapsWholeEvent(t *testing.T) {
+	for _, raw := range []string{
+		"data: " + strings.Repeat("x", (4<<20)+1) + "\n\n",
+		strings.Repeat("data: "+strings.Repeat("x", 1024)+"\n", 4097) + "\n",
+		strings.Repeat(": ignored\n", 500000) + "\n",
+	} {
+		if err := Read(strings.NewReader(raw), time.Second, func(Event) { t.Fatal("oversized event delivered") }); err == nil || err == io.EOF {
+			t.Fatalf("oversized event: %v", err)
+		}
+	}
+}
