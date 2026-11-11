@@ -221,23 +221,23 @@ type publicNode struct {
 
 func (s *server) publicNode(n graph.Node) publicNode {
 	n = n.Clone()
-	hidden := map[string]bool{}
-	found := false
+	fields := map[string]graph.Field{}
 	for _, typ := range s.o.Types.List() {
 		if typ.Name != n.Type {
 			continue
 		}
-		found = true
 		for _, field := range typ.Fields {
-			if field.Secret {
-				hidden[field.Name] = true
+			fields[field.Name] = field
+			if _, set := n.Fields[field.Name]; field.Secret && !set {
+				n.Fields[field.Name] = field.Default
 			}
 		}
 	}
 	out := publicNode{Node: n, SecretSet: []string{}}
 	for name, value := range n.Fields {
-		// Missing plugins cannot tell us which fields are safe to publish.
-		if hidden[name] || !found {
+		field, declared := fields[name]
+		// Missing plugins and removed fields cannot tell us what is safe to publish.
+		if !declared || field.Secret {
 			if value != nil && value != "" {
 				out.SecretSet = append(out.SecretSet, name)
 			}

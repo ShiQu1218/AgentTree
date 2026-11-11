@@ -310,3 +310,33 @@ func TestInfoReportsCorruptStore(t *testing.T) {
 		t.Fatalf("info %d: %s", status, raw)
 	}
 }
+
+func TestSecretDefaultsAndRemovedFields(t *testing.T) {
+	typ := graph.Type{Name: "test.secret", Fields: []graph.Field{{Name: "key", Secret: true, Default: "default-secret"}, {Name: "label"}}}
+	s := &server{o: Options{Types: fixedTypes{typ}}}
+	for _, tt := range []struct {
+		name   string
+		types  fixedTypes
+		fields map[string]any
+	}{
+		{"default", fixedTypes{typ}, map[string]any{"label": "public"}},
+		{"removed field", fixedTypes{{Name: "test.secret"}}, map[string]any{"key": "old-secret"}},
+		{"removed plugin", fixedTypes{}, map[string]any{"key": "old-secret"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s.o.Types = tt.types
+			n := graph.Node{Type: "test.secret", Fields: tt.fields}
+			out := s.publicNode(n)
+			if len(out.SecretSet) != 1 || out.SecretSet[0] != "key" || out.Fields["key"] != "" {
+				t.Fatalf("unmasked: %+v", out)
+			}
+			if tt.fields["key"] == "" {
+				t.Fatal("mutated store fields")
+			}
+		})
+	}
+	s.o.Types = fixedTypes{typ}
+	if s.publicTypes()[0].Fields[0].Default != "" || typ.Fields[0].Default != "default-secret" {
+		t.Fatal("type default not safely redacted")
+	}
+}

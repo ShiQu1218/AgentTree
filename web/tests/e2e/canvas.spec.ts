@@ -504,3 +504,18 @@ test("Tailscale availability has a recoverable banner", async ({ page }) => {
  await emit(page, {type: "tailnet", machine: "nA", data: {available: true, reason: ""}});
  await expect(page.getByTestId("tailnet-bar")).toHaveCount(0);
 });
+
+
+test("a saved secret can be cleared without exposing it", async ({ page }) => {
+ const events = plugins();
+ const data = events[2].data as {nodes: unknown[]; types: unknown[]};
+ data.nodes = [computer(260), {...hosted("nB", "en", "test.engine", 340, 260), fields: {key: ""}, secretSet: ["key"]}];
+ data.types = [...builtins, {...engineType, fields: [{name: "key", widget: "text", secret: true}]}];
+ const seen = writes(page);
+ await echoPatch(page, "**/api/v1/m/nB/nodes/en", {...hosted("nB", "en", "test.engine", 340, 260), fields: {key: ""}, secretSet: []});
+ await open(page, events);
+ await page.getByRole("button", {name: "Clear saved value"}).click();
+ await expect.poll(() => seen.length).toBe(1);
+ expect(seen[0].postDataJSON()).toEqual({fields: {key: ""}});
+ await expect(page.getByRole("textbox", {name: "key"})).toHaveValue("");
+});
