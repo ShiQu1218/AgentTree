@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html"
 	"io/fs"
 	"log"
 	"net"
@@ -98,6 +99,43 @@ func Run(ctx context.Context, o Options) error {
 		return err
 	}
 	d := &daemon{o: o, source: newLatest(o.Source)}
+	listener, err := net.Listen("tcp", o.LoopbackAddr)
+	if err != nil {
+		return fmt.Errorf("AgentTree is already running or port %d is in use: %w", o.Port, err)
+	}
+	_, d.loopPort, _ = net.SplitHostPort(listener.Addr().String())
+	var handlerMu sync.RWMutex
+	var handler http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, err := d.source.Status(r.Context())
+		reason := ""
+		if err != nil {
+			reason = err.Error()
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Refresh", "2")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		fmt.Fprintf(w, "<!doctype html><title>Waiting for Tailscale</title><h1>Waiting for Tailscale</h1><p>%s</p>", html.EscapeString(reason))
+	})
+	loopback := &http.Server{
+		Handler: auth.Middleware(auth.Config{Mode: auth.Loopback, Hosts: d.loopbackHosts, Token: token})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			handlerMu.RLock()
+			current := handler
+			handlerMu.RUnlock()
+			current.ServeHTTP(w, r)
+		})),
+		ReadHeaderTimeout: readHeaderTimeout,
+	}
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		if err := loopback.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
+			log.Printf("daemon: loopback server stopped: %v", err)
+		}
+	}()
+	defer func() { _ = loopback.Close(); <-served }()
+
 	if !d.bootstrap(ctx) {
 		return nil // stopped while waiting for Tailscale
 	}
@@ -128,28 +166,16 @@ func Run(ctx context.Context, o Options) error {
 		Ping:    o.Ping,
 	})
 
-	listener, err := net.Listen("tcp", o.LoopbackAddr)
-	if err != nil {
-		return fmt.Errorf("AgentTree is already running or port %d is in use: %w", o.Port, err)
-	}
-	_, d.loopPort, _ = net.SplitHostPort(listener.Addr().String())
-	loopback := &http.Server{
-		Handler:           auth.Middleware(auth.Config{Mode: auth.Loopback, Hosts: d.loopbackHosts, Token: token})(api),
-		ReadHeaderTimeout: readHeaderTimeout,
-	}
+	handlerMu.Lock()
+	handler = api
+	handlerMu.Unlock()
 	tailnetHandler := auth.Middleware(auth.Config{Mode: auth.Tailnet, Hosts: d.tailnetHosts, Source: d.source, SelfUser: d.user, SelfIP: d.selfIP})(api)
 
 	var wg sync.WaitGroup
-	wg.Add(4)
+	wg.Add(3)
 	go func() { defer wg.Done(); peers.Run(ctx) }()
 	go func() { defer wg.Done(); engine.Run(ctx) }()
 	go func() { defer wg.Done(); d.watch(ctx, tailnetHandler) }()
-	go func() {
-		defer wg.Done()
-		if err := loopback.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
-			log.Printf("daemon: loopback server stopped: %v", err)
-		}
-	}()
 	d.bind(tailnetHandler)
 	if o.Ready != nil {
 		o.Ready("http://" + listener.Addr().String())

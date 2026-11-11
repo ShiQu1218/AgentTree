@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -428,4 +429,54 @@ func TestOwnTailnetAddressIsNotABypass(t *testing.T) {
 	if status != 403 {
 		t.Fatalf("a local caller reached the API without the token: status %d", status)
 	}
+}
+
+func TestFirstStartServesWaitingPageThenCanvas(t *testing.T) {
+	port := freePort(t)
+	fake := &tailnet.Fake{}
+	fake.Set(tailnet.Status{}, errors.New("please sign in"))
+	dir := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- Run(ctx, Options{DataDir: dir, Port: port, Source: fake, Retry: fast, Web: web}) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	base := fmt.Sprintf("http://127.0.0.1:%d", port)
+	var token string
+	eventually(t, "waiting listener", func() bool {
+		raw, _ := os.ReadFile(filepath.Join(dir, "token"))
+		token = string(raw)
+		req, _ := http.NewRequest("GET", base+"/", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return false
+		}
+		defer res.Body.Close()
+		body, _ := io.ReadAll(res.Body)
+		return res.StatusCode == 503 && strings.Contains(string(body), "Waiting for Tailscale") && strings.Contains(string(body), "please sign in")
+	})
+	res, err := http.Get(base + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != 401 {
+		t.Fatalf("unauthenticated waiting page: %d", res.StatusCode)
+	}
+	fake.Set(tailnet.Status{Self: mach("nA", "alpha", "127.0.0.2")}, nil)
+	eventually(t, "real handler on same listener", func() bool {
+		req, _ := http.NewRequest("GET", base+"/api/v1/local/info", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return false
+		}
+		defer res.Body.Close()
+		return res.StatusCode == 200
+	})
 }
