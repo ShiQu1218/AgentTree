@@ -33,6 +33,12 @@ func main() {
 		}
 	case "ls":
 		fmt.Println(`["plain",{"id":"by-id"},{"name":"by-name"},{"path":"by-path"}]`)
+	case "json":
+		raw, err := os.ReadFile(os.Args[2])
+		if err != nil {
+			panic(err)
+		}
+		fmt.Println(string(raw))
 	case "load":
 		raw, _ := json.Marshal(os.Args[3:])
 		if err := os.WriteFile(os.Args[2], raw, 0600); err != nil {
