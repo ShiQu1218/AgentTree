@@ -194,11 +194,7 @@ func Run(ctx context.Context, o Options) error {
 	if err != nil {
 		return err
 	}
-	tunnels.LocalMCP = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r = r.Clone(r.Context())
-		r.Header.Set("Authorization", "Bearer "+token)
-		loopAuth.ServeHTTP(w, r)
-	})
+	tunnels.LocalMCP = loopAuth
 	engine := resolve.New(resolve.Options{Self: d.id.Machine, Store: st, Registry: registry, Peers: quietPeers{peers}, Publish: tunnels.Publish, Deliver: tunnels.Deliver})
 	screens, err := screen.New(ctx, o.DataDir, screen.Supported(), screen.Capture)
 	if err != nil {

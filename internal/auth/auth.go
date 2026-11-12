@@ -83,7 +83,13 @@ func Middleware(c Config) func(http.Handler) http.Handler {
 					exchange(w, r, c.Token)
 					return
 				}
-				if !tokenMatches(c.Token, presented(r)) {
+				// MCP grants are capabilities checked by the MCP handler, never canvas credentials.
+				grant, mcpGrant := strings.CutPrefix(r.URL.Path, "/api/v1/local/mcp/")
+				mcpGrant = mcpGrant && !strings.Contains(grant, "/")
+				if mcpGrant && !CheckOrigin(w, r) {
+					return
+				}
+				if !mcpGrant && !tokenMatches(c.Token, presented(r)) {
 					if r.URL.Path == "/api/v1/local/mcp" || strings.HasPrefix(r.URL.Path, "/api/v1/local/mcp/") {
 						http.NotFound(w, r)
 						return

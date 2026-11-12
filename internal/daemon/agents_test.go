@@ -75,6 +75,10 @@ func TestAgentNetworkHelper(t *testing.T) {
 			os.Exit(7)
 		}
 		for _, entry := range config.Servers {
+			if len(entry.Headers) != 0 {
+				fmt.Println("ACCESS_FAILED:daemon credentials in MCP config")
+				os.Exit(11)
+			}
 			ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
 			s, err := mcp.NewClient(&mcp.Implementation{Name: "test-agent", Version: "1"}, nil).Connect(ctx, &mcp.StreamableClientTransport{Endpoint: entry.URL, HTTPClient: &http.Client{Transport: accessHeaders(entry.Headers)}}, nil)
 			if err != nil {
@@ -276,8 +280,8 @@ func TestAgentAcrossDaemons(t *testing.T) {
 		t.Fatal("expected one session MCP config")
 	}
 	config, err := os.ReadFile(configs[0])
-	if err != nil || strings.Contains(string(config), b.token) || !strings.Contains(string(config), a.token) {
-		t.Fatal("MCP config contains the wrong daemon credential")
+	if err != nil || strings.Contains(string(config), b.token) || strings.Contains(string(config), a.token) {
+		t.Fatal("MCP config exposes a daemon credential")
 	}
 	for !strings.Contains(out.String(), "ECHO:hello") {
 		_, data, err := conn.Read(ctx)
