@@ -26,9 +26,6 @@ func (p *providers) setup(ctx context.Context, c daemon.Core) error {
 	}
 	p.backends = plugin.NewBackends(ctx, c.Engine)
 	p.backends.Sessions = c.Sessions
-	if err := plugins.Install(c.DataDir); err != nil {
-		log.Printf("shipped plugins: %v", err)
-	}
 	processes := plugin.NewProcesses(ctx, c.Engine, p.backends.Logs)
 	pty := plugin.NewPTYs(c.Sessions, c.Engine, c.Self)
 	pty.DataDir = c.DataDir

@@ -6,14 +6,20 @@ import (
 
 	"github.com/ShiQu1218/AgentTree/internal/daemon"
 	"github.com/ShiQu1218/AgentTree/internal/resolve"
+	"github.com/ShiQu1218/AgentTree/internal/store"
 )
 
 func TestSetupLoadsBundledEngines(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	registry := resolve.NewRegistry()
+	dir := t.TempDir()
+	st, err := store.Open(dir, "A", "Computer", registry)
+	if err != nil {
+		t.Fatal(err)
+	}
 	p := &providers{}
-	if err := p.setup(ctx, daemon.Core{DataDir: t.TempDir(), Registry: registry, Engine: resolve.New(resolve.Options{})}); err != nil {
+	if err := p.setup(ctx, daemon.Core{DataDir: dir, Self: "A", Store: st, Registry: registry, Engine: resolve.New(resolve.Options{})}); err != nil {
 		t.Fatal(err)
 	}
 	defer p.backends.Close()
