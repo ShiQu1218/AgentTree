@@ -18,8 +18,11 @@ import (
 	"sync"
 	"time"
 
+	"encoding/json"
+	"github.com/ShiQu1218/AgentTree/internal/access"
 	"github.com/ShiQu1218/AgentTree/internal/auth"
 	"github.com/ShiQu1218/AgentTree/internal/event"
+	"github.com/ShiQu1218/AgentTree/internal/graph"
 	"github.com/ShiQu1218/AgentTree/internal/mesh"
 	"github.com/ShiQu1218/AgentTree/internal/metrics"
 	"github.com/ShiQu1218/AgentTree/internal/plugin"
@@ -187,11 +190,21 @@ func Run(ctx context.Context, o Options) error {
 	}
 	peers := mesh.New(mesh.Config{Source: d.source, Port: o.Port, Protocol: server.Protocol, CacheDir: o.DataDir, Poll: o.Poll, Idle: o.Idle})
 	tunnels := tunnel.New(d.id.Machine, st, "http://127.0.0.1:"+d.loopPort, peers.Forward)
+	accessTools, err := access.New(o.DataDir, d.id.Machine)
+	if err != nil {
+		return err
+	}
+	tunnels.LocalMCP = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r = r.Clone(r.Context())
+		r.Header.Set("Authorization", "Bearer "+token)
+		loopAuth.ServeHTTP(w, r)
+	})
 	engine := resolve.New(resolve.Options{Self: d.id.Machine, Store: st, Registry: registry, Peers: quietPeers{peers}, Publish: tunnels.Publish, Deliver: tunnels.Deliver})
 	screens, err := screen.New(ctx, o.DataDir, screen.Supported(), screen.Capture)
 	if err != nil {
 		return err
 	}
+	screens.AccessOffer, _ = json.Marshal(map[string]any{"machine": d.id.Machine, "name": d.id.Name, "mcpUrl": map[string]string{"$tunnel": "http://127.0.0.1:" + d.loopPort + "/api/v1/local/mcp"}})
 	if err := screens.Register(registry, engine, d.id.Machine); err != nil {
 		return err
 	}
@@ -226,6 +239,7 @@ func Run(ctx context.Context, o Options) error {
 		Plugins:         o.Plugins,
 		NodeLog:         o.NodeLog,
 		Screen:          screens,
+		Access:          accessTools,
 		Sessions:        sessions,
 		DataDir:         o.DataDir,
 		InstallPlugin:   o.InstallPlugin,
@@ -250,7 +264,41 @@ func Run(ctx context.Context, o Options) error {
 	tailnetHandler := auth.Middleware(auth.Config{Mode: auth.Tailnet, Hosts: d.tailnetHosts, Source: d.source, SelfUser: d.user, SelfIP: d.selfIP})(protected)
 
 	var wg sync.WaitGroup
-	wg.Add(4)
+	wg.Add(5)
+	go func() {
+		defer wg.Done()
+		changes, stop := st.Subscribe()
+		defer func() { stop() }()
+		remote, stopRemote := peers.SubscribeQuiet()
+		defer func() { stopRemote() }()
+		machines := map[string]map[string]graph.Node{}
+		for {
+			if err := accessTools.Sweep(d.id.Machine, st.List()); err != nil {
+				log.Print("access: could not save grant revocations")
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case change, ok := <-changes:
+				if !ok {
+					stop()
+					changes, stop = st.Subscribe()
+				} else if err := accessTools.Removed(d.id.Machine, change.Node); err != nil {
+					log.Print("access: could not save local grant revocations")
+				}
+			case e, ok := <-remote:
+				if !ok {
+					stopRemote()
+					remote, stopRemote = peers.SubscribeQuiet()
+					machines = map[string]map[string]graph.Node{}
+					continue
+				}
+				if err := accessTools.Observe(e, machines); err != nil {
+					log.Print("access: could not save peer grant revocations")
+				}
+			}
+		}
+	}()
 	go func() { defer wg.Done(); tunnels.Run(ctx) }()
 	go func() { defer wg.Done(); peers.Run(ctx) }()
 	go func() { defer wg.Done(); engine.Run(ctx) }()

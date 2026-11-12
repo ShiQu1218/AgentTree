@@ -10,10 +10,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ShiQu1218/AgentTree/internal/access"
 	"github.com/ShiQu1218/AgentTree/internal/graph"
 	"github.com/ShiQu1218/AgentTree/internal/proctree"
 	"github.com/ShiQu1218/AgentTree/internal/resolve"
 	"github.com/ShiQu1218/AgentTree/internal/session"
+	"github.com/ShiQu1218/AgentTree/internal/store"
 )
 
 func TestPTYConfiguration(t *testing.T) {
@@ -65,6 +67,76 @@ func TestPTYConfiguration(t *testing.T) {
 	config["args"] = []any{"{field.typo}"}
 	if _, err = factory.Runtime(Manifest{}, NodeSpec{Type: typ, PTY: config}, ""); err == nil {
 		t.Fatal("unknown placeholder loaded")
+	}
+}
+
+func TestPTYMCPConfigLifecycle(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	manager := session.New(ctx)
+	defer manager.Shutdown()
+	dir := t.TempDir()
+	typ := graph.Type{Name: "test.agent", Title: "Agent"}
+	types := graph.Builtins()
+	types[typ.Name] = typ
+	st, err := store.Open(dir, "A", "Computer", types)
+	if err != nil {
+		t.Fatal(err)
+	}
+	node, err := st.Create(graph.Node{Type: typ.Name, Title: "Agent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	factory := NewPTYs(manager, nil, "A")
+	factory.DataDir = dir
+	factory.Access = access.NewConsumer(dir, "A", st)
+	go factory.Access.Run(ctx)
+	rt, err := factory.Runtime(Manifest{}, NodeSpec{Type: typ, PTY: map[string]any{"mcp": true, "command": os.Args[0], "args": []string{"-test.run=^TestFakeAgent$", "--"}, "env": map[string]string{"AGENTTREE_FAKE_AGENT": "1"}}}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := rt.(*ptyRuntime)
+	defer p.close()
+	if _, err := p.Resolve(ctx, resolve.Request{Node: node, Type: typ}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Call(ctx, node, "start", nil); err != nil {
+		t.Fatal(err)
+	}
+	waitPTY(t, p, node.ID)
+	files, _ := filepath.Glob(filepath.Join(dir, "mcp-*.json"))
+	if len(files) != 1 {
+		t.Fatal("missing MCP config")
+	}
+	old := files[0]
+	if err := manager.Close(node.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Call(ctx, node, "start", nil); err != nil {
+		t.Fatal(err)
+	}
+	waitPTY(t, p, node.ID)
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Fatal("previous config retained")
+	}
+	files, _ = filepath.Glob(filepath.Join(dir, "mcp-*.json"))
+	if len(files) != 1 {
+		t.Fatal("replacement MCP config missing")
+	}
+	before, _ := manager.Info(node.ID)
+	factory.DataDir = filepath.Join(dir, "missing")
+	if _, err := p.Call(ctx, node, "restart", nil); err != nil {
+		t.Fatal(err)
+	}
+	waitPTY(t, p, node.ID)
+	after, _ := manager.Info(node.ID)
+	if !after.Running || !after.StartedAt.Equal(before.StartedAt) {
+		t.Fatal("config write failure destroyed running session")
+	}
+	p.Remove(node.ID)
+	files, _ = filepath.Glob(filepath.Join(dir, "mcp-*.json"))
+	if len(files) != 0 {
+		t.Fatal("session config retained after removal")
 	}
 }
 

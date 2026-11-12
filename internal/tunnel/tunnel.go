@@ -75,6 +75,8 @@ type Manager struct {
 	mu             sync.Mutex
 	providers      map[string]provider
 	consumers      map[string]consumerEntry
+	// LocalMCP is wired by the daemon and still passes through its loopback auth middleware.
+	LocalMCP http.Handler
 }
 
 func New(self string, st *store.Store, loopback string, forward func(string) (http.Handler, bool)) *Manager {
@@ -388,6 +390,19 @@ func (m *Manager) Provider(w http.ResponseWriter, r *http.Request) {
 	stop := context.AfterFunc(p.ctx, cancel)
 	defer stop()
 	defer cancel()
+	// Only this exact built-in target may dispatch back through daemon authentication.
+	if m.LocalMCP != nil && p.target == m.loopback+"/api/v1/local/mcp" {
+		out := r.Clone(ctx)
+		out.URL.Path = "/api/v1/local/mcp" + suffix
+		out.URL.RawPath = ""
+		out.Host = target.Host
+		out.Header = r.Header.Clone()
+		for _, key := range []string{"Cookie", "Authorization", authorization, "Proxy-Authorization", "Origin", "Sec-Fetch-Site"} {
+			out.Header.Del(key)
+		}
+		m.LocalMCP.ServeHTTP(w, out)
+		return
+	}
 	proxy := &httputil.ReverseProxy{
 		Transport: transport, FlushInterval: -1,
 		ModifyResponse: func(res *http.Response) error {

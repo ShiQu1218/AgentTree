@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ShiQu1218/AgentTree/internal/access"
 	"github.com/ShiQu1218/AgentTree/internal/auth"
 	"github.com/ShiQu1218/AgentTree/internal/event"
 	"github.com/ShiQu1218/AgentTree/internal/graph"
@@ -58,6 +59,7 @@ type Options struct {
 	Plugins         func() []plugin.Info  // nil: no plugins installed
 	NodeLog         func(string) []string // nil: no log lines
 	Screen          *screen.Manager
+	Access          *access.Manager
 	Sessions        *session.Manager // nil: no terminal sessions
 	DataDir         string           // plugin assets; empty disables UI serving
 	InstallPlugin   func(context.Context, string, string, bool) (plugin.Info, error)
@@ -83,6 +85,12 @@ func New(o Options) http.Handler {
 		writeJSON(w, http.StatusOK, info)
 	})
 	mux.HandleFunc("GET /api/v1/local/nodes", s.listNodes)
+	mux.HandleFunc("GET /api/v1/local/access/settings", s.accessSettings)
+	mux.HandleFunc("PATCH /api/v1/local/access/settings", s.accessSettings)
+	mux.HandleFunc("POST /api/v1/local/access/grants", s.accessGrant)
+	mux.HandleFunc("DELETE /api/v1/local/access/grants/{token}", s.accessGrant)
+	mux.HandleFunc("/api/v1/local/mcp", s.accessMCP)
+	mux.HandleFunc("/api/v1/local/mcp/", s.accessMCP)
 	mux.HandleFunc("GET /api/v1/local/nodes/{id}/log", s.nodeLog)
 	mux.HandleFunc("GET /api/v1/local/plugins", s.listPlugins)
 	mux.HandleFunc("GET /api/v1/local/plugins/{plugin}/ui/{path...}", s.pluginUI)

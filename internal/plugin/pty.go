@@ -8,18 +8,22 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/ShiQu1218/AgentTree/internal/access"
 	"github.com/ShiQu1218/AgentTree/internal/graph"
 	"github.com/ShiQu1218/AgentTree/internal/resolve"
 	"github.com/ShiQu1218/AgentTree/internal/session"
 )
 
 type PTYs struct {
+	Access   *access.Consumer
+	DataDir  string
 	manager  *session.Manager
 	engine   *resolve.Engine
 	self     string
@@ -32,6 +36,7 @@ func NewPTYs(manager *session.Manager, engine *resolve.Engine, self string) *PTY
 }
 
 type ptyBlock struct {
+	MCP     bool              `json:"mcp"`
 	Command string            `json:"command"`
 	Args    []string          `json:"args"`
 	Dir     string            `json:"dir"`
@@ -42,11 +47,15 @@ type ptyBlock struct {
 }
 
 type ptyNode struct {
-	request resolve.Request
-	started session.Spec
-	busy    bool
-	done    chan struct{}
-	err     string
+	resolveErr string
+	mcp        map[string]access.MCPEntry
+	startedMCP map[string]access.MCPEntry
+	config     string
+	request    resolve.Request
+	started    session.Spec
+	busy       bool
+	done       chan struct{}
+	err        string
 }
 
 type ptyState struct {
@@ -244,8 +253,20 @@ func (p *ptyRuntime) spec(r resolve.Request) (session.Spec, error) {
 	return s, nil
 }
 
-func (p *ptyRuntime) Resolve(_ context.Context, r resolve.Request) (resolve.Result, error) {
+func (p *ptyRuntime) Resolve(ctx context.Context, r resolve.Request) (resolve.Result, error) {
 	s, err := p.spec(r)
+	var entries map[string]access.MCPEntry
+	accessErr := ""
+	if err == nil && p.block.MCP {
+		if p.owner.Access == nil {
+			err = errors.New("Access integration is unavailable.")
+		} else {
+			entries, err = p.owner.Access.Resolve(ctx, r)
+		}
+		if err != nil {
+			accessErr = err.Error()
+		}
+	}
 	if err == nil {
 		if _, lookupErr := exec.LookPath(s.Command[0]); lookupErr != nil {
 			p.mu.Lock()
@@ -265,6 +286,8 @@ func (p *ptyRuntime) Resolve(_ context.Context, r resolve.Request) (resolve.Resu
 		p.nodes[r.Node.ID] = n
 	}
 	n.request = r
+	n.mcp = entries
+	n.resolveErr = accessErr
 	result := resolve.Result{Outputs: map[string]json.RawMessage{"session": marshal(map[string]string{"machine": p.owner.self, "sessionId": r.Node.ID})}, Status: resolve.Status{State: resolve.StateOK}}
 	if err != nil {
 		result.Status = resolve.Status{State: resolve.StateError, Message: err.Error()}
@@ -280,7 +303,7 @@ func (p *ptyRuntime) Resolve(_ context.Context, r resolve.Request) (resolve.Resu
 	}
 	info, exists := p.owner.manager.Info(r.Node.ID)
 	if exists && info.Running {
-		if !reflect.DeepEqual(n.started, s) {
+		if !reflect.DeepEqual(n.started, s) || !reflect.DeepEqual(n.startedMCP, entries) {
 			result.Status.Message = "Restart to apply"
 		}
 	} else if exists && info.ExitCode != nil {
@@ -299,6 +322,7 @@ func (p *ptyRuntime) Call(_ context.Context, node graph.Node, name string, _ jso
 		return nil, errors.New("Agent configuration is not ready. Try again shortly.")
 	}
 	r := n.request
+	entries := n.mcp
 	r.Node = node
 	hint := p.block.Install
 	if name == "models" {
@@ -318,6 +342,10 @@ func (p *ptyRuntime) Call(_ context.Context, node graph.Node, name string, _ jso
 		p.mu.Unlock()
 		return nil, fmt.Errorf("Unknown agent action %q", name)
 	}
+	if name != "stop" && n.resolveErr != "" {
+		p.mu.Unlock()
+		return nil, errors.New(n.resolveErr)
+	}
 	if n.busy {
 		p.mu.Unlock()
 		return nil, errors.New("An agent action is already in progress.")
@@ -335,6 +363,7 @@ func (p *ptyRuntime) Call(_ context.Context, node graph.Node, name string, _ jso
 	go func() {
 		var s session.Spec
 		var err error
+		config := ""
 		if name != "stop" {
 			s, err = p.spec(r)
 			if err == nil {
@@ -344,16 +373,35 @@ func (p *ptyRuntime) Call(_ context.Context, node graph.Node, name string, _ jso
 				}
 			}
 		}
+		if err == nil && name != "stop" && p.block.MCP && p.owner.Access != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			entries, err = p.owner.Access.Resolve(ctx, r)
+			cancel()
+		}
+		if err == nil && name != "stop" && p.block.MCP {
+			config, err = p.writeMCP(entries)
+		}
 		if err == nil && name != "start" {
 			err = p.owner.manager.Close(node.ID)
 			if errors.Is(err, session.ErrNotFound) {
 				err = nil
 			}
+			p.cleanupConfig(node.ID, "")
 		}
 		if err == nil && name != "stop" {
+			p.cleanupConfig(node.ID, "")
 			launch := s
 			launch.Env = mergeEnvironment(s.Env)
-			err = p.owner.manager.Open(node.ID, launch)
+			if p.block.MCP {
+				launch.Command = append(append([]string{}, launch.Command...), "--mcp-config", config)
+			}
+			if err == nil {
+				err = p.owner.manager.Open(node.ID, launch)
+			}
+		}
+		if err != nil && config != "" {
+			_ = os.Remove(config)
+			config = ""
 		}
 		p.mu.Lock()
 		n.busy = false
@@ -361,11 +409,13 @@ func (p *ptyRuntime) Call(_ context.Context, node graph.Node, name string, _ jso
 			n.err = err.Error()
 		} else if name != "stop" {
 			n.started = s
+			n.startedMCP = entries
+			n.config = config
 		}
 		close(n.done)
 		p.mu.Unlock()
-		if err == nil && name != "stop" && p.owner.engine != nil {
-			go p.watchExit(node.ID)
+		if err == nil && name != "stop" {
+			go p.watchExit(node.ID, config)
 		}
 		if p.owner.engine != nil {
 			p.owner.engine.Refresh(node.ID)
@@ -405,6 +455,9 @@ func (p *ptyRuntime) Remove(id string) {
 		<-done
 	}
 	_ = p.owner.manager.Close(id)
+	if n != nil && n.config != "" {
+		_ = os.Remove(n.config)
+	}
 }
 
 func (p *ptyRuntime) close() {
@@ -439,7 +492,10 @@ func (k *PTYs) removeType(dir, name string) {
 }
 
 // shortcut: exit status is polled every 250 ms; use manager notifications if session counts make polling costly.
-func (p *ptyRuntime) watchExit(id string) {
+func (p *ptyRuntime) watchExit(id, config string) {
+	if config != "" {
+		defer os.Remove(config)
+	}
 	initial, exists := p.owner.manager.Info(id)
 	if !exists {
 		return
@@ -452,9 +508,42 @@ func (p *ptyRuntime) watchExit(id string) {
 			return
 		}
 		if !info.Running {
-			p.owner.engine.Refresh(id)
+			p.cleanupConfig(id, config)
+			if p.owner.engine != nil {
+				p.owner.engine.Refresh(id)
+			}
 			return
 		}
+	}
+}
+
+// shortcut: forced daemon termination can leave private config files; add startup recovery if crash cleanup is needed.
+func (p *ptyRuntime) writeMCP(entries map[string]access.MCPEntry) (string, error) {
+	if p.owner.DataDir == "" {
+		return "", errors.New("MCP configuration requires the data folder.")
+	}
+	f, err := os.CreateTemp(p.owner.DataDir, "mcp-*.json")
+	if err != nil {
+		return "", errors.New("Cannot create the session MCP configuration.")
+	}
+	raw, err := json.Marshal(map[string]any{"mcpServers": entries})
+	if err == nil {
+		_, err = f.Write(raw)
+	}
+	err = errors.Join(err, f.Close())
+	if err != nil {
+		_ = os.Remove(f.Name())
+		return "", errors.New("Cannot save the session MCP configuration.")
+	}
+	return filepath.Clean(f.Name()), nil
+}
+
+func (p *ptyRuntime) cleanupConfig(id, expected string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if n := p.nodes[id]; n != nil && n.config != "" && (expected == "" || n.config == expected) {
+		_ = os.Remove(n.config)
+		n.config = ""
 	}
 }
 

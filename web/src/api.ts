@@ -176,6 +176,11 @@ export function screenSettings(allow?: boolean): Promise<{ allowScreenView: bool
   return request(allow === undefined ? "GET" : "PATCH", "/api/v1/local/screen/settings", allow === undefined ? undefined : { allowScreenView: allow });
 }
 
+export interface AccessSettings { allowAccess: "on" | "folders" | "off"; folders: string[] }
+export function accessSettings(machine: string, settings?: AccessSettings): Promise<AccessSettings> {
+  return request(settings === undefined ? "GET" : "PATCH", settings === undefined ? `/api/v1/m/${encodeURIComponent(machine)}/access/settings` : "/api/v1/local/access/settings", settings);
+}
+
 /**
  * Opens the event stream. The browser reconnects by itself; each reconnect
  * starts with the machine list and a snapshot per machine.

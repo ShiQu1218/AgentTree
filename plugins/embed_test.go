@@ -135,15 +135,15 @@ func TestShippedPlugins(t *testing.T) {
 	}
 	path := filepath.Join(dir, "plugins", "claude-code", "plugin.yaml")
 	raw, _ := os.ReadFile(path)
-	if !strings.Contains(string(raw), "version: 1.0.1") {
+	if !strings.Contains(string(raw), "version: 1.0.2") {
 		t.Fatal(string(raw))
 	}
 	// Same or newer versions preserve edits; git checkouts are never overwritten.
 	for _, tc := range []struct {
 		version string
 		source  bool
-	}{{"1.0.1", false}, {"2.0.0", false}, {"0.0.1", true}} {
-		content := strings.Replace(string(raw), "version: 1.0.1", "version: "+tc.version, 1) + "\n# user edit\n"
+	}{{"1.0.2", false}, {"2.0.0", false}, {"0.0.1", true}} {
+		content := strings.Replace(string(raw), "version: 1.0.2", "version: "+tc.version, 1) + "\n# user edit\n"
 		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
 			t.Fatal(err)
 		}

@@ -92,6 +92,25 @@ async function dragHostTo(page: Page, fromMachine: string, toNode: string): Prom
 
 const emptySpot = { x: 1100, y: 690 };
 
+test("access settings are editable only on this computer", async ({ page }) => {
+  let saved: unknown;
+  await page.route("**/api/v1/m/*/access/settings", (route) => route.fulfill({ json: { allowAccess: "on", folders: [] } }));
+  await page.route("**/api/v1/local/access/settings", async (route) => {
+    saved = route.request().postDataJSON();
+    await route.fulfill({ json: saved });
+  });
+  await open(page, twoMachines);
+  const local = page.locator('[data-id="nA/computer"]');
+  const remote = page.locator('[data-id="nB/computer"]');
+  const control = local.locator("select");
+  await expect(control).toBeEnabled();
+  await expect(remote.locator("select")).toBeDisabled();
+  await control.selectOption("folders");
+  await local.locator("textarea").fill("C:\\allowed");
+  await local.getByRole("button", { name: "Save access", exact: true }).click();
+  await expect.poll(() => saved).toEqual({ allowAccess: "folders", folders: ["C:\\allowed"] });
+});
+
 test("plugin installation requires confirmation showing URL and commit", async ({ page }) => {
   const commit = "a".repeat(40);
   const seen = writes(page);

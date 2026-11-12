@@ -40,6 +40,10 @@ var nodeIDPattern = regexp.MustCompile(`^[a-z0-9]{1,64}$`)
 
 func (s *server) canvasRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/machines", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, http.StatusOK, s.machines()) })
+	mux.HandleFunc("POST /api/v1/m/{machine}/access/grants", s.onMachine(s.accessGrant))
+	mux.HandleFunc("DELETE /api/v1/m/{machine}/access/grants/{token}", s.onMachine(s.accessGrant))
+	mux.HandleFunc("GET /api/v1/m/{machine}/access/settings", s.onMachine(s.accessSettings))
+	mux.HandleFunc("PATCH /api/v1/m/{machine}/access/settings", s.accessSettings)
 	mux.HandleFunc("GET /api/v1/events", s.canvasEvents)
 	mux.HandleFunc("GET /api/v1/m/{machine}/plugins", s.onMachine(s.listPlugins))
 	mux.HandleFunc("GET /api/v1/m/{machine}/screen/ws", s.onMachine(s.screenWS))
@@ -101,6 +105,16 @@ func (s *server) onMachine(local http.HandlerFunc) http.HandlerFunc {
 					resource = "plugins"
 				}
 				out.URL.Path = "/api/v1/local/" + resource
+				if strings.Contains(r.Pattern, "/access/") {
+					out.URL.Path = "/api/v1/local/access/" + strings.TrimPrefix(r.Pattern[strings.Index(r.Pattern, "/access/")+8:], "/")
+					if token := r.PathValue("token"); token != "" {
+						if len(token) != 64 || strings.Trim(token, "0123456789abcdef") != "" {
+							http.NotFound(w, r)
+							return
+						}
+						out.URL.Path = "/api/v1/local/access/grants/" + token
+					}
+				}
 				if r.Pattern == "GET /api/v1/m/{machine}/screen/ws" {
 					out.URL.Path = "/api/v1/local/screen/ws"
 				} else if strings.HasSuffix(r.Pattern, "/sessions/{id}/ws") {

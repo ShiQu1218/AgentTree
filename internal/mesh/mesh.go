@@ -14,6 +14,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -557,11 +558,18 @@ func (m *Mesh) Forward(machine string) (http.Handler, bool) {
 		},
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Git installation may take two minutes before response headers are ready.
+		// JSON MCP tool replies may take ten minutes; git installation may take two.
+		headerWait := time.Duration(0)
 		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/local/plugins" {
+			headerWait = 2*time.Minute + headerTimeout
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/v1/local/tunnel/") && r.Header.Get("Mcp-Protocol-Version") != "" {
+			headerWait = 10*time.Minute + 10*time.Second
+		}
+		if headerWait > 0 {
 			if transport, ok := proxy.Transport.(*http.Transport); ok {
 				transport = transport.Clone()
-				transport.ResponseHeaderTimeout = 2*time.Minute + headerTimeout
+				transport.ResponseHeaderTimeout = headerWait
 				defer transport.CloseIdleConnections()
 				installProxy := *proxy
 				installProxy.Transport = transport

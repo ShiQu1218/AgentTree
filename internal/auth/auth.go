@@ -84,6 +84,10 @@ func Middleware(c Config) func(http.Handler) http.Handler {
 					return
 				}
 				if !tokenMatches(c.Token, presented(r)) {
+					if r.URL.Path == "/api/v1/local/mcp" || strings.HasPrefix(r.URL.Path, "/api/v1/local/mcp/") {
+						http.NotFound(w, r)
+						return
+					}
 					Error(w, http.StatusUnauthorized, "token", "Open AgentTree with the agenttree open command.")
 					return
 				}
