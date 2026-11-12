@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sync"
 
+	"github.com/ShiQu1218/AgentTree/internal/settings"
 	"github.com/ShiQu1218/AgentTree/internal/tailnet"
 )
 
@@ -43,14 +44,11 @@ func saveIdentity(dir string, id identity) error {
 	if err != nil {
 		return fmt.Errorf("encode %s: %w", settingsFile, err)
 	}
-	path := filepath.Join(dir, settingsFile)
-	if err := os.WriteFile(path+".tmp", raw, 0o600); err != nil {
-		return fmt.Errorf("write %s: %w", settingsFile, err)
+	var values map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &values); err != nil {
+		return err
 	}
-	if err := os.Rename(path+".tmp", path); err != nil {
-		return fmt.Errorf("replace %s: %w", settingsFile, err)
-	}
-	return nil
+	return settings.Update(dir, values)
 }
 
 // latest is a tailnet.Source that answers Status from the daemon's own poll,

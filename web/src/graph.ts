@@ -18,7 +18,7 @@ export const empty: State = { machines: {}, nodes: {}, types: {}, states: {}, me
 
 /** Used for a machine whose types are not known, such as one cached by an older version. */
 export const BUILTIN_TYPES: Record<string, NodeType> = {
-  computer: { name: "computer", title: "Computer", face: "computer", inputs: [], outputs: [{ name: "host", type: "host" }, { name: "screen", type: "screen" }], fields: [] },
+  computer: { name: "computer", title: "Computer", face: "computer", inputs: [], outputs: [{ name: "host", type: "host" }, { name: "access", type: "access" }, { name: "screen", type: "screen" }], fields: [] },
   load: { name: "load", title: "Load", face: "load", inputs: [{ name: "host", type: "host" }], outputs: [], fields: [] },
   "screen-view": { name: "screen-view", title: "Screen view", face: "screen", inputs: [{ name: "screen", type: "screen" }], outputs: [], fields: [] },
   workspace: { name: "workspace", title: "Workspace", inputs: [{ name: "host", type: "host" }], outputs: [{ name: "workspace", type: "workspace" }], fields: [{ name: "path", widget: "path", label: "Folder" }] },

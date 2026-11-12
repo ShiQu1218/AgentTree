@@ -30,6 +30,8 @@ type Manager struct {
 	done               chan struct{}
 	changed            func()
 	latest             []byte
+	// AccessOffer is set before Register; Computer keeps a single runtime for all its ports.
+	AccessOffer json.RawMessage
 }
 
 func New(ctx context.Context, dir string, supported bool, capture Capturer) (*Manager, error) {
@@ -196,6 +198,9 @@ func (m *Manager) computer(self string) resolve.Result {
 func (m *Manager) computerLocked(self string) resolve.Result {
 	host, _ := json.Marshal(map[string]string{"machine": self})
 	out := map[string]json.RawMessage{graph.PortHost: host}
+	if m.AccessOffer != nil {
+		out["access"] = m.AccessOffer
+	}
 	if m.allowed {
 		out["screen"], _ = json.Marshal(map[string]any{"machine": self, "supported": m.supported})
 	}

@@ -1,4 +1,10 @@
 const en = {
+  allowAccess: "Allow access",
+  foldersOnly: "Folders only",
+  off: "Off",
+  allowedFolders: "Allowed folders (one absolute path per line)",
+  saveAccess: "Save access",
+  accessWarning: "Access wires permit file changes and, when On, commands as your signed-in user.",
   workspace: "Workspace",
   start: "Start",
   stop: "Stop",
@@ -77,6 +83,12 @@ const en = {
 export type Text = typeof en;
 
 const zhTW: Text = {
+  allowAccess: "允許存取",
+  foldersOnly: "僅限資料夾",
+  off: "關閉",
+  allowedFolders: "允許的資料夾（每行一個絕對路徑）",
+  saveAccess: "儲存存取設定",
+  accessWarning: "存取連線允許修改檔案；開啟時也允許以目前登入的使用者執行指令。",
   workspace: "工作區",
   start: "啟動",
   stop: "停止",

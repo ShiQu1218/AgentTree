@@ -1,5 +1,5 @@
 name: claude-code
-version: 1.0.1
+version: 1.0.2
 install: Install Claude Code from https://code.claude.com/docs/en/setup
 nodes:
   - type: claude-code.agent
@@ -8,11 +8,13 @@ nodes:
       - {name: host, type: host}
       - {name: workspace, type: workspace}
       - {name: llm, type: llm, many: true}
+      - {name: access, type: access, many: true}
     outputs:
       - {name: session, type: session}
     fields:
       - {name: model, widget: select, label: Model, default: default, options: {call: models}}
     pty:
+      mcp: true
       command: claude
       dir: "{input.workspace.path}"
       when:

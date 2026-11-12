@@ -4,12 +4,14 @@ import (
 	"context"
 	"log"
 
+	"github.com/ShiQu1218/AgentTree/internal/access"
 	"github.com/ShiQu1218/AgentTree/internal/daemon"
 	"github.com/ShiQu1218/AgentTree/internal/plugin"
 	"github.com/ShiQu1218/AgentTree/plugins"
 )
 
 type providers struct {
+	ready    func(string)
 	host     *plugin.Host
 	backends *plugin.Backends
 }
@@ -25,7 +27,17 @@ func (p *providers) setup(ctx context.Context, c daemon.Core) error {
 		log.Printf("shipped plugins: %v", err)
 	}
 	processes := plugin.NewProcesses(ctx, c.Engine, p.backends.Logs)
-	p.host = plugin.NewHost(c.Registry, c.DataDir, map[string]plugin.Kind{"backend": p.backends, "process": processes, "pty": plugin.NewPTYs(c.Sessions, c.Engine, c.Self)})
+	pty := plugin.NewPTYs(c.Sessions, c.Engine, c.Self)
+	pty.DataDir = c.DataDir
+	pty.Access = access.NewConsumer(c.DataDir, c.Self, c.Store)
+	p.ready = func(origin string) {
+		pty.Access.SetOrigin(origin)
+		for _, node := range c.Store.List() {
+			c.Engine.Refresh(node.ID)
+		}
+	}
+	go pty.Access.Run(ctx)
+	p.host = plugin.NewHost(c.Registry, c.DataDir, map[string]plugin.Kind{"backend": p.backends, "process": processes, "pty": pty})
 	for _, err := range p.host.LoadAll() {
 		log.Printf("plugin: %v", err)
 	}
