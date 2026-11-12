@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ShiQu1218/AgentTree/internal/access"
 	"github.com/ShiQu1218/AgentTree/internal/auth"
 	"github.com/ShiQu1218/AgentTree/internal/server"
 	"github.com/ShiQu1218/AgentTree/internal/session"
@@ -39,7 +40,11 @@ func TestForwardSessionUpgrade(t *testing.T) {
 	if err := m.Open("abc", session.Spec{Command: []string{exe, "-test.run=TestForwardPTYHelper"}, Env: append(os.Environ(), "AGENTTREE_FORWARD_HELPER=1"), Cols: 80, Rows: 25}); err != nil {
 		t.Fatal(err)
 	}
-	api := server.New(server.Options{Sessions: m, Ping: 20 * time.Millisecond, Info: func() server.Info { return server.Info{ID: "nB", Protocol: server.Protocol} }})
+	policy, err := access.New(t.TempDir(), "nB")
+	if err != nil {
+		t.Fatal(err)
+	}
+	api := server.New(server.Options{Sessions: m, Access: policy, Ping: 20 * time.Millisecond, Info: func() server.Info { return server.Info{ID: "nB", Protocol: server.Protocol} }})
 	received := make(chan http.Header, 1)
 	peer := w.serve("nB", http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/ws") {

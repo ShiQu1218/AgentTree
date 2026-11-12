@@ -273,7 +273,7 @@ View-only JPEG frames over a WebSocket, about 5 per second, sent only while a sc
 
 ## 9. Security model
 
-The boundary is the Tailscale account. Any device signed in to the same account can control every node, install plugins and, where **Allow access** permits, run commands. This is the same trust model as Tailscale SSH between a user's own machines.
+Devices signed in to the same Tailscale account are trusted to view and edit the canvas. Each computer's **Allow access** setting limits access-wire tools and permits remote terminal attachment only when **On**. **Allow remote plugin install** defaults to off and independently controls remote plugin installation and removal. These execution settings can be changed only from that computer's authenticated loopback canvas; forwarded requests cannot change them.
 
 - Plugins run third-party code with the user's rights. The install dialog states this and shows the source URL and commit.
 - Agents decide for themselves when to ask for permission. AgentTree adds no approval layer.

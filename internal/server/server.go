@@ -54,6 +54,7 @@ type Options struct {
 	Info            func() Info
 	Metrics         MetricsSource
 	Peers           Peers
+	PeerMachine     func(remoteAddr string) string // authenticated tailnet connection to a known peer ID
 	Web             fs.FS
 	Ping            time.Duration         // default 15s
 	Plugins         func() []plugin.Info  // nil: no plugins installed

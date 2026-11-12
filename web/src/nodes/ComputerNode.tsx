@@ -19,6 +19,7 @@ function AccessSetting({ data }: { data: NodeData }) {
     <label>{text.allowAccess}<select aria-label={text.allowAccess} disabled={!editable || busy} value={settings.allowAccess} onChange={(e) => setSettings({ ...settings, allowAccess: e.target.value as AccessSettings["allowAccess"] })}>
       <option value="on">{text.on}</option><option value="folders">{text.foldersOnly}</option><option value="off">{text.off}</option>
     </select></label>
+    <label><input type="checkbox" checked={settings.allowRemotePluginInstall} disabled={!editable || busy} onChange={(e) => setSettings({ ...settings, allowRemotePluginInstall: e.target.checked })} />{text.allowRemotePluginInstall}</label>
     {settings.allowAccess === "folders" && <label>{text.allowedFolders}<textarea aria-label={text.allowedFolders} disabled={!editable || busy} value={folders} onChange={(e) => setFolders(e.target.value)} /></label>}
     <p className="sub">{text.accessWarning}</p>
     {editable && <button disabled={busy} onClick={() => {

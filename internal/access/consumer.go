@@ -32,7 +32,7 @@ var namePattern = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
 type MCPEntry struct {
 	Type    string            `json:"type"`
 	URL     string            `json:"url"`
-	Headers map[string]string `json:"headers"`
+	Headers map[string]string `json:"headers,omitempty"`
 }
 type Consumer struct {
 	mu          sync.Mutex
@@ -167,17 +167,13 @@ func (c *Consumer) Resolve(ctx context.Context, r resolve.Request) (map[string]M
 			if !found {
 				c.connections[r.Node.ID] = append(c.connections[r.Node.ID], conn)
 			}
-			credential, err := os.ReadFile(filepath.Join(c.dir, "token"))
-			if err != nil {
-				return nil, errors.New("Cannot read this computer's authentication token.")
-			}
 			name := offer.Name
 			if name == "" {
 				name = in.Ref.Machine
 			}
 			// MCP names use a portable subset; the machine ID keeps duplicate host names distinct.
 			name = namePattern.ReplaceAllString(name, "_") + "_" + namePattern.ReplaceAllString(in.Ref.Machine, "_")
-			entries[name] = MCPEntry{Type: "http", URL: strings.TrimRight(offer.MCPURL, "/") + "/" + token, Headers: map[string]string{"Authorization": "Bearer " + strings.TrimSpace(string(credential))}}
+			entries[name] = MCPEntry{Type: "http", URL: strings.TrimRight(offer.MCPURL, "/") + "/" + token}
 		}
 	}
 	c.reconcile(ctx)

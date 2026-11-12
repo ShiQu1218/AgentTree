@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/ShiQu1218/AgentTree/internal/access"
 	"github.com/ShiQu1218/AgentTree/internal/plugin"
 )
 
@@ -14,6 +15,10 @@ func TestPluginInstallRoutes(t *testing.T) {
 	for _, base := range []string{"/api/v1/local/plugins", "/api/v1/m/" + self + "/plugins"} {
 		calls := 0
 		f := newFixture(t, func(o *Options) {
+			o.Access, _ = access.New(t.TempDir(), self)
+			if err := o.Access.SetSettings(access.Settings{Mode: "on", AllowRemotePluginInstall: true}); err != nil {
+				t.Fatal(err)
+			}
 			o.InstallPlugin = func(ctx context.Context, url, commit string, replace bool) (plugin.Info, error) {
 				calls++
 				if url != "https://example.com/repo" || commit != "abc" || !replace {

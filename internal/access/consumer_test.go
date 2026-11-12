@@ -62,8 +62,14 @@ func TestConsumerPinsOriginAndRevokesReconnect(t *testing.T) {
 	}
 	raw, _ = json.Marshal(map[string]string{"machine": "B", "mcpUrl": trusted.URL + "/t/0123456789abcdef0123456789abcdef"})
 	r.Inputs["access"][0].Offer = raw
-	if _, err := c.Resolve(context.Background(), r); err != nil {
+	entries, err := c.Resolve(context.Background(), r)
+	if err != nil {
 		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if len(entry.Headers) != 0 {
+			t.Fatal("MCP configuration exposes daemon credentials")
+		}
 	}
 	old := current
 	if _, err := st.Update(node.ID, store.Patch{Inputs: map[string][]graph.Ref{"access": {}}}); err != nil {

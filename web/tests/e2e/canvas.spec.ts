@@ -94,7 +94,7 @@ const emptySpot = { x: 1100, y: 690 };
 
 test("access settings are editable only on this computer", async ({ page }) => {
   let saved: unknown;
-  await page.route("**/api/v1/m/*/access/settings", (route) => route.fulfill({ json: { allowAccess: "on", folders: [] } }));
+  await page.route("**/api/v1/m/*/access/settings", (route) => route.fulfill({ json: { allowAccess: "on", folders: [], allowRemotePluginInstall: false } }));
   await page.route("**/api/v1/local/access/settings", async (route) => {
     saved = route.request().postDataJSON();
     await route.fulfill({ json: saved });
@@ -105,10 +105,12 @@ test("access settings are editable only on this computer", async ({ page }) => {
   const control = local.locator("select");
   await expect(control).toBeEnabled();
   await expect(remote.locator("select")).toBeDisabled();
+  await expect(remote.getByRole("checkbox", { name: "Allow remote plugin install", exact: true })).toBeDisabled();
+  await local.getByRole("checkbox", { name: "Allow remote plugin install", exact: true }).check();
   await control.selectOption("folders");
   await local.locator("textarea").fill("C:\\allowed");
   await local.getByRole("button", { name: "Save access", exact: true }).click();
-  await expect.poll(() => saved).toEqual({ allowAccess: "folders", folders: ["C:\\allowed"] });
+  await expect.poll(() => saved).toEqual({ allowAccess: "folders", folders: ["C:\\allowed"], allowRemotePluginInstall: true });
 });
 
 test("plugin installation requires confirmation showing URL and commit", async ({ page }) => {

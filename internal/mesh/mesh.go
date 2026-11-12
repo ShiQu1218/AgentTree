@@ -84,6 +84,7 @@ type Mesh struct {
 }
 
 func New(c Config) *Mesh {
+	defaultClient := c.Client == nil
 	if c.Poll <= 0 {
 		c.Poll = defaultPoll
 	}
@@ -110,7 +111,9 @@ func New(c Config) *Mesh {
 	m.forwardTransport = c.Client.Transport
 	if t, ok := c.Client.Transport.(*http.Transport); ok {
 		forward := t.Clone()
-		forward.DialContext = (&net.Dialer{Timeout: 30 * time.Second}).DialContext
+		if defaultClient {
+			forward.DialContext = (&net.Dialer{Timeout: 30 * time.Second}).DialContext
+		}
 		forward.ResponseHeaderTimeout = 30 * time.Second
 		m.forwardTransport = forward
 	}
@@ -489,6 +492,26 @@ func (m *Mesh) Machines() []server.Machine {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.machinesLocked()
+}
+
+// CallerMachine maps a verified tailnet connection, never a forwarding header, to a peer.
+func (m *Mesh) CallerMachine(remoteAddr string) string {
+	ip, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		return ""
+	}
+	status, err := m.cfg.Source.Status(context.Background())
+	if err != nil {
+		return ""
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, p := range status.Peers {
+		if p.IP == ip && p.UserID == status.Self.UserID && m.peers[p.ID] != nil {
+			return p.ID
+		}
+	}
+	return ""
 }
 
 // Subscribe returns the peer list, the last known nodes of every peer, then

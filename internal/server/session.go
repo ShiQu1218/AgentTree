@@ -14,6 +14,10 @@ func (s *server) sessionWS(w http.ResponseWriter, r *http.Request) {
 	if !auth.CheckOrigin(w, r) {
 		return
 	}
+	if !auth.IsLoopback(r) && (s.o.Access == nil || s.o.Access.Settings().Mode != "on") {
+		auth.Error(w, 403, "remote_terminal_disabled", "Remote terminal access requires Allow access to be on on this computer.")
+		return
+	}
 	id := r.PathValue("id")
 	if !nodeIDPattern.MatchString(id) {
 		auth.Error(w, 400, "invalid", "The session ID is not valid.")

@@ -9,7 +9,7 @@ import (
 
 func (s *server) accessSettings(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPatch && (!auth.IsLoopback(r) || r.PathValue("machine") != "" && r.PathValue("machine") != s.o.Info().ID) {
-		auth.Error(w, 403, "local_only", "Change Allow access on this computer's loopback canvas.")
+		auth.Error(w, 403, "local_only", "Change access settings on this computer's loopback canvas.")
 		return
 	}
 	if s.o.Access == nil {
@@ -47,6 +47,16 @@ func (s *server) accessGrant(w http.ResponseWriter, r *http.Request) {
 		Consumer access.ConsumerRef `json:"consumer"`
 	}
 	if !decode(w, r, &body) {
+		return
+	}
+	caller := ""
+	if auth.IsLoopback(r) {
+		caller = s.o.Info().ID
+	} else if s.o.PeerMachine != nil {
+		caller = s.o.PeerMachine(r.RemoteAddr)
+	}
+	if caller == "" || body.Consumer.Machine != caller {
+		auth.Error(w, 403, "consumer_identity", "Access grants must belong to the calling computer.")
 		return
 	}
 	token, err := s.o.Access.Grant(body.Consumer)

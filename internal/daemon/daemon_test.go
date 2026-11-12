@@ -88,11 +88,15 @@ func launch(t *testing.T, fake *tailnet.Fake, port int, dir string) *running {
 	r := &running{t: t, dir: dir, err: make(chan error, 1), ready: ready}
 	done := make(chan struct{})
 	go func() {
+		status, _ := fake.Status(ctx)
+		transport := &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 2 * time.Second, LocalAddr: &net.TCPAddr{IP: net.ParseIP(status.Self.IP)}}).DialContext, ResponseHeaderTimeout: 5 * time.Second}
+		defer transport.CloseIdleConnections()
 		r.err <- Run(ctx, Options{
 			DataDir: dir, Port: port, LoopbackAddr: "127.0.0.1:0", Source: fake, Web: web, Version: "test",
 			Retry: fast, Poll: fast, Idle: 300 * time.Millisecond, Ping: fast,
-			Ready: func(u string) { ready <- u },
-			Setup: testSetup,
+			Ready:      func(u string) { ready <- u },
+			Setup:      testSetup,
+			PeerClient: &http.Client{Transport: transport},
 		})
 		close(done)
 	}()
