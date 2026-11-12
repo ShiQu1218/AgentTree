@@ -21,6 +21,7 @@ export const BUILTIN_TYPES: Record<string, NodeType> = {
   computer: { name: "computer", title: "Computer", face: "computer", inputs: [], outputs: [{ name: "host", type: "host" }, { name: "screen", type: "screen" }], fields: [] },
   load: { name: "load", title: "Load", face: "load", inputs: [{ name: "host", type: "host" }], outputs: [], fields: [] },
   "screen-view": { name: "screen-view", title: "Screen view", face: "screen", inputs: [{ name: "screen", type: "screen" }], outputs: [], fields: [] },
+  workspace: { name: "workspace", title: "Workspace", inputs: [{ name: "host", type: "host" }], outputs: [{ name: "workspace", type: "workspace" }], fields: [{ name: "path", widget: "path", label: "Folder" }] },
   terminal: { name: "terminal", title: "Terminal", face: "terminal", inputs: [{ name: "session", type: "session" }], outputs: [], fields: [] },
 };
 

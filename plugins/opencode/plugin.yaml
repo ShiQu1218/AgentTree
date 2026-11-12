@@ -1,0 +1,23 @@
+# shortcut: this manifest targets OpenCode 1.x; update its provider schema when supporting 2.x.
+name: opencode
+version: 1.0.0
+install: Install OpenCode 1.x (configuration verified against 1.2.27) from https://opencode.ai/docs/
+nodes:
+  - type: opencode.agent
+    title: OpenCode
+    inputs:
+      - {name: host, type: host}
+      - {name: workspace, type: workspace}
+      - {name: llm, type: llm, many: true}
+    outputs:
+      - {name: session, type: session}
+    fields:
+      - {name: model, widget: select, label: Model, default: default, options: {call: models}}
+    pty:
+      command: opencode
+      dir: "{input.workspace.path}"
+      when:
+        "{input.llm.model}":
+          args: ["--model", "agenttree/{input.llm.model}"]
+          env:
+            OPENCODE_CONFIG_CONTENT: '{"$schema":"https://opencode.ai/config.json","provider":{"agenttree":{"npm":"@ai-sdk/openai-compatible","name":"AgentTree","options":{"baseURL":"{input.llm.apiBase}","apiKey":"local"},"models":{"{input.llm.model}":{"name":"{input.llm.model}"}}}}}'

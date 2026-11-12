@@ -1,4 +1,8 @@
 const en = {
+  workspace: "Workspace",
+  start: "Start",
+  stop: "Stop",
+  restart: "Restart",
   connecting: "Connecting…",
   reconnecting: "Reconnecting…",
   tokenExpired: "Run `agenttree open` again.",
@@ -73,6 +77,10 @@ const en = {
 export type Text = typeof en;
 
 const zhTW: Text = {
+  workspace: "工作區",
+  start: "啟動",
+  stop: "停止",
+  restart: "重新啟動",
   connecting: "連線中…",
   reconnecting: "重新連線中…",
   tokenExpired: "請重新執行 `agenttree open`。",

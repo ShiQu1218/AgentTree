@@ -190,6 +190,7 @@ func RegisterBuiltins(r *Registry, self string) error {
 		// Load readings are a once-a-second stream, sent as "metrics" events rather than offers.
 		graph.TypeLoad: RuntimeFunc(func(context.Context, Request) (Result, error) { return Result{}, nil }),
 		"screen-view":  RuntimeFunc(func(context.Context, Request) (Result, error) { return Result{}, nil }),
+		"workspace":    &workspaceRuntime{Self: self},
 		"terminal":     RuntimeFunc(func(context.Context, Request) (Result, error) { return Result{}, nil }),
 	}
 	for _, t := range graph.SortedTypes(graph.Builtins()) {

@@ -3,6 +3,7 @@ import { useContext, type ComponentType, type KeyboardEvent } from "react";
 import type { FlowNode, NodeData } from "../graph";
 import { text } from "../i18n";
 import { ComputerFace } from "./ComputerNode";
+import { AgentFace } from "./AgentNode";
 import { Fields } from "./Fields";
 import { LoadFace } from "./LoadNode";
 import { ActionsContext, Title } from "./Title";
@@ -17,6 +18,7 @@ import { PluginsContext } from "../Plugins";
  * `face`. To add one: write the component, then list it here.
  */
 const faces: Record<string, ComponentType<{ data: NodeData }>> = {
+  agent: AgentFace,
   computer: ComputerFace,
   load: LoadFace,
   screen: ScreenFace,

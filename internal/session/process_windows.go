@@ -22,8 +22,22 @@ func outputReader(p pty.Pty) (io.ReadCloser, error) {
 	}
 	return os.NewFile(uintptr(handle), "terminal-output"), nil
 }
-func finishOutput(t *terminal, drained <-chan struct{}) { t.closePTY() }
-func waitProcess(cmd *pty.Cmd, kill func()) error       { return cmd.Wait() }
+
+var releasePseudoConsole = windows.NewLazySystemDLL("kernel32.dll").NewProc("ReleasePseudoConsole")
+
+func finishOutput(t *terminal, drained <-chan struct{}) {
+	t.ptyOnce.Do(func() {
+		// On 24H2+, let ConPTY flush on natural disconnect before freeing its handle.
+		if releasePseudoConsole.Find() == nil {
+			result, _, _ := releasePseudoConsole.Call(t.pty.Fd())
+			if result == 0 {
+				<-drained
+			}
+		}
+		_ = t.pty.Close()
+	})
+}
+func waitProcess(cmd *pty.Cmd, kill func()) error { return cmd.Wait() }
 
 // Suspend before assigning the job so even immediate children belong to it.
 func startProcess(cmd *pty.Cmd) (func() error, error) {

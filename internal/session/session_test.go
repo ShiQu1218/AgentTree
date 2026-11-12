@@ -15,6 +15,10 @@ import (
 )
 
 func TestPTYHelper(t *testing.T) {
+	if os.Getenv("AGENTTREE_PTY_HELPER") == "final" {
+		fmt.Println("FINAL:agent completed")
+		os.Exit(7)
+	}
 	if os.Getenv("AGENTTREE_PTY_HELPER") == "child" {
 		time.Sleep(time.Minute)
 		os.Exit(0)

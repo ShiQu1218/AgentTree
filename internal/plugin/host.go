@@ -135,11 +135,17 @@ func (h *Host) reload(name string) error {
 	if processes, ok := h.kinds["process"].(*Processes); ok {
 		processes.retain(dir, runtimes)
 	}
+	if ptys, ok := h.kinds["pty"].(*PTYs); ok {
+		ptys.retain(dir, runtimes)
+	}
 	h.plugins[name] = info
 	return nil
 }
 
 func (h *Host) unregister(plugin, name string) {
+	if ptys, ok := h.kinds["pty"].(*PTYs); ok {
+		ptys.removeType(filepath.Join(h.dir, plugin), name)
+	}
 	if t, ok := h.registry.Type(name); ok && t.Plugin == plugin {
 		h.registry.Unregister(name)
 	}
@@ -164,13 +170,14 @@ func (h *Host) Remove(name string) {
 func (h *Host) Close() error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if processes, ok := h.kinds["process"].(*Processes); ok {
-		_ = processes.Close()
+	var errs []error
+	for _, kind := range h.kinds {
+		if closer, ok := kind.(interface{ Close() error }); ok {
+			errs = append(errs, closer.Close())
+		}
+
 	}
-	if backends, ok := h.kinds["backend"].(*Backends); ok {
-		return backends.Close()
-	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func (h *Host) Plugins() []Info {

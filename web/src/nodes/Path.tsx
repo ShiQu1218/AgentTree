@@ -49,7 +49,7 @@ function Browser({ data, value, commit, close }: WidgetProps & { close: () => vo
       <p className="mono">{folder?.path ?? path}</p>
       {loading ? <p role="status">{text.loading}</p> : error ? <p role="alert">{text.browseFailed}</p> : folder && <>
         <button type="button" disabled={!folder.parent || folder.parent === folder.path} onClick={() => setPath(folder.parent!)}>{text.parentFolder}</button>
-        <div className="folder-list nowheel">{folder.entries.filter((entry) => entry.dir).map((entry) => <button type="button" key={entry.name} onClick={() => setPath(`${folder.path.replace(/[\\/]$/, "")}${/^(?:[a-z]:\\|\\\\)/i.test(folder.path) ? "\\" : "/"}${entry.name}`)}>{entry.name}</button>)}</div>
+        <div className="folder-list nowheel">{folder.entries.filter((entry) => entry.dir).map((entry) => <button type="button" key={entry.name} onClick={() => setPath(folder.path === "/" && /^[a-z]:$/i.test(entry.name) ? `${entry.name}\\` : `${folder.path.replace(/[\\/]$/, "")}${/^(?:[a-z]:\\|\\\\)/i.test(folder.path) ? "\\" : "/"}${entry.name}`)}>{entry.name}</button>)}</div>
       </>}
       <footer>
         <button type="button" disabled={loading || error || !folder || data.offline} onClick={() => { if (folder && folder.path !== value) commit(folder.path); dismiss(); }}>{text.useFolder}</button>
