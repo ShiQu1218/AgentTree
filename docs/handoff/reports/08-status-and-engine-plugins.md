@@ -1,93 +1,128 @@
-# Task 08: stopped pending a process manifest contract change
+# Task 08: status views and shipped engine plugins
 
-## Required change before implementation
+Implemented on Windows in `feat/08-status-and-engine-plugins`. This supersedes
+the earlier blocked report. Main was merged once, as authorized, to include
+the approved `process.models` contract from `649d91d`.
 
-The declarative `process.models` contract needs a way to select a list inside
-a JSON object. Task 06 explicitly accepts only a top-level JSON list of strings
-or objects with `id`, `name`, or `path`. Strata's documented CLI emits an object
-containing `models` (installed models) or `presets` (saved launch presets), not
-a top-level list. Its preset records have a `name`, which is suitable for the
-proven `strata launch --preset ...` command once the list can be selected.
+## What works
 
-An example of the small extension to agree on is an optional list selector
-alongside the existing command, preserving existing string-form manifests.
-The exact syntax and validation belong in the task 06 contract; none were
-implemented here. The existing placeholder parser and process engines were
-read, not replaced. A shell pipeline, helper executable, or hard-coded model
-list would bypass the requested YAML-only integration, so none was added.
+- `process.models` accepts the original command string unchanged, or
+  `{command: "...", list: "result.presets"}`. Dotted keys traverse objects and
+  must select an array. Items keep the existing string/id/name/path handling.
+  Missing keys, non-arrays, malformed configuration, and unknown placeholders
+  fail with errors. The existing parser, argument expansion, limits, logging,
+  and cancellation are reused; commands never run through a shell.
+- Built-in `status` has one single-wire status input, no host input, no outputs,
+  and an ok runtime. Its face reuses the rows widget and reads the source
+  machine/node/port state directly. Remote state events update it. Unwired
+  views show a hint; missing/offline offers show unavailable instead of old
+  readings. The add menu creates it on the source machine without a host wire.
+- Model changes ask for confirmation when the engine's declared LLM outputs
+  have wires. Counts include local, remote, and known offline dependents.
+  Cancel restores the selection without a PATCH. Unused engines, other fields,
+  and resetting to the same effective default do not prompt. New messages have
+  English and Traditional Chinese translations.
+- Both plugin manifests are embedded and copied before `Host.LoadAll` at
+  startup. Missing copies are installed; older bundled copies are upgraded.
+  Equal/newer copies remain unchanged. Any `.agenttree-source.json` entry,
+  including empty/invalid contents, prevents replacement. Unknown versions are
+  preserved and reported. Writes use `os.Root`, a synced temporary file, and
+  rename; installation errors are logged without blocking other plugins.
+- LM Studio and Strata default to disabled and expose enabled/model/context
+  fields and llm/status outputs. API offers keep the existing `$tunnel` marker.
+  No dependency was added; task 10/agents was not implemented.
+- LM Studio lists local LLMs, loads the selected path, and assigns that path as
+  the API identifier. Startup explicitly binds `127.0.0.1:1234`. Its offer has
+  model/ready rows after successful loading.
+- Strata lists saved launch presets with the new object form. Launch applies
+  preset/context, local access, port 8080, no TUI, and no API key. Stop is scoped
+  to the selected preset. Existing `process.status.rows` maps `/v1/telemetry`
+  model.id, instance.state, rates.answer_tok_s, and work.queued to rows. Missing
+  or non-scalar values are omitted. The status schema was not extended.
 
-Evidence:
+## Verification
 
-- `docs/handoff/tasks/06-process-engines.md`, "The block", specifies the
-  top-level-list response and forbids running commands through a shell.
-- `internal/plugin/process.go:500` unmarshals directly into `[]any` and returns
-  `Models command must return a JSON list` for an object.
-- Upstream [Strata CLI](https://github.com/Niko1221/Strata/blob/main/strata_cli/launch/cmd.py)
-  handles `strata launch --list-presets --output json` by emitting
-  `{schema_version: 1, ok: true, presets: [...]}`.
-- Upstream [installed-model discovery](https://github.com/Niko1221/Strata/blob/main/strata_control/models.py)
-  returns an object containing `models` from `list_installed()`, consumed by
-  `strata models list --output json` in
-  [the CLI](https://github.com/Niko1221/Strata/blob/main/strata_cli/cli.py).
-  These upstream sources were inspected on 2026-11-11; Strata is not installed
-  on this machine, so its installed-release behavior was not verified.
+All final automated checks passed on Windows:
 
-There is also a status integration detail to resolve before shipping:
-`process.status.rows` currently supports scalar dotted object keys only and
-replaces an `offer.status` value outright. It cannot combine static model/ready
-rows from an offer with polled rows, or traverse model arrays. This must be
-accounted for when agreeing on a real-engine status mapping; no schema or
-runtime workaround was introduced here.
-
-Per the run's stop-on-contract-change rule, implementation stopped at this
-point. Task 08 is **not complete**. The status built-in/face, shipped manifests,
-embedding/copy rules, model-change confirmation, and their new tests have not
-been implemented. Only this report is committed.
-
-## What works and verification
-
-The existing baseline remains unchanged. Checks were run on Windows in this
-worktree; passing baseline tests do not establish task 08 functionality.
-
-- `gofmt -l .`: no output.
-- `go vet ./...`: passed.
-- `go test -race ./...`: passed, all packages.
+- `gofmt -l .`: no output; `git diff --check`: passed.
+- `go vet ./...` and `go test -race ./...`: passed, all packages.
 - `GOOS=linux GOARCH=amd64 go build ./...`: passed.
 - `GOOS=linux GOARCH=arm64 go build ./...`: passed.
 - `GOOS=windows GOARCH=amd64 go build ./...`: passed.
-- In `web/`, `npm ci`: passed, 70 packages installed, zero audit findings.
-  `node_modules` was initially missing.
-- In `web/`, `npm run typecheck`: passed.
-- In `web/`, `npm test`: passed, 29 tests.
-- In `web/`, `npm run build`: passed; existing bundle-size warning remains.
-- In `web/`, `E2E_PORT=4192 npx playwright test`: passed, 56 tests.
-  Existing ResizeObserver and color-environment warnings remain.
-- `git diff --check`: passed.
+- In web/: `npm run typecheck`, `npm test` (30 passed), and `npm run build` passed.
+- In web/: `E2E_PORT=4192 npx playwright test`: 61 passed.
 
-The `GOOS`/`GOARCH` and `E2E_PORT` values above were set with PowerShell's
-`$env:` syntax in the respective command process.
+Variables above used PowerShell's `$env:` syntax in their command process.
+`npm ci` was run when node_modules was initially missing (70 packages, zero
+audit findings); it was not needed again after resuming. Existing bundle-size,
+ResizeObserver, and color-environment warnings remain; they did not fail checks.
 
-## Shortcuts, unverified behavior, and side effects
+New Go tests cover both models forms, nested/empty/missing/non-array/null
+responses, rejected array traversal, invalid items/configuration, status type
+and runtime, embedded manifests loading, disabled startup registration, and
+missing/older/equal/newer/git-source/unknown-version copy rules. Existing tests
+exercise fake Windows engine processes, not real LM Studio or Strata.
+Five new e2e tests cover remote status updates and unavailable/unwired states,
+source-machine creation, confirmation counts/cancel/accept, unused engines,
+other fields, and resets to the same effective model default.
 
-- No implementation shortcuts were taken; the required work is blocked rather
-  than delivered with substitute behavior. No dependency or parser was added.
-- Linux runtime remains unverified because no Linux machine is available. Both
-  Linux cross-builds pass; absence of Linux hardware is not the blocking reason.
-- No real engine was enabled, no model was loaded or switched, and no remote
-  streamed completion or tunnel request was tested. The requested second-machine
-  manual scenario was not attempted after the contract blocker was established.
-- LM Studio CLI `lms.exe` version 1.3.3.0 is installed. `lms ls --help` and
-  `lms ls --llm --json` were run to inspect the real response. The latter
-  printed `Waking up LM Studio service...` before returning model records with
-  `modelKey` and `path`. This unexpectedly awakened LM Studio outside the
-  worktree and was a deviation from the no-services constraint. No explicit
-  service-start command was issued. The service was not stopped afterward,
-  because its prior state and other users could not safely be inferred.
-- No `agenttree install`, default-port 7717 daemon, push, merge, rebase, branch
-  switch, or explicit global configuration/service command was run. Filesystem
-  writes performed by this task were confined to this worktree; the LM Studio
-  CLI's own service-related writes were not inspected.
+Read-only `lms server start --help` and `lms load --help` confirmed bind, port,
+context, and identifier flags; these were help queries, not start/load actions.
+Strata mappings were inspected in upstream [launch CLI](https://github.com/Niko1221/Strata/blob/main/strata_cli/launch/cmd.py),
+[telemetry client](https://github.com/Niko1221/Strata/blob/main/strata_cli/client.py),
+and [server](https://github.com/Niko1221/Strata/blob/main/serve/server.py).
+Strata is not installed here; source inspection is not runtime verification.
+
+## Every shortcut and follow-up
+
+- LM Studio publishes template model/ready rows; starting/loading/error remain
+  the node runtime status. Live per-model state/speed/queue requires selecting
+  model-array entries and possibly completion statistics. That needs separate
+  status-contract approval; no schema extension was made here.
+- Strata's selection and llm.model value are the saved preset name. The status
+  row shows its actual API model ID. Current upstream inference code accepts
+  other requested model names; installed-release compatibility is unverified.
+  Response-derived offer values need separate support; no helper script was added.
+- Bundled version comparison supports numeric major.minor.patch only. Custom
+  or prerelease versions are preserved with a warning. Extend comparison when
+  a bundled prerelease ships. Equal-version local edits are preserved; older
+  non-git copies are replaced as requested.
+- Confirmation uses the browser's native dialog and the nodes known to the
+  canvas. It is not a server-side model lease or a lock against other clients.
+- Existing process behavior remains: fixed ports allow one instance of each
+  engine per machine; healthy existing servers are adopted, not owned/stopped.
+  Adopting an existing Strata server does not apply a different preset/context
+  because this manifest has no separate load command. Check its actual model
+  in the rows. LM Studio loads the new model without unloading other models,
+  so switching can retain memory. Task 06 lifecycle behavior was not changed.
+- Strata needs saved presets and a CLI/server supporting JSON preset listing
+  and `/v1/telemetry`; older versions have no fallback. Presets may require
+  missing engine/model downloads. API keys are disabled only for the loopback
+  launch. An adopted protected server cannot use the existing unauthenticated
+  process polling.
+
+## Unverified behavior and operational boundaries
+
+- Linux runtime remains unverified because no Linux machine is available.
+  Both Linux cross-builds pass; this was not treated as a failed spike.
+- The manual on/pick-model/ready/second-machine tunnelled streamed completion
+  scenario was not run: the owner prohibits starting/stopping/loading models
+  in the user's LM Studio. Its server/models were left untouched during the
+  resumed implementation. Real Strata startup, switching, telemetry, GPU
+  behavior, and streaming remain unverified. Cross-machine browser tests use
+  controlled events; process tests use the fake engine.
+- During the earlier blocked run, `lms ls --llm --json` unexpectedly printed
+  `Waking up LM Studio service...`. This previously reported side effect is
+  retained here; no attempt was made to stop that service.
+- During the resumed implementation there was no agenttree install, daemon on
+  port 7717, push, rebase, branch switch, additional merge, global config edit,
+  or service-control action. Source changes stayed in this worktree.
 
 ## Commits
 
-- `docs: report task 08 process manifest blocker` (this report).
+- `807cb20 docs: report task 08 process manifest blocker` (earlier, superseded).
+- `bb6c63e chore: merge approved process models contract from main` (the single
+  authorized merge, including upstream `649d91d`).
+- `19e0afa feat(plugin): select nested model lists from command output`.
+- `aff2569 feat: ship engine plugins and remote status views`.
+- `docs: report task 08 implementation and verification` (this report).
