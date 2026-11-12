@@ -30,7 +30,7 @@ func TestShippedAgentConfigurations(t *testing.T) {
 			p := rt.(*ptyRuntime)
 			r := resolve.Request{Node: graph.Node{Fields: map[string]any{"model": "default"}}, Type: node.Type, Inputs: map[string][]resolve.Input{
 				"workspace": {{Offer: marshal(map[string]string{"machine": "A", "path": dir})}},
-				"llm":       {{Offer: marshal(map[string]string{"apiBase": "http://127.0.0.1:12345/t/model/v1", "model": `model"quoted\name`})}},
+				"llm":       {{Offer: marshal(map[string]string{"apiBase": "http://127.0.0.1:12345/t/model/v1", "apiRoot": "http://127.0.0.1:12345/t/root", "model": `model"quoted\name`})}},
 			}}
 			spec, err := p.spec(r)
 			if err != nil || len(spec.Env) != 0 || len(spec.Command) != 1 {
@@ -47,7 +47,7 @@ func TestShippedAgentConfigurations(t *testing.T) {
 				env[key] = value
 			}
 			if name == "claude-code" {
-				if len(env) != 3 || env["ANTHROPIC_MODEL"] != r.Node.Fields["model"] || env["ANTHROPIC_AUTH_TOKEN"] != "local" || env["ANTHROPIC_BASE_URL"] != "http://127.0.0.1:12345/t/model/v1" {
+				if len(env) != 3 || env["ANTHROPIC_MODEL"] != r.Node.Fields["model"] || env["ANTHROPIC_AUTH_TOKEN"] != "local" || env["ANTHROPIC_BASE_URL"] != "http://127.0.0.1:12345/t/root" {
 					t.Fatal(env)
 				}
 			} else {

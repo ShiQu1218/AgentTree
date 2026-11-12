@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -322,8 +323,8 @@ func TestPTYVariantsAndModels(t *testing.T) {
 	}
 	p := runtime.(*ptyRuntime)
 	r := resolve.Request{Node: graph.Node{ID: "agent", Fields: map[string]any{"model": "default"}}, Type: typ, Inputs: map[string][]resolve.Input{"llm": {
-		{Offer: marshal(map[string]string{"model": "first", "apiBase": "http://127.0.0.1:1111"})},
-		{Offer: marshal(map[string]string{"model": "second", "apiBase": "http://127.0.0.1:2222"})},
+		{Offer: marshal(map[string]string{"model": "first", "apiBase": "http://127.0.0.1:1111", "apiRoot": "http://127.0.0.1:1111"})},
+		{Offer: marshal(map[string]string{"model": "second", "apiBase": "http://127.0.0.1:2222", "apiRoot": "http://127.0.0.1:2222"})},
 		{Offer: nil},
 		{Offer: marshal(map[string]string{"model": "first"})},
 	}}}
@@ -350,5 +351,42 @@ func TestPTYVariantsAndModels(t *testing.T) {
 	r.Inputs["llm"] = nil
 	if _, err = p.spec(r); err == nil {
 		t.Fatal("silently used agent default after model wire removal")
+	}
+}
+
+func TestHostReloadRetiresPTYWhenKindChanges(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	manager := session.New(ctx)
+	defer manager.Shutdown()
+	registry := resolve.NewRegistry()
+	factory := NewPTYs(manager, nil, "A")
+	dir := t.TempDir()
+	host := NewHost(registry, dir, map[string]Kind{"pty": factory})
+	defer host.Close()
+	command, _ := json.Marshal(os.Args[0])
+	writePlugin(t, dir, "agent", fmt.Sprintf("name: agent\nnodes:\n  - type: agent.node\n    title: Agent\n    pty:\n      command: %s\n      args: ['-test.run=^TestFakeAgent$']\n      env: {AGENTTREE_FAKE_AGENT: '1'}\n", command))
+	if err := host.Reload("agent"); err != nil {
+		t.Fatal(err)
+	}
+	p := factory.runtimes[filepath.Join(dir, "plugins", "agent")+"/agent.node"]
+	typ, _ := registry.Type("agent.node")
+	r := resolve.Request{Node: graph.Node{ID: "one", Type: typ.Name}, Type: typ}
+	if _, err := p.Resolve(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Call(ctx, r.Node, "start", nil); err != nil {
+		t.Fatal(err)
+	}
+	waitPTY(t, p, "one")
+	if info, ok := manager.Info("one"); !ok || !info.Running {
+		t.Fatal(info, ok)
+	}
+	writePlugin(t, dir, "agent", "name: agent\nnodes:\n  - type: agent.node\n    title: Replacement\n")
+	if err := host.Reload("agent"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := manager.Info("one"); ok {
+		t.Fatal("a replaced PTY kind retained its process")
 	}
 }

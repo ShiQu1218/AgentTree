@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/ShiQu1218/AgentTree/internal/graph"
 	"github.com/ShiQu1218/AgentTree/internal/plugin"
 	"github.com/ShiQu1218/AgentTree/internal/resolve"
+	"github.com/ShiQu1218/AgentTree/plugins"
 	"github.com/coder/websocket"
 )
 
@@ -25,6 +27,8 @@ func TestAgentNetworkHelper(t *testing.T) {
 	}
 	endpoint := os.Getenv("AGENTTREE_API_BASE")
 	fmt.Println("BASE:" + endpoint)
+	root := os.Getenv("ANTHROPIC_BASE_URL")
+	fmt.Println("ROOT:" + root)
 	res, err := http.Get(endpoint + "/models")
 	if err != nil {
 		fmt.Println("FAILED:" + err.Error())
@@ -35,6 +39,18 @@ func TestAgentNetworkHelper(t *testing.T) {
 	if err != nil || res.StatusCode != 200 {
 		os.Exit(2)
 	}
+	res, err = http.Post(root+"/v1/messages", "application/json", strings.NewReader(`{"model":"remote-model","messages":[]}`))
+	if err != nil {
+		fmt.Println("FAILED:" + err.Error())
+		os.Exit(3)
+	}
+	message, err := io.ReadAll(res.Body)
+	res.Body.Close()
+	if err != nil || res.StatusCode != 200 {
+		fmt.Printf("MESSAGE_FAILED:%d %s\n", res.StatusCode, message)
+		os.Exit(4)
+	}
+	fmt.Println("MESSAGE:" + string(message))
 	cwd, _ := os.Getwd()
 	fmt.Println("CWD:" + cwd)
 	fmt.Println("MODEL:" + string(raw))
@@ -51,30 +67,45 @@ func TestAgentNetworkHelper(t *testing.T) {
 }
 
 func TestAgentAcrossDaemons(t *testing.T) {
+	requests := make(chan string, 4)
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/models" {
+		requests <- r.Method + " " + r.URL.Path
+		switch {
+		case r.Method == "GET" && r.URL.Path == "/v1/models":
+			_, _ = io.WriteString(w, "remote-model")
+		case r.Method == "POST" && r.URL.Path == "/v1/messages":
+			_, _ = io.WriteString(w, "remote-message")
+		default:
+			t.Errorf("unexpected engine request: %s %s", r.Method, r.URL.Path)
 			http.NotFound(w, r)
-			return
 		}
-		_, _ = io.WriteString(w, "remote-model")
 	}))
 	defer model.Close()
 	testSetup = func(ctx context.Context, c Core) error {
 		typ := graph.Type{Name: "test.engine", Title: "Engine", Plugin: "test", Outputs: []graph.Port{{Name: "llm", Type: "llm"}}}
 		if err := c.Registry.Register(typ, resolve.RuntimeFunc(func(context.Context, resolve.Request) (resolve.Result, error) {
-			raw, _ := json.Marshal(map[string]any{"apiBase": map[string]string{"$tunnel": model.URL + "/v1"}, "model": "remote-model"})
+			raw, _ := json.Marshal(map[string]any{"apiBase": map[string]string{"$tunnel": model.URL + "/v1"}, "apiRoot": map[string]string{"$tunnel": model.URL}, "model": "remote-model"})
 			return resolve.Result{Outputs: map[string]json.RawMessage{"llm": raw}}, nil
 		})); err != nil {
 			return err
 		}
-		agent := graph.Type{Name: "test.agent", Title: "Agent", Plugin: "test", Face: "agent", Inputs: []graph.Port{{Name: "host", Type: "host"}, {Name: "llm", Type: "llm", Many: true}, {Name: "workspace", Type: "workspace"}}, Outputs: []graph.Port{{Name: "session", Type: "session"}}, Fields: []graph.Field{{Name: "model", Widget: "select", Default: "default", Options: map[string]string{"call": "models"}}}}
-		runtime, err := plugin.NewPTYs(c.Sessions, c.Engine, c.Self).Runtime(plugin.Manifest{}, plugin.NodeSpec{Type: agent, PTY: map[string]any{
-			"command": os.Args[0], "args": []any{"-test.run=^TestAgentNetworkHelper$"}, "dir": "{input.workspace.path}", "env": map[string]any{"AGENTTREE_NETWORK_AGENT": "1", "AGENTTREE_API_BASE": "{input.llm.apiBase}"},
-		}}, "")
+		// Exercise the shipped Claude manifest, replacing only the executable with a fake CLI.
+		if err := plugins.Install(c.DataDir); err != nil {
+			return err
+		}
+		manifest, err := plugin.Load(filepath.Join(c.DataDir, "plugins", "claude-code"))
 		if err != nil {
 			return err
 		}
-		return c.Registry.Register(agent, runtime)
+		agent := manifest.Nodes[0]
+		agent.PTY["command"] = os.Args[0]
+		agent.PTY["args"] = []string{"-test.run=^TestAgentNetworkHelper$"}
+		agent.PTY["env"] = map[string]string{"AGENTTREE_NETWORK_AGENT": "1", "AGENTTREE_API_BASE": "{input.llm.apiBase}"}
+		runtime, err := plugin.NewPTYs(c.Sessions, c.Engine, c.Self).Runtime(manifest, agent, "")
+		if err != nil {
+			return err
+		}
+		return c.Registry.Register(agent.Type, runtime)
 	}
 	defer func() { testSetup = nil }()
 	a, b, _, _ := pair(t)
@@ -85,7 +116,7 @@ func TestAgentAcrossDaemons(t *testing.T) {
 	body, _ := json.Marshal(map[string]any{"type": "workspace", "title": "Workspace", "fields": map[string]any{"path": dir}, "inputs": map[string]any{"host": []graph.Ref{{Machine: "nA", Node: "computer", Port: "host"}}}})
 	status, raw = a.do("POST", "/api/v1/local/nodes", string(body))
 	workspace := createdID(t, status, raw)
-	body, _ = json.Marshal(map[string]any{"type": "test.agent", "title": "Agent", "fields": map[string]any{"model": "remote-model"}, "inputs": map[string]any{
+	body, _ = json.Marshal(map[string]any{"type": "claude-code.agent", "title": "Agent", "fields": map[string]any{"model": "remote-model"}, "inputs": map[string]any{
 		"host": []graph.Ref{{Machine: "nA", Node: "computer", Port: "host"}}, "workspace": []graph.Ref{{Machine: "nA", Node: workspace, Port: "workspace"}}, "llm": []graph.Ref{{Machine: "nB", Node: engine, Port: "llm"}},
 	}})
 	status, raw = a.do("POST", "/api/v1/local/nodes", string(body))
@@ -134,15 +165,25 @@ func TestAgentAcrossDaemons(t *testing.T) {
 	}
 	defer conn.CloseNow()
 	var out strings.Builder
-	for !strings.Contains(out.String(), "MODEL:remote-model") {
+	for !strings.Contains(out.String(), "MODEL:remote-model") || !strings.Contains(out.String(), "MESSAGE:remote-message") {
 		_, data, err := conn.Read(ctx)
 		if err != nil {
 			t.Fatalf("terminal: %v %s", err, out.String())
 		}
 		out.Write(data)
 	}
-	if !strings.Contains(out.String(), "BASE:"+a.url+"/t/") || strings.Contains(out.String(), model.URL) || !strings.Contains(out.String(), "CWD:"+dir) {
+	if !strings.Contains(out.String(), "ROOT:"+a.url+"/t/") || !strings.Contains(out.String(), "BASE:"+a.url+"/t/") || strings.Contains(out.String(), model.URL) || !strings.Contains(out.String(), "CWD:"+dir) {
 		t.Fatal(out.String())
+	}
+	for _, want := range []string{"GET /v1/models", "POST /v1/messages"} {
+		select {
+		case got := <-requests:
+			if got != want {
+				t.Fatalf("engine request: got %q, want %q", got, want)
+			}
+		case <-ctx.Done():
+			t.Fatal("engine request missing")
+		}
 	}
 	if err := conn.Write(ctx, websocket.MessageBinary, []byte("hello\r\n")); err != nil {
 		t.Fatal(err)

@@ -135,6 +135,9 @@ func (h *Host) reload(name string) error {
 	if processes, ok := h.kinds["process"].(*Processes); ok {
 		processes.retain(dir, runtimes)
 	}
+	if ptys, ok := h.kinds["pty"].(*PTYs); ok {
+		ptys.retain(dir, runtimes)
+	}
 	h.plugins[name] = info
 	return nil
 }

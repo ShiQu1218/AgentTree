@@ -50,7 +50,7 @@ func processFixture(t *testing.T, binary string) (*Processes, *processRuntime, r
 		"health": base + "/v1/models",
 		"models": fmt.Sprintf(`"%s" ls`, binary),
 		"load":   fmt.Sprintf(`"%s" load "%s" {field.model}`, binary, loadFile),
-		"offer":  map[string]any{"llm": map[string]any{"apiBase": map[string]any{"$tunnel": base + "/v1"}, "model": "{field.model}"}},
+		"offer":  map[string]any{"llm": map[string]any{"apiBase": map[string]any{"$tunnel": base + "/v1"}, "apiRoot": map[string]any{"$tunnel": base}, "model": "{field.model}"}},
 		"status": map[string]any{"url": base + "/v1/models", "rows": map[string]any{"Speed": "speed"}},
 	}
 	ctx, cancel := context.WithCancel(context.Background())

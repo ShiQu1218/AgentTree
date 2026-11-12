@@ -17,6 +17,10 @@ var placeholder = regexp.MustCompile(`\{([^{}]+)\}`)
 // ValidatePlaceholders checks field names and input ports at manifest load time.
 // Input offer keys have no declared schema; they are checked during expansion.
 func ValidatePlaceholders(value string, typ graph.Type) error {
+	if json.Valid([]byte(value)) && (strings.HasPrefix(value, "{") || strings.HasPrefix(value, "[")) {
+		_, err := transformJSON(value, func(v string) (string, error) { return v, ValidatePlaceholders(v, typ) })
+		return err
+	}
 	for _, match := range placeholder.FindAllStringSubmatch(value, -1) {
 		parts := strings.Split(match[1], ".")
 		valid := false
@@ -85,6 +89,27 @@ func SplitCommand(command string) ([]string, error) {
 
 // ExpandPlaceholders substitutes values once; inserted text is never parsed.
 func ExpandPlaceholders(value string, r resolve.Request) (string, error) {
+	result, _, err := expandPlaceholders(value, r, false)
+	return result, err
+}
+
+// ExpandOptionalPlaceholders uses the same parser, treating missing or empty values
+// as an omitted PTY argument/env entry. Non-scalars and NUL remain errors.
+func ExpandOptionalPlaceholders(value string, r resolve.Request) (string, bool, error) {
+	if json.Valid([]byte(value)) && (strings.HasPrefix(value, "{") || strings.HasPrefix(value, "[")) {
+		empty := false
+		result, err := transformJSON(value, func(v string) (string, error) {
+			expanded, missing, err := expandPlaceholders(v, r, true)
+			empty = empty || missing
+			return expanded, err
+		})
+		return result, empty, err
+	}
+	return expandPlaceholders(value, r, true)
+}
+
+func expandPlaceholders(value string, r resolve.Request, optional bool) (string, bool, error) {
+	empty := false
 	var expansionErr error
 	result := placeholder.ReplaceAllStringFunc(value, func(token string) string {
 		parts := strings.Split(token[1:len(token)-1], ".")
@@ -124,22 +149,28 @@ func ExpandPlaceholders(value string, r resolve.Request) (string, error) {
 				}
 			}
 		}
-		if !found {
-			expansionErr = fmt.Errorf("no value for placeholder %s", token)
+		if !found || (optional && v == nil) {
+			if optional {
+				empty = true
+			} else {
+				expansionErr = fmt.Errorf("no value for placeholder %s", token)
+			}
 			return ""
 		}
 		switch v.(type) {
 		case string, bool, float64, int:
-			return fmt.Sprint(v)
+			result := fmt.Sprint(v)
+			empty = empty || result == ""
+			return result
 		default:
 			expansionErr = fmt.Errorf("placeholder %s needs a scalar value", token)
 			return ""
 		}
 	})
 	if strings.ContainsRune(result, 0) {
-		return "", fmt.Errorf("expanded value contains NUL")
+		return "", empty, fmt.Errorf("expanded value contains NUL")
 	}
-	return result, expansionErr
+	return result, empty, expansionErr
 }
 
 // ExpandCommand operates on already split arguments, never a shell command.
@@ -153,4 +184,50 @@ func ExpandCommand(command []string, r resolve.Request) ([]string, error) {
 		args[i] = value
 	}
 	return args, nil
+}
+
+// Parse JSON before expanding strings and keys so offer values cannot inject configuration.
+func transformJSON(value string, replace func(string) (string, error)) (string, error) {
+	var decoded any
+	dec := json.NewDecoder(strings.NewReader(value))
+	dec.UseNumber()
+	if err := dec.Decode(&decoded); err != nil {
+		return "", err
+	}
+	var walk func(any) (any, error)
+	walk = func(v any) (any, error) {
+		switch v := v.(type) {
+		case string:
+			return replace(v)
+		case map[string]any:
+			result := map[string]any{}
+			for key, child := range v {
+				name, err := replace(key)
+				if err != nil {
+					return nil, err
+				}
+				out, err := walk(child)
+				if err != nil {
+					return nil, err
+				}
+				result[name] = out
+			}
+			return result, nil
+		case []any:
+			for i, child := range v {
+				out, err := walk(child)
+				if err != nil {
+					return nil, err
+				}
+				v[i] = out
+			}
+		}
+		return v, nil
+	}
+	out, err := walk(decoded)
+	if err != nil {
+		return "", err
+	}
+	raw, err := json.Marshal(out)
+	return string(raw), err
 }

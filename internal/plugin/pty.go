@@ -115,7 +115,7 @@ func validatePTY(b ptyBlock, t graph.Type, depth int) error {
 		}
 	}
 	for _, v := range values {
-		if err := ValidateTemplate(v, t); err != nil {
+		if err := ValidatePlaceholders(v, t); err != nil {
 			return err
 		}
 	}
@@ -173,7 +173,10 @@ func (p *ptyRuntime) spec(r resolve.Request) (session.Spec, error) {
 	}
 	sort.Strings(keys)
 	for _, key := range keys {
-		value, missing := ExpandTemplate(key, r)
+		value, missing, err := ExpandOptionalPlaceholders(key, r)
+		if err != nil {
+			return session.Spec{}, err
+		}
 		if missing || value == "" {
 			continue
 		}
@@ -191,18 +194,27 @@ func (p *ptyRuntime) spec(r resolve.Request) (session.Spec, error) {
 			env[key] = value
 		}
 	}
-	command, missing := ExpandTemplate(b.Command, r)
+	command, missing, err := ExpandOptionalPlaceholders(b.Command, r)
+	if err != nil {
+		return session.Spec{}, err
+	}
 	if missing || command == "" {
 		return session.Spec{}, errors.New("Agent command is empty.")
 	}
 	s := session.Spec{Command: []string{command}, Cols: 80, Rows: 25}
 	for _, arg := range b.Args {
-		value, missing := ExpandTemplate(arg, r)
+		value, missing, err := ExpandOptionalPlaceholders(arg, r)
+		if err != nil {
+			return session.Spec{}, err
+		}
 		if !missing {
 			s.Command = append(s.Command, value)
 		}
 	}
-	s.Dir, missing = ExpandTemplate(b.Dir, r)
+	s.Dir, missing, err = ExpandOptionalPlaceholders(b.Dir, r)
+	if err != nil {
+		return session.Spec{}, err
+	}
 	if missing {
 		return session.Spec{}, errors.New("Choose an available workspace folder.")
 	}
@@ -221,7 +233,10 @@ func (p *ptyRuntime) spec(r resolve.Request) (session.Spec, error) {
 	}
 	sort.Strings(keys)
 	for _, key := range keys {
-		value, missing := ExpandTemplate(env[key], r)
+		value, missing, err := ExpandOptionalPlaceholders(env[key], r)
+		if err != nil {
+			return session.Spec{}, err
+		}
 		if !missing {
 			s.Env = append(s.Env, key+"="+value)
 		}
@@ -439,6 +454,28 @@ func (p *ptyRuntime) watchExit(id string) {
 		if !info.Running {
 			p.owner.engine.Refresh(id)
 			return
+		}
+	}
+}
+
+// Match the process provider: retire a changed kind only after the host accepts the replacement.
+func (k *PTYs) retain(dir string, keep []resolve.Runtime) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	for key, p := range k.runtimes {
+		if !strings.HasPrefix(key, dir+"/") {
+			continue
+		}
+		retained := false
+		for _, candidate := range keep {
+			if candidate == p {
+				retained = true
+				break
+			}
+		}
+		if !retained {
+			p.close()
+			delete(k.runtimes, key)
 		}
 	}
 }

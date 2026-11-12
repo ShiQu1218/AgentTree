@@ -1,5 +1,5 @@
 name: claude-code
-version: 1.0.0
+version: 1.0.1
 install: Install Claude Code from https://code.claude.com/docs/en/setup
 nodes:
   - type: claude-code.agent
@@ -18,6 +18,6 @@ nodes:
       when:
         "{input.llm.model}":
           env:
-            ANTHROPIC_BASE_URL: "{input.llm.apiBase}"
+            ANTHROPIC_BASE_URL: "{input.llm.apiRoot}"
             ANTHROPIC_AUTH_TOKEN: local
             ANTHROPIC_MODEL: "{input.llm.model}"

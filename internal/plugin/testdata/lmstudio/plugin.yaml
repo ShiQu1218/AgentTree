@@ -19,4 +19,4 @@ nodes:
       models: lms ls --json
       load: lms load {field.model} --context-length {field.context} -y
       offer:
-        llm: {apiBase: {$tunnel: "http://127.0.0.1:1234/v1"}, model: "{field.model}"}
+        llm: {apiRoot: {$tunnel: "http://127.0.0.1:1234"}, apiBase: {$tunnel: "http://127.0.0.1:1234/v1"}, model: "{field.model}"}
