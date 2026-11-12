@@ -322,9 +322,36 @@ func (m *Manager) Removed(machine string, n graph.Node) error {
 	return nil
 }
 
-// Observe only authoritative snapshots and node updates; offline cached graphs never revoke grants.
+// Observe revokes unknown peers and invalid wires; offline cached graphs never revoke grants.
 func (m *Manager) Observe(e event.Event, machines map[string]map[string]graph.Node) error {
-	if e.Type == "snapshot" {
+	if e.Type == "machines" {
+		var peers []struct {
+			ID string `json:"id"`
+		}
+		if json.Unmarshal(e.Data, &peers) != nil {
+			return nil
+		}
+		known := map[string]bool{m.self: true}
+		for _, p := range peers {
+			known[p.ID] = true
+		}
+		for id := range machines {
+			if !known[id] {
+				delete(machines, id)
+			}
+		}
+		m.mu.Lock()
+		grants := append([]grant{}, m.grants...)
+		m.mu.Unlock()
+		for _, g := range grants {
+			if !known[g.Consumer.Machine] {
+				if err := m.Revoke(g.Token); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	} else if e.Type == "snapshot" {
 		var s struct {
 			Nodes []graph.Node `json:"nodes"`
 			Stale bool         `json:"stale"`

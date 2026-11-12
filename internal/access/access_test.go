@@ -200,6 +200,45 @@ func TestGrantsPersistenceAndSweep(t *testing.T) {
 	}
 }
 
+func TestObserveRevokesUnknownConsumers(t *testing.T) {
+	dir := t.TempDir()
+	m, err := New(dir, "self")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, machine := range []string{"self", "offline", "unknown"} {
+		if _, err := m.Grant(ConsumerRef{Machine: machine, Node: "agent"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m, err = New(dir, "self")
+	if err != nil {
+		t.Fatal(err)
+	}
+	machines := map[string]map[string]graph.Node{}
+	if err := m.Observe(event.New("machines", []map[string]string{{"id": "offline", "state": "offline"}}), machines); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.grants) != 2 {
+		t.Fatalf("kept grants: %+v", m.grants)
+	}
+	for _, g := range m.grants {
+		if g.Consumer.Machine == "unknown" {
+			t.Fatal("unknown consumer retained")
+		}
+	}
+	m, err = New(dir, "self")
+	if err != nil || len(m.grants) != 2 {
+		t.Fatal("cleanup not persisted", err)
+	}
+	if err := m.Observe(event.New("machines", []map[string]string{}), machines); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.grants) != 1 || m.grants[0].Consumer.Machine != "self" {
+		t.Fatal("removed peer retained or local grant revoked")
+	}
+}
+
 func TestAccessCommandHelper(t *testing.T) {
 	for _, arg := range os.Args {
 		switch arg {

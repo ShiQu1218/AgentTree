@@ -126,6 +126,31 @@ func fakeWith(peers ...tailnet.Machine) *tailnet.Fake {
 	return f
 }
 
+func TestCallerMachineUsesPeerAddress(t *testing.T) {
+	w := newWorld(t)
+	w.peer("n2", server.Protocol)
+	fake := fakeWith(machine("n2", 7))
+	m := w.start(fake, "")
+	eventually(t, "peer online", func() bool { return state(m, "n2") == "online" })
+	for _, tc := range []struct{ addr, want string }{
+		{"100.64.0.2:1234", "n2"},
+		{"100.64.0.3:1234", ""},
+		{"127.0.0.1:1234", ""},
+		{"100.64.0.2", ""},
+	} {
+		if got := m.CallerMachine(tc.addr); got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.addr, got, tc.want)
+		}
+	}
+	// A same-user device inheriting a known peer's IP must not inherit its grants.
+	replacement := machine("n3", 7)
+	replacement.IP = "100.64.0.2"
+	fake.Set(tailnet.Status{Self: selfMachine, Peers: []tailnet.Machine{replacement}}, nil)
+	if got := m.CallerMachine("100.64.0.2:1234"); got != "" {
+		t.Fatalf("stale address mapped to %q", got)
+	}
+}
+
 func eventually(t *testing.T, what string, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)

@@ -8,6 +8,7 @@ import (
 
 	"github.com/ShiQu1218/AgentTree/internal/access"
 	"github.com/ShiQu1218/AgentTree/internal/auth"
+	"github.com/ShiQu1218/AgentTree/internal/tailnet"
 )
 
 func TestMCPCapabilityAuthentication(t *testing.T) {
@@ -31,6 +32,8 @@ func TestMCPCapabilityAuthentication(t *testing.T) {
 		{path: "/api/v1/local/mcp", status: 404},
 		{path: "/api/v1/local/mcp/", status: 404},
 		{path: "/api/v1/local/mcp/wrong", status: 404},
+		{path: "/api/v1/local/mcp/.", status: 404},
+		{path: "/api/v1/local/mcp/..", status: 404},
 		{path: "/api/v1/local/info", status: 401},
 		{path: "/api/v1/local/access/settings", status: 401},
 		{path: "/api/v1/local/access/grants", status: 401},
@@ -50,6 +53,37 @@ func TestMCPCapabilityAuthentication(t *testing.T) {
 		h.ServeHTTP(w, r)
 		if w.Code != tc.status {
 			t.Errorf("%+v: %d %s", tc, w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestGrantBindsConsumerToCaller(t *testing.T) {
+	for _, mode := range []auth.Mode{auth.Loopback, auth.Tailnet} {
+		m, err := access.New(t.TempDir(), self)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := auth.Middleware(auth.Config{Mode: mode, Token: "secret", Hosts: func() []string { return []string{"local.test"} }, Source: &tailnet.Fake{Users: map[string]int64{"100.64.0.2": 7}}, SelfUser: func() int64 { return 7 }})(New(Options{Access: m, Info: func() Info { return Info{ID: self} }, PeerMachine: func(addr string) string {
+			if addr == "100.64.0.2:1234" {
+				return "peer"
+			}
+			return ""
+		}}))
+		for _, consumer := range []string{self, "peer", "unknown"} {
+			for _, path := range []string{"/api/v1/local/access/grants", "/api/v1/m/" + self + "/access/grants"} {
+				r := httptest.NewRequest("POST", "http://local.test"+path, strings.NewReader(`{"consumer":{"machine":"`+consumer+`","node":"agent"}}`))
+				r.RemoteAddr = "100.64.0.2:1234"
+				r.Header.Set("Authorization", "Bearer secret")
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, r)
+				want := 403
+				if mode == auth.Loopback && consumer == self || mode == auth.Tailnet && consumer == "peer" {
+					want = 200
+				}
+				if w.Code != want {
+					t.Fatalf("mode=%v consumer=%s path=%s: %d %s", mode, consumer, path, w.Code, w.Body.String())
+				}
+			}
 		}
 	}
 }

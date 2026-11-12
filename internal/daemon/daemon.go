@@ -48,6 +48,7 @@ type Options struct {
 	Port         int            // default 7717
 	LoopbackAddr string         // default "127.0.0.1:<Port>"
 	Source       tailnet.Source // required
+	PeerClient   *http.Client   // optional transport for peer connections
 	Web          fs.FS
 	Version      string
 	Retry        time.Duration // how often Tailscale is asked; default 5s
@@ -188,7 +189,7 @@ func Run(ctx context.Context, o Options) error {
 	if err != nil {
 		return err
 	}
-	peers := mesh.New(mesh.Config{Source: d.source, Port: o.Port, Protocol: server.Protocol, CacheDir: o.DataDir, Poll: o.Poll, Idle: o.Idle})
+	peers := mesh.New(mesh.Config{Source: d.source, Port: o.Port, Protocol: server.Protocol, CacheDir: o.DataDir, Poll: o.Poll, Idle: o.Idle, Client: o.PeerClient})
 	tunnels := tunnel.New(d.id.Machine, st, "http://127.0.0.1:"+d.loopPort, peers.Forward)
 	accessTools, err := access.New(o.DataDir, d.id.Machine)
 	if err != nil {
@@ -230,6 +231,7 @@ func Run(ctx context.Context, o Options) error {
 		Info:            d.info,
 		Metrics:         metrics.NewBroker(metrics.Collect, metricsInterval),
 		Peers:           peers,
+		PeerMachine:     peers.CallerMachine,
 		Web:             o.Web,
 		Ping:            o.Ping,
 		Plugins:         o.Plugins,

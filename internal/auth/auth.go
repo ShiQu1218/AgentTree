@@ -85,7 +85,7 @@ func Middleware(c Config) func(http.Handler) http.Handler {
 				}
 				// MCP grants are capabilities checked by the MCP handler, never canvas credentials.
 				grant, mcpGrant := strings.CutPrefix(r.URL.Path, "/api/v1/local/mcp/")
-				mcpGrant = mcpGrant && !strings.Contains(grant, "/")
+				mcpGrant = mcpGrant && len(grant) == 64 && strings.Trim(grant, "0123456789abcdef") == ""
 				if mcpGrant && !CheckOrigin(w, r) {
 					return
 				}
