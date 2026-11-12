@@ -26,4 +26,4 @@ nodes:
           Queue: work.queued
       # shortcut: the selected value is a launch preset; resolve its API model ID when offers support response-derived values.
       offer:
-        llm: {apiBase: {$tunnel: "http://127.0.0.1:8080/v1"}, model: "{field.model}"}
+        llm: {apiBase: {$tunnel: "http://127.0.0.1:8080/v1"}, apiRoot: {$tunnel: "http://127.0.0.1:8080"}, model: "{field.model}"}

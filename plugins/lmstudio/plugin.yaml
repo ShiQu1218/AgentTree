@@ -20,7 +20,7 @@ nodes:
       load: lms load {field.model} --identifier {field.model} --context-length {field.context} -y
       # shortcut: LM Studio's model metadata is an array; add live rows when the process schema can select a model.
       offer:
-        llm: {apiBase: {$tunnel: "http://127.0.0.1:1234/v1"}, model: "{field.model}"}
+        llm: {apiBase: {$tunnel: "http://127.0.0.1:1234/v1"}, apiRoot: {$tunnel: "http://127.0.0.1:1234"}, model: "{field.model}"}
         status:
           rows:
             - {label: Model, value: "{field.model}"}
