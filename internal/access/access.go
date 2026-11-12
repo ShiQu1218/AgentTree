@@ -23,8 +23,9 @@ import (
 )
 
 type Settings struct {
-	Mode    string   `json:"allowAccess"`
-	Folders []string `json:"folders"`
+	Mode                     string   `json:"allowAccess"`
+	Folders                  []string `json:"folders"`
+	AllowRemotePluginInstall bool     `json:"allowRemotePluginInstall"`
 }
 type ConsumerRef struct {
 	Machine string `json:"machine"`

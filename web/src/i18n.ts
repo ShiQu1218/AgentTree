@@ -1,5 +1,6 @@
 const en = {
   allowAccess: "Allow access",
+  allowRemotePluginInstall: "Allow remote plugin install",
   foldersOnly: "Folders only",
   off: "Off",
   allowedFolders: "Allowed folders (one absolute path per line)",
@@ -86,6 +87,7 @@ export type Text = typeof en;
 
 const zhTW: Text = {
   allowAccess: "允許存取",
+  allowRemotePluginInstall: "允許遠端安裝外掛",
   foldersOnly: "僅限資料夾",
   off: "關閉",
   allowedFolders: "允許的資料夾（每行一個絕對路徑）",

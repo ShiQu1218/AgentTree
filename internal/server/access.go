@@ -9,7 +9,7 @@ import (
 
 func (s *server) accessSettings(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPatch && (!auth.IsLoopback(r) || r.PathValue("machine") != "" && r.PathValue("machine") != s.o.Info().ID) {
-		auth.Error(w, 403, "local_only", "Change Allow access on this computer's loopback canvas.")
+		auth.Error(w, 403, "local_only", "Change access settings on this computer's loopback canvas.")
 		return
 	}
 	if s.o.Access == nil {

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ShiQu1218/AgentTree/internal/access"
 	"github.com/ShiQu1218/AgentTree/internal/auth"
 	"github.com/ShiQu1218/AgentTree/internal/session"
 	"github.com/ShiQu1218/AgentTree/internal/tailnet"
@@ -100,7 +101,7 @@ func TestSessionWebSocketSecurity(t *testing.T) {
 
 func TestSessionWebSocketRoundTripAndOriginBeforeForward(t *testing.T) {
 	m := wsManager(t)
-	f := newFixture(t, func(o *Options) { o.Sessions = m })
+	f := newFixture(t, func(o *Options) { o.Sessions = m; o.Access, _ = access.New(t.TempDir(), self) })
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(f.srv.URL, "http")+"/api/v1/m/"+self+"/sessions/abc/ws", &websocket.DialOptions{HTTPHeader: http.Header{"Origin": {f.srv.URL}}})
@@ -157,7 +158,7 @@ func TestSessionInvalidControl(t *testing.T) {
 	for _, msg := range []string{`{"type":"resize","cols":0,"rows":20}`, `{"type":"execute"}`, `bad`} {
 		t.Run(msg, func(t *testing.T) {
 			m := wsManager(t)
-			f := newFixture(t, func(o *Options) { o.Sessions = m })
+			f := newFixture(t, func(o *Options) { o.Sessions = m; o.Access, _ = access.New(t.TempDir(), self) })
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(f.srv.URL, "http")+"/api/v1/local/sessions/abc/ws", nil)
@@ -181,7 +182,7 @@ func TestSessionInvalidControl(t *testing.T) {
 
 func TestSessionExitAndReplay(t *testing.T) {
 	m := wsManager(t)
-	f := newFixture(t, func(o *Options) { o.Sessions = m })
+	f := newFixture(t, func(o *Options) { o.Sessions = m; o.Access, _ = access.New(t.TempDir(), self) })
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	url := "ws" + strings.TrimPrefix(f.srv.URL, "http") + "/api/v1/local/sessions/abc/ws"
