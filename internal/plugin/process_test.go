@@ -340,3 +340,64 @@ func TestProcessValidation(t *testing.T) {
 		t.Fatalf("redirect: %v", err)
 	}
 }
+
+func TestProcessModelsList(t *testing.T) {
+	binary := fakeEngine(t)
+	for _, tc := range []struct {
+		name, body, list, want, failure string
+	}{
+		{"string form", `["plain",{"id":"id"},{"name":"name"},{"path":"path"}]`, "", `["plain","id","name","path"]`, ""},
+		{"object form", `{"presets":[{"name":"Office"}]}`, "presets", `["Office"]`, ""},
+		{"nested", `{"result":{"presets":["one",{"id":"two"}]}}`, "result.presets", `["one","two"]`, ""},
+		{"empty", `{"presets":[]}`, "presets", `[]`, ""},
+		{"missing", `{"result":{}}`, "result.presets", "", "result.presets"},
+		{"non-array", `{"presets":{}}`, "presets", "", "JSON list"},
+		{"null", `{"presets":null}`, "presets", "", "JSON list"},
+		{"array traversal", `{"result":[{"presets":[]}]}`, "result.presets", "", "result.presets"},
+		{"bad item", `{"presets":[1]}`, "presets", "", "strings or objects"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, p, r, _, _, _, _ := processFixture(t, binary)
+			file := filepath.Join(t.TempDir(), "models.json")
+			if err := os.WriteFile(file, []byte(tc.body), 0600); err != nil {
+				t.Fatal(err)
+			}
+			command := fmt.Sprintf(`"%s" json "%s"`, binary, file)
+			var models any = command
+			if tc.list != "" {
+				models = map[string]any{"command": command, "list": tc.list}
+			}
+			spec, err := parseProcess(map[string]any{"start": "unused", "health": "http://127.0.0.1/", "models": models}, p.typ)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.spec = spec
+			r.Node.Fields["enabled"] = false
+			waitProcess(t, p, r, resolve.StateOK, "Off")
+			raw, err := p.Call(context.Background(), r.Node, "models", nil)
+			if tc.failure != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.failure) {
+					t.Fatalf("got %s, %v; want %s", raw, err, tc.failure)
+				}
+			} else if err != nil || string(raw) != tc.want {
+				t.Fatalf("got %s, %v; want %s", raw, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestProcessModelsValidation(t *testing.T) {
+	for _, models := range []any{
+		true, []any{"tool"}, map[string]any{},
+		map[string]any{"command": "tool"},
+		map[string]any{"command": "tool", "list": "a..b"},
+		map[string]any{"command": 123, "list": "presets"},
+		map[string]any{"command": "tool", "list": true},
+		map[string]any{"command": "tool", "list": "presets", "typo": "x"},
+		map[string]any{"command": "tool {field.missing}", "list": "presets"},
+	} {
+		if _, err := parseProcess(map[string]any{"start": "tool", "health": "http://127.0.0.1/", "models": models}, graph.Type{}); err == nil {
+			t.Fatalf("accepted invalid models: %#v", models)
+		}
+	}
+}

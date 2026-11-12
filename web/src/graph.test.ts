@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { GraphNode, Machine, ServerEvent } from "./api";
-import { empty, formatBytes, reduce, statusOffer, toFlow, type State } from "./graph";
+import { empty, formatBytes, modelUseCount, reduce, statusOffer, toFlow, type State } from "./graph";
 
 function machine(id: string, over: Partial<Machine> = {}): Machine {
   return { id, name: `host-${id}`, dnsName: `${id}.example.ts.net`, os: "linux", state: "online", self: false, version: "test", protocol: 1, ...over };
@@ -23,6 +23,21 @@ const twoMachines: ServerEvent[] = [
   { type: "snapshot", machine: "nA", data: { nodes: [computer()] } },
   { type: "snapshot", machine: "nB", data: { nodes: [computer(), load("nB")] } },
 ];
+
+test("model use counts only this engine's LLM wires across all machines", () => {
+  const source: GraphNode = { id: "engine", type: "test.engine", title: "Engine", fields: {}, inputs: {}, position: { x: 0, y: 0 } };
+  const target = (id: string, inputs: GraphNode["inputs"]): GraphNode => ({ ...source, id, inputs });
+  const wire = { machine: "nB", node: "engine", port: "model" };
+  const state = apply([
+    ...twoMachines,
+    { type: "snapshot", machine: "nB", data: { nodes: [source], types: [{ name: "test.engine", title: "Engine", inputs: [], outputs: [{ name: "model", type: "llm" }, { name: "status", type: "status" }], fields: [] }] } },
+    { type: "node", machine: "nA", data: { node: target("remote", { llm: [wire, { ...wire, machine: "other" }, { ...wire, node: "other" }, { ...wire, port: "status" }] }) } },
+    { type: "node", machine: "nB", data: { node: target("local", { llm: [wire] }) } },
+  ]);
+  expect(modelUseCount(state, "nB", "engine")).toBe(2);
+  expect(modelUseCount(state, "missing", "engine")).toBe(0);
+  expect(modelUseCount(state, "nB", "missing")).toBe(0);
+});
 
 test("screen view follows only a live, matching screen offer", () => {
   const view: GraphNode = { id: "view", type: "screen-view", title: "Screen", fields: {}, inputs: { screen: [{ machine: "nB", node: "computer", port: "screen" }] }, position: { x: 0, y: 0 } };

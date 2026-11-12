@@ -19,6 +19,9 @@ type providers struct {
 // here. A provider that fails stops the daemon from starting, so a provider
 // should log and carry on when only one of its node types is broken.
 func (p *providers) setup(ctx context.Context, c daemon.Core) error {
+	if err := plugins.Install(c.DataDir); err != nil {
+		log.Printf("plugin: %v", err)
+	}
 	p.backends = plugin.NewBackends(ctx, c.Engine)
 	p.backends.Sessions = c.Sessions
 	if err := plugins.Install(c.DataDir); err != nil {

@@ -13,7 +13,7 @@ import {
 } from "@xyflow/react";
 import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
 import { ApiError, localInfo, connect, createNode, deleteNode, patchNode, type NodeType, type Position, type Ref } from "./api";
-import { empty, inputPort, outputPort, reduce, toFlow, typesOf, type FlowEdge, type FlowNode } from "./graph";
+import { empty, inputPort, modelUseCount, outputPort, reduce, toFlow, typesOf, type FlowEdge, type FlowNode } from "./graph";
 import { text } from "./i18n";
 import { PluginControls } from "./Plugins";
 import { NodeView } from "./nodes/NodeView";
@@ -92,7 +92,18 @@ function Graph() {
   const actions = useMemo<Actions>(
     () => ({
       rename: (machine, node, title) => patch(machine, node, { title }),
-      setField: (machine, node, name, value) => patch(machine, node, { fields: { [name]: value } }),
+      setField: (machine, node, name, value) => {
+        if (name === "model") {
+          const current = state.nodes[machine]?.[node];
+          const fallback = current && typesOf(state, machine)[current.type]?.fields?.find((f) => f.name === name)?.default;
+          const users = modelUseCount(state, machine, node);
+          if (users && (current?.fields[name] ?? fallback) !== (value ?? fallback) && !window.confirm(text.confirmModelChange.replace("{count}", String(users)))) {
+            bumpResync();
+            return;
+          }
+        }
+        patch(machine, node, { fields: { [name]: value } });
+      },
       addFromOutput: (from, screen) => {
         const source = nodes.find((n) => n.data.machine.id === from.machine && n.data.node.id === from.node);
         const port = outputPort(source?.data.type, from.port);

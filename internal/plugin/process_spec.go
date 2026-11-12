@@ -12,14 +12,15 @@ import (
 )
 
 type processSpec struct {
-	Start    string         `yaml:"start"`
-	Stop     string         `yaml:"stop"`
-	Health   string         `yaml:"health"`
-	Models   string         `yaml:"models"`
-	Load     string         `yaml:"load"`
-	Status   *processStatus `yaml:"status"`
-	Offer    map[string]any `yaml:"offer"`
-	commands map[string][]string
+	Start     string         `yaml:"start"`
+	Stop      string         `yaml:"stop"`
+	Health    string         `yaml:"health"`
+	Models    any            `yaml:"models"`
+	Load      string         `yaml:"load"`
+	Status    *processStatus `yaml:"status"`
+	Offer     map[string]any `yaml:"offer"`
+	commands  map[string][]string
+	modelList string
 }
 
 type processStatus struct {
@@ -42,13 +43,37 @@ func parseProcess(raw map[string]any, typ graph.Type) (processSpec, error) {
 	if spec.Start == "" || spec.Health == "" {
 		return spec, fmt.Errorf("process.start and process.health are required")
 	}
+	modelsCommand := ""
+	switch models := spec.Models.(type) {
+	case nil:
+	case string:
+		modelsCommand = models
+	case map[string]any:
+		for key := range models {
+			if key != "command" && key != "list" {
+				return spec, fmt.Errorf("process.models: unknown key %q", key)
+			}
+		}
+		modelsCommand, _ = models["command"].(string)
+		spec.modelList, _ = models["list"].(string)
+		if strings.TrimSpace(modelsCommand) == "" || spec.modelList == "" {
+			return spec, fmt.Errorf("process.models requires nonempty command and list strings")
+		}
+		for _, key := range strings.Split(spec.modelList, ".") {
+			if key == "" {
+				return spec, fmt.Errorf("process.models.list must be a dotted key path without empty keys")
+			}
+		}
+	default:
+		return spec, fmt.Errorf("process.models must be a command string or an object with command and list")
+	}
 	for _, f := range typ.Fields {
 		if f.Name == "enabled" && f.Widget != graph.WidgetToggle {
 			return spec, fmt.Errorf("process field enabled must be a toggle")
 		}
 	}
 	spec.commands = map[string][]string{}
-	for name, value := range map[string]string{"start": spec.Start, "stop": spec.Stop, "models": spec.Models, "load": spec.Load} {
+	for name, value := range map[string]string{"start": spec.Start, "stop": spec.Stop, "models": modelsCommand, "load": spec.Load} {
 		if value == "" {
 			continue
 		}

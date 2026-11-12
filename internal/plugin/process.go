@@ -497,9 +497,25 @@ func (p *processRuntime) Call(ctx context.Context, node graph.Node, name string,
 	if err != nil {
 		return nil, err
 	}
-	var models []any
-	if err = json.Unmarshal(raw, &models); err != nil || models == nil {
+	var value any
+	if err = json.Unmarshal(raw, &value); err != nil {
 		return nil, errors.New("Models command must return a JSON list")
+	}
+	if p.spec.modelList != "" {
+		for _, key := range strings.Split(p.spec.modelList, ".") {
+			object, _ := value.(map[string]any)
+			var ok bool
+			if value, ok = object[key]; !ok {
+				return nil, fmt.Errorf("Models response is missing list path %q", p.spec.modelList)
+			}
+		}
+	}
+	models, ok := value.([]any)
+	if !ok {
+		if p.spec.modelList == "" {
+			return nil, errors.New("Models command must return a JSON list")
+		}
+		return nil, fmt.Errorf("Models command must return a JSON list (list path %q)", p.spec.modelList)
 	}
 	result := []string{}
 	for _, model := range models {
