@@ -22,6 +22,7 @@ export const BUILTIN_TYPES: Record<string, NodeType> = {
   load: { name: "load", title: "Load", face: "load", inputs: [{ name: "host", type: "host" }], outputs: [], fields: [] },
   "screen-view": { name: "screen-view", title: "Screen view", face: "screen", inputs: [{ name: "screen", type: "screen" }], outputs: [], fields: [] },
   terminal: { name: "terminal", title: "Terminal", face: "terminal", inputs: [{ name: "session", type: "session" }], outputs: [], fields: [] },
+  status: { name: "status", title: "Status view", face: "status", inputs: [{ name: "status", type: "status" }], outputs: [], fields: [] },
 };
 
 export function typesOf(state: State, machine: string): Record<string, NodeType> {
@@ -59,6 +60,7 @@ export interface NodeData extends Record<string, unknown> {
   state?: NodeState;
   screen?: { machine: string; supported: boolean };
   session?: unknown;
+  statusInput?: unknown;
 }
 
 export type FlowNode = Node<NodeData>;
@@ -67,6 +69,22 @@ export type FlowEdge = Edge<WireData>;
 /** Display fields read the node's own status offer, never its stored fields. */
 export function statusOffer(data: NodeData): unknown {
   return Object.values(data.state?.outputs ?? {}).find((offer) => offer.type === "status")?.value;
+}
+
+/** Count wires, including dependents stored on other or offline machines. */
+export function modelUseCount(state: State, machine: string, node: string): number {
+  const source = state.nodes[machine]?.[node];
+  const ports = source && typesOf(state, machine)[source.type]?.outputs?.filter((p) => p.type === "llm").map((p) => p.name);
+  if (!ports?.length) return 0;
+  let count = 0;
+  for (const nodes of Object.values(state.nodes)) {
+    for (const target of Object.values(nodes)) {
+      for (const refs of Object.values(target.inputs)) {
+        count += refs.filter((ref) => ref.machine === machine && ref.node === node && ports.includes(ref.port)).length;
+      }
+    }
+  }
+  return count;
 }
 
 const GIBIBYTE = 1024 ** 3;
@@ -194,6 +212,11 @@ export function toFlow(state: State): { nodes: FlowNode[]; edges: FlowEdge[] } {
       const data: NodeData = { machine, node, offline: !online, showDns: (isComputer || !!node.inputs.host?.length) && (nameCount.get(machine.name) ?? 0) > 1, type };
       if (online) {
         data.state = state.states[machine.id]?.[node.id];
+        if (type?.face === "status") {
+          const ref = node.inputs.status?.[0];
+          const offer = ref && state.machines[ref.machine]?.state === "online" ? state.states[ref.machine]?.[ref.node]?.outputs[ref.port] : undefined;
+          if (offer?.type === "status") data.statusInput = offer.value;
+        }
         if (node.type === "screen-view") {
           const ref = node.inputs.screen?.[0];
           const offer = ref && state.machines[ref.machine]?.state === "online" ? state.states[ref.machine]?.[ref.node]?.outputs[ref.port] : undefined;

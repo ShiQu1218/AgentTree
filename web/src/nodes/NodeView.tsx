@@ -9,6 +9,7 @@ import { ActionsContext, Title } from "./Title";
 import { NodeLog } from "./NodeLog";
 import { ScreenFace } from "./ScreenNode";
 import { TerminalFace } from "./TerminalNode";
+import { StatusFace } from "./StatusNode";
 import { PluginFrame } from "./PluginFrame";
 import { PluginsContext } from "../Plugins";
 
@@ -21,6 +22,7 @@ const faces: Record<string, ComponentType<{ data: NodeData }>> = {
   load: LoadFace,
   screen: ScreenFace,
   terminal: TerminalFace,
+  status: StatusFace,
   "plugin-ui": PluginFrame,
 };
 

@@ -69,7 +69,7 @@ function Select(props: WidgetProps) {
   );
 }
 
-function Rows({ value }: WidgetProps) {
+export function Rows({ value }: { value: unknown }) {
   const rows = (value as { rows?: unknown } | null)?.rows;
   if (!Array.isArray(rows)) return <span>{text.notAvailable}</span>;
   return (

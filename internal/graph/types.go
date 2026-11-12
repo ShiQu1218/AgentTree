@@ -69,6 +69,7 @@ func Builtins() TypeSet {
 		TypeLoad:      {Name: TypeLoad, Title: "Load", Face: TypeLoad, Inputs: []Port{{Name: PortHost, Type: PortHost}}},
 		"screen-view": {Name: "screen-view", Title: "Screen view", Face: "screen", Inputs: []Port{{Name: "screen", Type: "screen"}}},
 		"terminal":    {Name: "terminal", Title: "Terminal", Face: "terminal", Inputs: []Port{{Name: "session", Type: "session"}}},
+		"status":      {Name: "status", Title: "Status view", Face: "status", Inputs: []Port{{Name: "status", Type: "status"}}},
 	}
 }
 

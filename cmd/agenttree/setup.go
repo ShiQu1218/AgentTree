@@ -6,6 +6,7 @@ import (
 
 	"github.com/ShiQu1218/AgentTree/internal/daemon"
 	"github.com/ShiQu1218/AgentTree/internal/plugin"
+	"github.com/ShiQu1218/AgentTree/plugins"
 )
 
 type providers struct {
@@ -18,6 +19,9 @@ type providers struct {
 // here. A provider that fails stops the daemon from starting, so a provider
 // should log and carry on when only one of its node types is broken.
 func (p *providers) setup(ctx context.Context, c daemon.Core) error {
+	if err := plugins.Install(c.DataDir); err != nil {
+		log.Printf("plugin: %v", err)
+	}
 	p.backends = plugin.NewBackends(ctx, c.Engine)
 	processes := plugin.NewProcesses(ctx, c.Engine, p.backends.Logs)
 	p.host = plugin.NewHost(c.Registry, c.DataDir, map[string]plugin.Kind{"backend": p.backends, "process": processes})

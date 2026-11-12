@@ -436,6 +436,109 @@ test("editing a field sends only that field", async ({ page }) => {
   await expect(page.locator('[data-id="nB/en"]')).toHaveCount(1); // typing did not delete the node
 });
 
+test("status view reads the remote source port and follows state events", async ({ page }) => {
+  const statusType = { name: "status", title: "Status view", face: "status", inputs: [{ name: "status", type: "status" }], outputs: [], fields: [] };
+  const view = { id: "view", type: "status", title: "Status view", fields: {}, inputs: { status: [{ machine: "nB", node: "en", port: "progress" }] }, position: { x: 700, y: 0 } };
+  const value = (speed: number) => ({ outputs: { progress: { type: "status", value: { rows: [{ label: "Model", value: "remote-model" }, { label: "Speed", value: speed }] } } }, status: { state: "ok" } });
+  const seen = writes(page);
+  await open(page, [
+    ...plugins({}, [...builtins, { ...engineType, outputs: [...engineType.outputs, { name: "progress", type: "status" }] }]),
+    { type: "snapshot", machine: "nA", data: { nodes: [computer(0), view], types: [...builtins, statusType], states: { view: { outputs: { status: { type: "status", value: { rows: [{ label: "Wrong", value: "own-state" }] } } }, status: { state: "ok" } } } } },
+    { type: "state", machine: "nB", data: { id: "en", state: value(12) } },
+  ]);
+  const face = page.locator('[data-id="nA/view"]');
+  await expect(face).toContainText("remote-model");
+  await expect(face.locator("dd").last()).toHaveText("12");
+  await expect(face).not.toContainText("own-state");
+  await emit(page, { type: "state", machine: "nB", data: { id: "en", state: value(42) } });
+  await expect(face.locator("dd").last()).toHaveText("42");
+  await emit(page, { type: "state", machine: "nB", data: { id: "en", state: { outputs: {}, status: { state: "starting" } } } });
+  await expect(face).toContainText("Not available");
+  await expect(face).not.toContainText("remote-model");
+  await emit(page, { type: "state", machine: "nB", data: { id: "en", state: value(24) } });
+  await emit(page, { type: "machines", data: [machine("nA", { self: true }), machine("nB", { state: "offline" })] });
+  await expect(face).toContainText("Not available");
+  await expect(face).not.toContainText("remote-model");
+  await emit(page, { type: "node", machine: "nA", data: { node: { ...view, inputs: {} } } });
+  await expect(face).toContainText("Connect a status output");
+  expect(seen).toHaveLength(0);
+});
+
+test("model changes count local, remote and offline wires and respect cancellation", async ({ page }) => {
+  const seen = writes(page);
+  const engine = { ...hosted("nB", "en", "test.engine", 340, 260), fields: { model: "m1" } };
+  await echoPatch(page, "**/api/v1/m/nB/nodes/en", { ...engine, fields: { model: "m2" } });
+  await open(page, [
+    ...plugins({ model: [wire] }),
+    { type: "node", machine: "nB", data: { node: engine } },
+    { type: "node", machine: "nB", data: { node: hosted("nB", "local", "test.agent", 700, 260, { model: [wire] }) } },
+    { type: "machines", data: [machine("nA", { self: true }), machine("nB"), machine("nC", { state: "offline" })] },
+    { type: "snapshot", machine: "nC", data: { nodes: [computer(520), hosted("nC", "remote", "test.agent", 700, 520, { model: [wire] })], types: [...builtins, agentType], stale: true } },
+  ]);
+  const select = page.locator('[data-id="nB/en"]').getByRole("combobox", { name: "model" });
+  page.once("dialog", async (dialog) => {
+    expect(dialog.type()).toBe("confirm");
+    expect(dialog.message()).toContain("3 LLM wire(s)");
+    await dialog.dismiss();
+  });
+  await select.selectOption("m2");
+  await expect(select).toHaveValue("m1");
+  expect(seen).toHaveLength(0);
+  page.once("dialog", async (dialog) => { await dialog.accept(); });
+  await select.selectOption("m2");
+  await expect.poll(() => seen.length).toBe(1);
+  expect(seen[0].postDataJSON()).toEqual({ fields: { model: "m2" } });
+  await expect(select).toHaveValue("m2");
+});
+
+test("unused engines and non-model fields do not ask for model confirmation", async ({ page }) => {
+  const dialogs: string[] = [];
+  page.on("dialog", async (dialog) => { dialogs.push(dialog.message()); await dialog.dismiss(); });
+  const seen = writes(page);
+  const engine = hosted("nB", "en", "test.engine", 340, 260);
+  await page.route("**/api/v1/m/nB/nodes/en", (route) => route.fulfill({ json: { ...engine, fields: route.request().postDataJSON().fields } }));
+  await open(page, plugins());
+  const face = page.locator('[data-id="nB/en"]');
+  await face.getByRole("combobox", { name: "model" }).selectOption("m2");
+  await expect.poll(() => seen.length).toBe(1);
+  await emit(page, { type: "node", machine: "nA", data: { node: hosted("nA", "ag", "test.agent", 700, 0, { model: [wire] }) } });
+  await face.getByRole("spinbutton", { name: "context" }).fill("8000");
+  await face.getByRole("spinbutton", { name: "context" }).press("Enter");
+  await expect.poll(() => seen.length).toBe(2);
+  expect(dialogs).toEqual([]);
+});
+
+test("resetting an in-use model to the same default does not confirm", async ({ page }) => {
+  const dialogs: string[] = [];
+  page.on("dialog", async (dialog) => { dialogs.push(dialog.message()); await dialog.dismiss(); });
+  const seen = writes(page);
+  const type = { ...engineType, fields: engineType.fields.map((field) => field.name === "model" ? { ...field, default: "m1" } : field) };
+  const engine = { ...hosted("nB", "en", "test.engine", 340, 260), fields: { model: "m1" } };
+  await echoPatch(page, "**/api/v1/m/nB/nodes/en", { ...engine, fields: {} });
+  await open(page, [...plugins({ model: [wire] }, [...builtins, type]), { type: "node", machine: "nB", data: { node: engine } }]);
+  const select = page.locator('[data-id="nB/en"]').getByRole("combobox", { name: "model" });
+  await select.selectOption("");
+  await expect.poll(() => seen.length).toBe(1);
+  await expect(select).toHaveValue("m1");
+  expect(dialogs).toEqual([]);
+});
+
+test("adding a status view stores it on the source machine without a host wire", async ({ page }) => {
+  const statusType = { name: "status", title: "Status view", face: "status", inputs: [{ name: "status", type: "status" }], outputs: [], fields: [] };
+  const engine = { ...engineType, outputs: [...engineType.outputs, { name: "status", type: "status" }] };
+  const ref = { machine: "nB", node: "en", port: "status" };
+  const seen = writes(page);
+  await page.route("**/api/v1/m/nB/nodes", (route) => route.fulfill({ json: { id: "view", fields: {}, ...route.request().postDataJSON() } }));
+  await open(page, plugins({}, [...builtins, engine, statusType]));
+  await dragPort(page, "nB/en", "status", emptySpot);
+  await page.getByRole("menuitem", { name: "Status view", exact: true }).click();
+  await expect.poll(() => seen.length).toBe(1);
+  expect(seen[0].url()).toContain("/m/nB/nodes");
+  expect(seen[0].postDataJSON()).toMatchObject({ type: "status", inputs: { status: [ref] } });
+  expect(seen[0].postDataJSON().inputs.host).toBeUndefined();
+  await expect(page.locator('[data-id="nB/view"]')).toBeVisible();
+});
+
 async function centerOf(page: Page, node: string, port: string): Promise<{ x: number; y: number }> {
   const box = await page.locator(`[data-id="${node}"] .react-flow__handle[data-handleid="${port}"]`).boundingBox();
   if (!box) throw new Error(`no handle ${node}:${port}`);

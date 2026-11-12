@@ -1,0 +1,29 @@
+name: strata
+version: 0.1.0
+nodes:
+  - type: strata.engine
+    title: Strata
+    inputs:
+      - {name: host, type: host}
+    outputs:
+      - {name: llm, type: llm}
+      - {name: status, type: status}
+    fields:
+      - {name: enabled, widget: toggle, label: Enabled, default: false}
+      - {name: model, widget: select, label: Model (saved preset), options: {call: models}}
+      - {name: context, widget: number, label: Context, default: 65536}
+    process:
+      start: strata launch --preset {field.model} --context {field.context} --access local --port 8080 --no-api-key --no-tui --yes
+      stop: strata launch --stop --preset {field.model}
+      health: http://127.0.0.1:8080/v1/models
+      models: {command: "strata launch --list-presets --output json", list: presets}
+      status:
+        url: http://127.0.0.1:8080/v1/telemetry
+        rows:
+          Model: model.id
+          State: instance.state
+          Speed: rates.answer_tok_s
+          Queue: work.queued
+      # shortcut: the selected value is a launch preset; resolve its API model ID when offers support response-derived values.
+      offer:
+        llm: {apiBase: {$tunnel: "http://127.0.0.1:8080/v1"}, model: "{field.model}"}
