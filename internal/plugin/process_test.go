@@ -152,6 +152,10 @@ func TestProcessLifecycle(t *testing.T) {
 			case "uninstall":
 				k.remove(p.dir)
 			}
+			// The guardian kills the tree after it notices the closed control pipe.
+			for deadline := time.Now().Add(5 * time.Second); processAlive(pid) && time.Now().Before(deadline); {
+				time.Sleep(20 * time.Millisecond)
+			}
 			if processAlive(pid) {
 				t.Fatalf("PID %d survived %s", pid, end)
 			}
