@@ -1,4 +1,4 @@
-// Package screen shares view-only JPEG capture while viewers are attached.
+// Package screen coordinates screen capture streaming, permissions, and single-controller input sessions.
 package screen
 
 import (
@@ -7,61 +7,201 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image/jpeg"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/ShiQu1218/AgentTree/internal/graph"
 	"github.com/ShiQu1218/AgentTree/internal/resolve"
+)
+
+const (
+	ProtocolVersion         = 1
+	RemoteDesktopCapability = 1
+
+	defaultFrameWidth  = 1920
+	defaultFrameHeight = 1080
 )
 
 var ErrUnavailable = errors.New("screen view is disabled or not supported on this system")
 
 type Capturer func(context.Context) <-chan []byte
 
+type FrameCapturer func(context.Context) <-chan Frame
+
+type Settings struct {
+	AllowScreenView    bool `json:"allowScreenView"`
+	AllowScreenControl bool `json:"allowScreenControl"`
+	AllowClipboard     bool `json:"allowClipboard"`
+}
+
+type SettingsPatch struct {
+	AllowScreenView    *bool `json:"allowScreenView,omitempty"`
+	AllowScreenControl *bool `json:"allowScreenControl,omitempty"`
+	AllowClipboard     *bool `json:"allowClipboard,omitempty"`
+}
+
 type Manager struct {
+	videoCancel        context.CancelFunc
+	controlMu          sync.Mutex
 	mu                 sync.Mutex
 	ctx                context.Context
 	capture            Capturer
+	captureFrames      FrameCapturer
+	openDesktop        DesktopFactory
 	supported, allowed bool
+	settings           Settings
 	path               string
 	viewers            map[chan []byte]struct{}
+	frameViewers       map[chan Frame]struct{}
+	sessions           map[*ControlSession]struct{}
+	controller         *ControlSession
 	cancel             context.CancelFunc
 	done               chan struct{}
 	changed            func()
 	latest             []byte
+	latestFrame        Frame
+	width, height      int
+	heartbeatTimeout   time.Duration
+	clipboardPoll      time.Duration
+	maxPendingEvents   int
+	maxEventsPerSec    int
+	nowFunc            func() time.Time
 	// AccessOffer is set before Register; Computer keeps a single runtime for all its ports.
 	AccessOffer json.RawMessage
 }
 
 func New(ctx context.Context, dir string, supported bool, capture Capturer) (*Manager, error) {
-	m := &Manager{ctx: ctx, capture: capture, supported: supported, allowed: true, path: filepath.Join(dir, "screen-settings.json"), viewers: map[chan []byte]struct{}{}}
+	m := &Manager{
+		ctx:              ctx,
+		capture:          capture,
+		supported:        supported,
+		allowed:          true,
+		settings:         Settings{AllowScreenView: true},
+		path:             filepath.Join(dir, "screen-settings.json"),
+		viewers:          map[chan []byte]struct{}{},
+		frameViewers:     map[chan Frame]struct{}{},
+		sessions:         map[*ControlSession]struct{}{},
+		heartbeatTimeout: DefaultHeartbeatTimeout,
+		clipboardPoll:    DefaultClipboardPollInterval,
+		maxPendingEvents: DefaultMaxPendingEvents,
+		maxEventsPerSec:  DefaultMaxEventsPerSecond,
+		nowFunc:          time.Now,
+	}
 	raw, err := os.ReadFile(m.path)
 	if err == nil {
-		var settings struct {
-			Allow *bool `json:"allowScreenView"`
+		var stored struct {
+			Allow              *bool `json:"allowScreenView"`
+			AllowScreenControl *bool `json:"allowScreenControl"`
+			AllowClipboard     *bool `json:"allowClipboard"`
 		}
-		if err := json.Unmarshal(raw, &settings); err != nil || settings.Allow == nil {
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&stored); err != nil || stored.Allow == nil {
 			return nil, fmt.Errorf("read screen settings: invalid settings")
 		}
-		m.allowed = *settings.Allow
+		if _, err := dec.Token(); err != io.EOF {
+			return nil, fmt.Errorf("read screen settings: invalid settings")
+		}
+		m.settings.AllowScreenView = *stored.Allow
+		if stored.AllowScreenControl != nil {
+			m.settings.AllowScreenControl = *stored.AllowScreenControl
+		}
+		if stored.AllowClipboard != nil {
+			m.settings.AllowClipboard = *stored.AllowClipboard
+		}
+		m.allowed = m.settings.AllowScreenView
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("read screen settings: %w", err)
 	}
-	go func() { <-ctx.Done(); m.mu.Lock(); defer m.mu.Unlock(); m.stop() }()
+	go func() {
+		<-ctx.Done()
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		m.stop()
+	}()
 	return m, nil
 }
 
-func (m *Manager) Allowed() bool { m.mu.Lock(); defer m.mu.Unlock(); return m.allowed }
-
-// SetAllowed persists before publishing the change; disabling also disconnects current viewers.
-func (m *Manager) SetAllowed(allowed bool) error {
+// SetNative wires the frame capturer and native desktop factory.
+func (m *Manager) SetNative(capture FrameCapturer, openDesktop DesktopFactory) {
 	m.mu.Lock()
-	if m.allowed == allowed {
+	defer m.mu.Unlock()
+	m.captureFrames = capture
+	m.openDesktop = openDesktop
+}
+
+// EnableNative wires the platform's default CaptureFrames and NewDesktop implementations.
+func (m *Manager) EnableNative() {
+	m.SetNative(CaptureFrames, func() (DesktopSession, error) {
+		return NewDesktop()
+	})
+}
+
+func (m *Manager) Supported() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.supported
+}
+
+func (m *Manager) Allowed() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.allowed
+}
+
+func (m *Manager) ControlAllowed() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.controlAllowedLocked()
+}
+
+func (m *Manager) ClipboardAllowed() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.clipboardAllowedLocked()
+}
+
+func (m *Manager) controlAllowedLocked() bool {
+	return m.supported && m.settings.AllowScreenView && m.settings.AllowScreenControl
+}
+
+func (m *Manager) clipboardAllowedLocked() bool {
+	return m.supported && m.settings.AllowScreenView && m.settings.AllowScreenControl && m.settings.AllowClipboard
+}
+
+func (m *Manager) Settings() Settings {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.settings
+}
+
+// SetAllowed persists before publishing the change; disabling also disconnects current viewers and controllers.
+func (m *Manager) SetAllowed(allowed bool) error {
+	return m.UpdateSettings(SettingsPatch{AllowScreenView: &allowed})
+}
+
+// UpdateSettings applies a partial settings update, persisting to disk before updating live permissions.
+func (m *Manager) UpdateSettings(patch SettingsPatch) error {
+	m.mu.Lock()
+	next := m.settings
+	if patch.AllowScreenView != nil {
+		next.AllowScreenView = *patch.AllowScreenView
+	}
+	if patch.AllowScreenControl != nil {
+		next.AllowScreenControl = *patch.AllowScreenControl
+	}
+	if patch.AllowClipboard != nil {
+		next.AllowClipboard = *patch.AllowClipboard
+	}
+	if next == m.settings {
 		m.mu.Unlock()
 		return nil
 	}
-	raw, _ := json.Marshal(map[string]bool{"allowScreenView": allowed})
+	raw, _ := json.Marshal(next)
 	err := os.WriteFile(m.path+".tmp", raw, 0600)
 	if err == nil {
 		err = os.Rename(m.path+".tmp", m.path)
@@ -70,9 +210,17 @@ func (m *Manager) SetAllowed(allowed bool) error {
 		m.mu.Unlock()
 		return fmt.Errorf("save screen settings: %w", err)
 	}
-	m.allowed = allowed
-	if !allowed {
+	m.settings = next
+	m.allowed = next.AllowScreenView
+	if !next.AllowScreenView {
 		m.stop()
+	} else {
+		if !next.AllowScreenControl {
+			m.revokeControllerLocked(true)
+		} else if !next.AllowClipboard {
+			m.disableClipboardLocked()
+		}
+		m.broadcastHelloLocked()
 	}
 	if m.changed != nil {
 		m.changed()
@@ -82,7 +230,11 @@ func (m *Manager) SetAllowed(allowed bool) error {
 }
 
 func (m *Manager) stop() {
+	if m.videoCancel != nil {
+		m.videoCancel()
+	}
 	m.latest = nil
+	m.latestFrame = Frame{}
 	if m.cancel != nil {
 		m.cancel()
 		m.cancel = nil
@@ -95,9 +247,44 @@ func (m *Manager) stop() {
 		close(ch)
 		delete(m.viewers, ch)
 	}
+	for ch := range m.frameViewers {
+		select {
+		case <-ch:
+		default:
+		}
+		close(ch)
+		delete(m.frameViewers, ch)
+	}
+	m.revokeControllerLocked(false)
+	for s := range m.sessions {
+		s.closeFromManagerLocked()
+		delete(m.sessions, s)
+	}
 }
 
-// Subscribe keeps a single latest frame for each viewer; capture is never blocked by a viewer.
+func (m *Manager) startCaptureLocked() {
+	if m.cancel != nil {
+		return
+	}
+	m.latest = nil
+	m.latestFrame = Frame{}
+	ctx, cancel := context.WithCancel(m.ctx)
+	m.cancel = cancel
+	previous := m.done
+	m.done = make(chan struct{})
+	go m.run(ctx, previous, m.done, m.captureFrames, m.capture)
+}
+
+func (m *Manager) stopCaptureIfIdleLocked() {
+	if len(m.viewers) == 0 && len(m.frameViewers) == 0 && m.cancel != nil {
+		m.cancel()
+		m.cancel = nil
+		m.latest = nil
+		m.latestFrame = Frame{}
+	}
+}
+
+// Subscribe keeps a single latest JPEG frame for each legacy viewer; capture is never blocked by a viewer.
 func (m *Manager) Subscribe() (<-chan []byte, func(), error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -109,14 +296,7 @@ func (m *Manager) Subscribe() (<-chan []byte, func(), error) {
 	if m.cancel != nil && m.latest != nil {
 		ch <- m.latest
 	}
-	if m.cancel == nil {
-		m.latest = nil
-		ctx, cancel := context.WithCancel(m.ctx)
-		m.cancel = cancel
-		previous := m.done
-		m.done = make(chan struct{})
-		go m.run(ctx, previous, m.done)
-	}
+	m.startCaptureLocked()
 	return ch, func() {
 		m.mu.Lock()
 		defer m.mu.Unlock()
@@ -125,15 +305,65 @@ func (m *Manager) Subscribe() (<-chan []byte, func(), error) {
 		}
 		delete(m.viewers, ch)
 		close(ch)
-		if len(m.viewers) == 0 && m.cancel != nil {
-			m.cancel()
-			m.cancel = nil
-			m.latest = nil
-		}
+		m.stopCaptureIfIdleLocked()
 	}, nil
 }
 
-func (m *Manager) run(ctx context.Context, previous <-chan struct{}, done chan struct{}) {
+// SubscribeFrames keeps a single latest Frame (JPEG + physical dimensions) for each stream viewer.
+func (m *Manager) SubscribeFrames() (<-chan Frame, func(), error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.allowed || !m.supported || m.ctx.Err() != nil {
+		return nil, nil, ErrUnavailable
+	}
+	ch := make(chan Frame, 1)
+	m.frameViewers[ch] = struct{}{}
+	if m.cancel != nil && len(m.latestFrame.JPEG) > 0 {
+		ch <- m.latestFrame
+	}
+	m.startCaptureLocked()
+	return ch, func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if _, ok := m.frameViewers[ch]; !ok {
+			return
+		}
+		delete(m.frameViewers, ch)
+		close(ch)
+		m.stopCaptureIfIdleLocked()
+	}, nil
+}
+
+func wrapByteCapturer(ctx context.Context, capture Capturer, fallbackW, fallbackH int) <-chan Frame {
+	out := make(chan Frame)
+	if capture == nil {
+		close(out)
+		return out
+	}
+	src := capture(ctx)
+	go func() {
+		defer close(out)
+		for raw := range src {
+			w, h := fallbackW, fallbackH
+			if cfg, err := jpeg.DecodeConfig(bytes.NewReader(raw)); err == nil && cfg.Width > 0 && cfg.Height > 0 {
+				w, h = cfg.Width, cfg.Height
+			}
+			if w <= 0 || h <= 0 {
+				w, h = defaultFrameWidth, defaultFrameHeight
+			}
+			select {
+			case out <- Frame{JPEG: raw, Width: w, Height: h}:
+			case <-ctx.Done():
+				for range src {
+				}
+				return
+			}
+		}
+	}()
+	return out
+}
+
+func (m *Manager) run(ctx context.Context, previous <-chan struct{}, done chan struct{}, captureFrames FrameCapturer, capture Capturer) {
 	defer close(done)
 	if previous != nil {
 		<-previous
@@ -141,8 +371,16 @@ func (m *Manager) run(ctx context.Context, previous <-chan struct{}, done chan s
 	if ctx.Err() != nil {
 		return
 	}
-	frames := m.capture(ctx)
-	var last []byte
+	var frames <-chan Frame
+	if captureFrames != nil {
+		frames = captureFrames(ctx)
+	} else {
+		m.mu.Lock()
+		fw, fh := m.width, m.height
+		m.mu.Unlock()
+		frames = wrapByteCapturer(ctx, capture, fw, fh)
+	}
+	var last Frame
 	for {
 		select {
 		case <-ctx.Done():
@@ -159,14 +397,33 @@ func (m *Manager) run(ctx context.Context, previous <-chan struct{}, done chan s
 				m.mu.Unlock()
 				return
 			}
-			if ctx.Err() != nil || bytes.Equal(last, frame) {
+			w, h := frame.Width, frame.Height
+			if w <= 0 || h <= 0 {
+				w, h = defaultFrameWidth, defaultFrameHeight
+			}
+			if ctx.Err() != nil || (bytes.Equal(last.JPEG, frame.JPEG) && last.Width == w && last.Height == h) {
 				continue
 			}
-			last = bytes.Clone(frame)
+			cloned := bytes.Clone(frame.JPEG)
+			last = Frame{JPEG: cloned, Width: w, Height: h}
+			var releaseLease *controllerLease
 			m.mu.Lock()
 			if m.done == done {
-				m.latest = last
+				if m.width > 0 && m.height > 0 && (m.width != w || m.height != h) && m.controller != nil {
+					releaseLease = m.controller.lease
+				}
+				m.width = w
+				m.height = h
+				m.latest = cloned
+				m.latestFrame = last
 				for ch := range m.viewers {
+					select {
+					case <-ch:
+					default:
+					}
+					ch <- cloned
+				}
+				for ch := range m.frameViewers {
 					select {
 					case <-ch:
 					default:
@@ -175,6 +432,9 @@ func (m *Manager) run(ctx context.Context, previous <-chan struct{}, done chan s
 				}
 			}
 			m.mu.Unlock()
+			if releaseLease != nil {
+				_ = releaseLease.releaseHeldInputs()
+			}
 		}
 	}
 }
@@ -202,7 +462,11 @@ func (m *Manager) computerLocked(self string) resolve.Result {
 		out["access"] = m.AccessOffer
 	}
 	if m.allowed {
-		out["screen"], _ = json.Marshal(map[string]any{"machine": self, "supported": m.supported})
+		out["screen"], _ = json.Marshal(map[string]any{
+			"machine":       self,
+			"supported":     m.supported,
+			"remoteDesktop": RemoteDesktopCapability,
+		})
 	}
 	return resolve.Result{Outputs: out}
 }

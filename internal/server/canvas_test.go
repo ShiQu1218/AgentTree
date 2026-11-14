@@ -139,3 +139,50 @@ func TestForwardRejectsOddNodeID(t *testing.T) {
 		t.Fatalf("called = %v, status = %d", called, rec.Code)
 	}
 }
+
+func TestForwardScreenRoutesAndNoRemoteScreenSettings(t *testing.T) {
+	var seenPaths []string
+	var seenHeaders []http.Header
+	peers := &fakePeers{handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenPaths = append(seenPaths, r.URL.Path)
+		seenHeaders = append(seenHeaders, r.Header.Clone())
+		w.WriteHeader(http.StatusNoContent)
+	})}
+	f := newFixture(t, withPeers(peers))
+	for _, tc := range []struct {
+		in, want string
+	}{
+		{"/api/v1/m/nB/screen/ws", "/api/v1/local/screen/ws"},
+		{"/api/v1/m/nB/screen/stream/ws", "/api/v1/local/screen/stream/ws"},
+		{"/api/v1/m/nB/screen/video/ws?width=3840&height=2160&fps=60", "/api/v1/local/screen/video/ws"},
+		{"/api/v1/m/nB/screen/control/ws", "/api/v1/local/screen/control/ws"},
+	} {
+		req, _ := http.NewRequest("GET", f.srv.URL+tc.in, nil)
+		req.Header.Set("Authorization", "Bearer secret")
+		req.AddCookie(&http.Cookie{Name: "agenttree_token", Value: "secret"})
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusNoContent {
+			t.Fatalf("%s status = %d", tc.in, res.StatusCode)
+		}
+		gotPath := seenPaths[len(seenPaths)-1]
+		if gotPath != tc.want {
+			t.Fatalf("%s forwarded to %q, want %q", tc.in, gotPath, tc.want)
+		}
+		hdr := seenHeaders[len(seenHeaders)-1]
+		for _, h := range []string{"Origin", "Cookie", "Authorization", "Sec-Fetch-Site"} {
+			if hdr.Get(h) != "" {
+				t.Fatalf("%s leaked %s header", tc.in, h)
+			}
+		}
+	}
+
+	// Screen settings must never have a /m/{machine} route.
+	status, _ := f.do("PATCH", "/api/v1/m/nB/screen/settings", `{"allowScreenControl":true}`)
+	if status != http.StatusNotFound {
+		t.Fatalf("remote screen settings status = %d, want 404", status)
+	}
+}

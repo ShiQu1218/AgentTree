@@ -183,8 +183,15 @@ export function callNode<T>(machine: string, id: string, action: string, args?: 
   return request("POST", `${nodesPath(machine, id)}/call/${encodeURIComponent(action)}`, args);
 }
 
-export function screenSettings(allow?: boolean): Promise<{ allowScreenView: boolean }> {
-  return request(allow === undefined ? "GET" : "PATCH", "/api/v1/local/screen/settings", allow === undefined ? undefined : { allowScreenView: allow });
+export interface ScreenSettings {
+  allowScreenView: boolean;
+  allowScreenControl?: boolean;
+  allowClipboard?: boolean;
+}
+
+export function screenSettings(allow?: boolean | Partial<ScreenSettings>): Promise<ScreenSettings> {
+  const body = typeof allow === "boolean" ? { allowScreenView: allow } : allow;
+  return request(body === undefined ? "GET" : "PATCH", "/api/v1/local/screen/settings", body);
 }
 
 export interface AccessSettings { allowAccess: "on" | "folders" | "off"; folders: string[]; allowRemotePluginInstall: boolean }

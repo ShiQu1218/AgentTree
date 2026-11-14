@@ -6,3 +6,5 @@
 /.superpowers/
 /internal/web/dist/*
 !/internal/web/dist/.keep
+/internal/ffmpeg/payload/*.zip
+/scripts/__pycache__/

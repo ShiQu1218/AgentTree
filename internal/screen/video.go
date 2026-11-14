@@ -1,0 +1,147 @@
+package screen
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os/exec"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/ShiQu1218/AgentTree/internal/ffmpeg"
+	"github.com/ShiQu1218/AgentTree/internal/proc"
+)
+
+// VideoOptions are stream bounds, never Windows display-mode changes.
+type VideoOptions struct {
+	Width  int `json:"width"`
+	Height int `json:"height"`
+	FPS    int `json:"fps"`
+}
+
+func (o VideoOptions) Validate() error {
+	if o.Width < 128 || o.Height < 128 || o.Width > 7680 || o.Height > 7680 || o.Width*o.Height > 3840*2160 || o.FPS < 1 || o.FPS > 60 {
+		return errors.New("stream bounds must be 128..7680 pixels, at most 3840x2160 pixels total, and 1..60 fps")
+	}
+	return nil
+}
+func VideoSize(w, h int, o VideoOptions) (int, int) {
+	scale := min(1.0, min(float64(o.Width)/float64(w), float64(o.Height)/float64(h)))
+	return max(2, int(float64(w)*scale)/2*2), max(2, int(float64(h)*scale)/2*2)
+}
+func videoArgs(sw, sh, w, h int, o VideoOptions, lowLatency bool) []string {
+	filter := fmt.Sprintf("setpts=N/(%d*TB)", o.FPS)
+	// Native-size frames stay on the GPU. CPU scaling is the compatibility path for smaller streams.
+	if sw != w || sh != h {
+		filter = fmt.Sprintf("hwdownload,format=bgra,scale=%d:%d,format=nv12,", w, h) + filter
+	}
+	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-f", "lavfi", "-i", fmt.Sprintf("ddagrab=framerate=%d:draw_mouse=1:dup_frames=1", o.FPS), "-vf", filter, "-an", "-c:v", "h264_nvenc", "-preset", "p1", "-tune", "ull", "-profile:v", "main", "-level:v", "5.2", "-bf", "0", "-rc-lookahead", "0", "-b:v", "40M", "-maxrate", "60M", "-flush_packets", "1"}
+	if lowLatency {
+		return append(args, "-zerolatency", "1", "-delay", "0", "-aud", "1", "-g", strconv.Itoa(max(1, o.FPS/4)), "-bufsize", strconv.Itoa(40_000_000/o.FPS), "-f", "h264", "pipe:1")
+	}
+	return append(args, "-g", strconv.Itoa(o.FPS), "-bufsize", "2M", "-movflags", "+empty_moov+default_base_moof+frag_every_frame", "-f", "mp4", "pipe:1")
+}
+func ffmpegPath() (string, error) {
+	return ffmpeg.Path()
+}
+
+type VideoSession struct {
+	io.ReadCloser
+	Width, Height, SourceWidth, SourceHeight int
+	FPS                                      int
+	close                                    func()
+	failure                                  func() string
+}
+
+func (v *VideoSession) Close() error    { v.close(); return nil }
+func (v *VideoSession) Failure() string { v.Close(); return v.failure() }
+
+type videoStderr struct{ bytes.Buffer }
+
+func (b *videoStderr) Write(p []byte) (int, error) {
+	n := len(p)
+	if b.Len() < 64<<10 {
+		_, _ = b.Buffer.Write(p[:min(n, (64<<10)-b.Len())])
+	}
+	return n, nil
+}
+func videoFailure(message string) string {
+	s := strings.ToLower(message)
+	switch {
+	case strings.Contains(s, "required nvenc api"), strings.Contains(s, "minimum required nvidia driver"), strings.Contains(s, "driver does not support"):
+		return "NVIDIA 驅動版本不支援內附編碼器，請更新 NVIDIA 驅動後重試。"
+	case strings.Contains(s, "no nvenc capable"), strings.Contains(s, "no capable devices"), strings.Contains(s, "unsupported device"):
+		return "無法使用 NVIDIA NVENC。請確認 NVIDIA GPU 與驅動已啟用。"
+	case strings.Contains(s, "unknown encoder"), strings.Contains(s, "no such filter"):
+		return "FFmpeg 缺少必要的擷取或編碼功能，請重新安裝含 FFmpeg 的 AgentTree。"
+	case strings.Contains(s, "duplicateoutput"), strings.Contains(s, "access_denied"), strings.Contains(s, "dxgi_error"), strings.Contains(s, "failed to create duplication"):
+		return "無法擷取目前桌面。請確認被控端已有使用者登入，且不是鎖定畫面或不支援的遠端工作階段。"
+	default:
+		return "GPU 視訊啟動失敗，請確認 NVIDIA 驅動與桌面工作階段，或改用 JPEG。"
+	}
+}
+
+// StartVideo permits one hardware video session per host, bounding GPU/process use.
+// shortcut: NVENC and authenticated TCP transport; add other hardware encoders/WebRTC after measuring this path.
+func (m *Manager) StartVideo(ctx context.Context, o VideoOptions) (*VideoSession, error) {
+	return m.startVideo(ctx, o, false)
+}
+func (m *Manager) StartAVC(ctx context.Context, o VideoOptions) (*VideoSession, error) {
+	return m.startVideo(ctx, o, true)
+}
+func (m *Manager) startVideo(ctx context.Context, o VideoOptions, lowLatency bool) (*VideoSession, error) {
+	if err := o.Validate(); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	if !m.allowed || !m.supported || m.ctx.Err() != nil {
+		m.mu.Unlock()
+		return nil, ErrUnavailable
+	}
+	if m.videoCancel != nil {
+		m.mu.Unlock()
+		return nil, errors.New("another hardware video session is active")
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	m.videoCancel = cancel
+	m.mu.Unlock()
+	var once sync.Once
+	finish := func() { once.Do(func() { cancel(); m.mu.Lock(); m.videoCancel = nil; m.mu.Unlock() }) }
+	sw, sh, err := videoDesktopSize()
+	if err != nil {
+		finish()
+		return nil, err
+	}
+	w, h := VideoSize(sw, sh, o)
+	m.SetDesktopSize(sw, sh)
+	path, err := ffmpegPath()
+	if err != nil {
+		finish()
+		return nil, fmt.Errorf("無法載入 FFmpeg。請重新安裝含 FFmpeg 的 AgentTree，或檢查快取資料夾存取權限：%w", err)
+	}
+	cmd := exec.CommandContext(ctx, path, videoArgs(sw, sh, w, h, o, lowLatency)...)
+	proc.HideWindow(cmd)
+	cmd.WaitDelay = 2 * time.Second
+	// Classify a bounded stderr buffer; never expose raw local paths or device details.
+	stderr := &videoStderr{}
+	cmd.Stderr = stderr
+	pipe, err := cmd.StdoutPipe()
+	if err != nil {
+		finish()
+		return nil, err
+	}
+	if err = cmd.Start(); err != nil {
+		pipe.Close()
+		finish()
+		return nil, err
+	}
+	done := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(done) }()
+	closeSession := func() { cancel(); pipe.Close(); <-done; finish() }
+	var closeOnce sync.Once
+	return &VideoSession{ReadCloser: pipe, Width: w, Height: h, SourceWidth: sw, SourceHeight: sh, FPS: o.FPS, close: func() { closeOnce.Do(closeSession) }, failure: func() string { return videoFailure(stderr.String()) }}, nil
+}

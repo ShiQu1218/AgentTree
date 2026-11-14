@@ -36,6 +36,27 @@ func TestOpenCreatesComputer(t *testing.T) {
 	}
 }
 
+func TestScreenViewEnabledPersists(t *testing.T) {
+	dir := t.TempDir()
+	s := open(t, dir, self)
+	n, err := s.Create(graph.Node{Type: "screen-view", Title: "Screen view"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, enabled := range []bool{false, true} {
+		if _, err = s.Update(n.ID, Patch{Fields: map[string]any{"enabled": enabled}}); err != nil {
+			t.Fatal(err)
+		}
+		got, ok := open(t, dir, self).Get(n.ID)
+		if !ok || got.Fields["enabled"] != enabled {
+			t.Fatalf("enabled was not persisted: %+v", got)
+		}
+	}
+	if _, err = s.Update(n.ID, Patch{Fields: map[string]any{"enabled": "false"}}); !errors.Is(err, graph.ErrInvalid) {
+		t.Fatalf("expected boolean validation, got %v", err)
+	}
+}
+
 func TestCreateUpdateDeletePersist(t *testing.T) {
 	dir := t.TempDir()
 	s := open(t, dir, self)

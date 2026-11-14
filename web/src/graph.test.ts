@@ -39,17 +39,24 @@ test("model use counts only this engine's LLM wires across all machines", () => 
   expect(modelUseCount(state, "nB", "missing")).toBe(0);
 });
 
-test("screen view follows only a live, matching screen offer", () => {
+test("screen view follows only a live, matching screen offer and validates remoteDesktop capability", () => {
   const view: GraphNode = { id: "view", type: "screen-view", title: "Screen", fields: {}, inputs: { screen: [{ machine: "nB", node: "computer", port: "screen" }] }, position: { x: 0, y: 0 } };
   const base = apply([...twoMachines, { type: "node", machine: "nA", data: { node: view } }]);
-  const withOffer = (machine: string, supported: unknown) => reduce(base, { type: "state", machine: "nB", data: { id: "computer", state: { outputs: { screen: { type: "screen", value: { machine, supported } } }, status: { state: "ok" } } } });
+  const withOffer = (machine: string, supported: unknown, extra: Record<string, unknown> = {}) =>
+    reduce(base, { type: "state", machine: "nB", data: { id: "computer", state: { outputs: { screen: { type: "screen", value: { machine, supported, ...extra } } }, status: { state: "ok" } } } });
   const screen = (state: State) => toFlow(state).nodes.find((n) => n.id === "nA/view")?.data.screen;
   expect(screen(withOffer("nB", true))).toEqual({ machine: "nB", supported: true });
   expect(screen(withOffer("nB", false))).toEqual({ machine: "nB", supported: false });
+  expect(screen(withOffer("nB", true, { remoteDesktop: 1 }))).toEqual({ machine: "nB", supported: true, remoteDesktop: 1 });
+  expect(screen(withOffer("nB", true, { remoteDesktop: 2 }))).toEqual({ machine: "nB", supported: true });
+  expect(screen(withOffer("nB", true, { remoteDesktop: "1" }))).toEqual({ machine: "nB", supported: true });
+  expect(screen(withOffer("nB", true, { remoteDesktop: true }))).toEqual({ machine: "nB", supported: true });
+  expect(screen(withOffer("nB", true, { remoteDesktop: 0 }))).toEqual({ machine: "nB", supported: true });
+  expect(screen(withOffer("nB", true, { remoteDesktop: 1, controlAllowed: true, arbitrary: "ignored" }))).toEqual({ machine: "nB", supported: true, remoteDesktop: 1 });
   expect(screen(withOffer("other", true))).toBeUndefined();
   expect(screen(withOffer("nB", "yes"))).toBeUndefined();
   expect(screen(base)).toBeUndefined();
-  const offline = reduce(withOffer("nB", true), { type: "machines", data: [machine("nA"), machine("nB", { state: "offline" })] });
+  const offline = reduce(withOffer("nB", true, { remoteDesktop: 1 }), { type: "machines", data: [machine("nA"), machine("nB", { state: "offline" })] });
   expect(screen(offline)).toBeUndefined();
 });
 

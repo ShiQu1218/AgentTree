@@ -423,8 +423,105 @@ button:disabled { cursor: default; }
 .folder-dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 .react-flow__handle:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .node.screen { width: auto; max-width: none; }
+.screen-face { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.screen-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 12px; }
+.screen-toolbar button, .screen-clipboard-actions button {
+  padding: 3px 7px;
+  font: inherit;
+  color: inherit;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  cursor: pointer;
+}
+.screen-toolbar button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 500;
+}
+.screen-toolbar button:focus-visible, .screen-clipboard-actions button:focus-visible, .screen-clipboard-panel textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.screen-toolbar button:disabled, .screen-clipboard-actions button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.screen-badge {
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--track);
+  color: var(--muted);
+  font-weight: 500;
+}
+.screen-badge.granted {
+  background: color-mix(in srgb, var(--ok) 18%, var(--track));
+  color: var(--ok);
+}
+.screen-badge.busy, .screen-badge.acquiring {
+  background: color-mix(in srgb, var(--warn) 18%, var(--track));
+  color: var(--warn);
+}
+.screen-clipboard-panel {
+  display: grid;
+  gap: 4px;
+  padding: 6px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 12px;
+}
+.screen-clipboard-panel textarea {
+  width: 100%;
+  padding: 4px 6px;
+  font: inherit;
+  font-family: var(--mono);
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  resize: vertical;
+}
+.screen-clipboard-actions { display: flex; flex-wrap: wrap; gap: 4px; }
 .screen-display { resize: both; overflow: hidden; width: 480px; height: 300px; min-width: 240px; min-height: 160px; position: relative; background: #101419; }
-.screen-display img { width: 100%; height: calc(100% - 24px); object-fit: contain; display: block; }
+.screen-display:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+.screen-display img { width: 100%; height: calc(100% - 24px); object-fit: contain; display: block; user-select: none; }
+.screen-display video { width: 100%; height: calc(100% - 24px); object-fit: contain; display: block; }
+.screen-display canvas { width: 100%; height: calc(100% - 24px); object-fit: contain; display: block; }
+.screen-display.controlling canvas { cursor: none; }
+.screen-display.scale-original canvas { max-width: none; max-height: none; }
+.screen-display.controlling video { cursor: none; }
+.screen-display.scale-original video { max-width: none; max-height: none; }
+.screen-video-stats { position: absolute; bottom: 22px; left: 8px; background: #101419cc; color: white; font-size: 10px; pointer-events: none; }
+.screen-toolbar input { width: 70px; color: inherit; background: var(--bg); border: 1px solid var(--border); }
+.screen-display.controlling img { cursor: none; }
+.screen-display.scale-original { overflow: auto; }
+.screen-display.scale-original img { object-fit: none; max-width: none; max-height: none; }
+.screen-ime-input {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+  resize: none;
+  overflow: hidden;
+}
+.screen-face:fullscreen, .screen-face.fullscreen {
+  width: 100vw;
+  height: 100vh;
+  padding: 8px;
+  background: var(--surface);
+}
+.screen-face:fullscreen .screen-display, .screen-face.fullscreen .screen-display {
+  flex: 1;
+  width: 100% !important;
+  height: auto !important;
+  resize: none;
+}
 .screen-display > .sub { position: absolute; bottom: 3px; left: 8px; pointer-events: none; }
 .screen-setting { margin-top: 8px; }
 .screen-setting label { display: flex; align-items: center; gap: 6px; }

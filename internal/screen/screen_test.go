@@ -20,6 +20,17 @@ func receive(t *testing.T, ch <-chan []byte) []byte {
 	}
 }
 
+func receiveFrame(t *testing.T, ch <-chan Frame) Frame {
+	t.Helper()
+	select {
+	case f := <-ch:
+		return f
+	case <-time.After(time.Second):
+		t.Fatal("frame timeout")
+		return Frame{}
+	}
+}
+
 func TestViewersShareCaptureAndLatestFrame(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -146,9 +157,12 @@ func TestSettingPersistsRevokesAndFailsClosed(t *testing.T) {
 	if err := m.SetAllowed(true); err != nil {
 		t.Fatal(err)
 	}
-	var offer struct{ Supported bool }
-	if err := json.Unmarshal(m.computer("self").Outputs["screen"], &offer); err != nil || !offer.Supported {
-		t.Fatal("screen offer missing")
+	var offer struct {
+		Supported     bool `json:"supported"`
+		RemoteDesktop int  `json:"remoteDesktop"`
+	}
+	if err := json.Unmarshal(m.computer("self").Outputs["screen"], &offer); err != nil || !offer.Supported || offer.RemoteDesktop != 1 {
+		t.Fatalf("screen offer: %+v (%v)", offer, err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "screen-settings.json"), []byte("broken"), 0600); err != nil {
 		t.Fatal(err)
@@ -239,5 +253,131 @@ func TestSettingPublishesInPermissionOrder(t *testing.T) {
 	}
 	if <-published || !<-published || !m.Allowed() {
 		t.Fatal("published screen offers out of permission order")
+	}
+}
+
+func TestSettingsMigrationPartialPatchAndFailedSave(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	dir := t.TempDir()
+
+	// Legacy file with only allowScreenView must load with new permissions defaulting to false.
+	if err := os.WriteFile(filepath.Join(dir, "screen-settings.json"), []byte(`{"allowScreenView":true}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	m, err := New(ctx, dir, true, Capture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Settings(); !got.AllowScreenView || got.AllowScreenControl || got.AllowClipboard {
+		t.Fatalf("migrated settings = %+v", got)
+	}
+
+	// Partial update of allowScreenControl preserves allowScreenView and allowClipboard.
+	tr := true
+	if err := m.UpdateSettings(SettingsPatch{AllowScreenControl: &tr}); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Settings(); !got.AllowScreenView || !got.AllowScreenControl || got.AllowClipboard {
+		t.Fatalf("after control patch = %+v", got)
+	}
+
+	// Partial update of allowClipboard preserves allowScreenView and allowScreenControl.
+	if err := m.UpdateSettings(SettingsPatch{AllowClipboard: &tr}); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Settings(); !got.AllowScreenView || !got.AllowScreenControl || !got.AllowClipboard {
+		t.Fatalf("after clipboard patch = %+v", got)
+	}
+
+	// Reload from disk verifies persistence of all three fields.
+	reloaded, err := New(ctx, dir, true, Capture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reloaded.Settings(); !got.AllowScreenView || !got.AllowScreenControl || !got.AllowClipboard {
+		t.Fatalf("reloaded settings = %+v", got)
+	}
+
+	// Failed save does not mutate in-memory settings.
+	m.path = filepath.Join(t.TempDir(), "missing", "screen-settings.json")
+	fl := false
+	if err := m.UpdateSettings(SettingsPatch{AllowScreenControl: &fl}); err == nil {
+		t.Fatal("expected save failure")
+	}
+	if got := m.Settings(); !got.AllowScreenControl || !got.AllowClipboard {
+		t.Fatalf("failed save mutated memory: %+v", got)
+	}
+}
+
+func TestSubscribeFramesAndLegacyViewersShareCapture(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	inFrames := make(chan Frame)
+	started, stopped := make(chan struct{}, 1), make(chan struct{}, 1)
+	m, err := New(ctx, t.TempDir(), true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.SetNative(func(ctx context.Context) <-chan Frame {
+		started <- struct{}{}
+		out := make(chan Frame)
+		go func() {
+			defer close(out)
+			defer func() { stopped <- struct{}{} }()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case f := <-inFrames:
+					select {
+					case out <- f:
+					case <-ctx.Done():
+						return
+					}
+				}
+			}
+		}()
+		return out
+	}, nil)
+
+	streamCh, leaveStream, err := m.SubscribeFrames()
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	legacyCh, leaveLegacy, err := m.Subscribe()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	inFrames <- Frame{JPEG: []byte("f1"), Width: 2560, Height: 1440}
+	if got := receiveFrame(t, streamCh); string(got.JPEG) != "f1" || got.Width != 2560 || got.Height != 1440 {
+		t.Fatalf("stream viewer got %+v", got)
+	}
+	if got := string(receive(t, legacyCh)); got != "f1" {
+		t.Fatalf("legacy viewer got %q", got)
+	}
+
+	// Late subscriber receives latest Frame immediately.
+	lateCh, leaveLate, err := m.SubscribeFrames()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := receiveFrame(t, lateCh); string(got.JPEG) != "f1" || got.Width != 2560 || got.Height != 1440 {
+		t.Fatalf("late stream viewer got %+v", got)
+	}
+	leaveLate()
+	leaveStream()
+	select {
+	case <-stopped:
+		t.Fatal("capture stopped while legacy viewer still attached")
+	default:
+	}
+	leaveLegacy()
+	select {
+	case <-stopped:
+	case <-time.After(time.Second):
+		t.Fatal("capture did not stop after last viewer left")
 	}
 }

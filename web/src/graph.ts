@@ -20,7 +20,7 @@ export const empty: State = { machines: {}, nodes: {}, types: {}, states: {}, me
 export const BUILTIN_TYPES: Record<string, NodeType> = {
   computer: { name: "computer", title: "Computer", face: "computer", inputs: [], outputs: [{ name: "host", type: "host" }, { name: "access", type: "access" }, { name: "screen", type: "screen" }], fields: [] },
   load: { name: "load", title: "Load", face: "load", inputs: [{ name: "host", type: "host" }], outputs: [], fields: [] },
-  "screen-view": { name: "screen-view", title: "Screen view", face: "screen", inputs: [{ name: "screen", type: "screen" }], outputs: [], fields: [] },
+  "screen-view": { name: "screen-view", title: "Screen view", face: "screen", inputs: [{ name: "screen", type: "screen" }], outputs: [], fields: [{ name: "enabled", widget: "toggle", label: "Enabled", default: true }] },
   workspace: { name: "workspace", title: "Workspace", inputs: [{ name: "host", type: "host" }], outputs: [{ name: "workspace", type: "workspace" }], fields: [{ name: "path", widget: "path", label: "Folder" }] },
   terminal: { name: "terminal", title: "Terminal", face: "terminal", inputs: [{ name: "session", type: "session" }], outputs: [], fields: [] },
   status: { name: "status", title: "Status view", face: "status", inputs: [{ name: "status", type: "status" }], outputs: [], fields: [] },
@@ -46,6 +46,12 @@ export interface WireData extends Record<string, unknown> {
   ref: Ref;
 }
 
+export interface ScreenOffer {
+  machine: string;
+  supported: boolean;
+  remoteDesktop?: 1;
+}
+
 export interface NodeData extends Record<string, unknown> {
   machine: Machine;
   node: GraphNode;
@@ -59,7 +65,7 @@ export interface NodeData extends Record<string, unknown> {
   /** Missing when the node's plugin is not installed on its machine. */
   type?: NodeType;
   state?: NodeState;
-  screen?: { machine: string; supported: boolean };
+  screen?: ScreenOffer;
   session?: unknown;
   statusInput?: unknown;
 }
@@ -222,7 +228,11 @@ export function toFlow(state: State): { nodes: FlowNode[]; edges: FlowEdge[] } {
           const ref = node.inputs.screen?.[0];
           const offer = ref && state.machines[ref.machine]?.state === "online" ? state.states[ref.machine]?.[ref.node]?.outputs[ref.port] : undefined;
           if (offer?.type === "screen" && isRecord(offer.value) && offer.value.machine === ref?.machine && typeof offer.value.supported === "boolean") {
-            data.screen = { machine: ref.machine, supported: offer.value.supported };
+            data.screen = {
+              machine: ref.machine,
+              supported: offer.value.supported,
+              ...(offer.value.remoteDesktop === 1 ? { remoteDesktop: 1 } : {}),
+            };
           }
         }
       }
