@@ -19,11 +19,11 @@ func TestInstallAndLoad(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if m.Name != name || m.Version != map[string]string{"lmstudio": "0.1.0", "strata": "0.1.1"}[name] || len(m.Nodes) != 1 {
+		if m.Name != name || m.Version != map[string]string{"lmstudio": "0.1.0", "strata": "0.2.0"}[name] || len(m.Nodes) != 1 {
 			t.Fatalf("manifest: %+v", m)
 		}
 		typ := m.Nodes[0].Type
-		if p, ok := typ.Input("host"); !ok || p.Type != "host" || len(typ.Fields) != 3 {
+		if p, ok := typ.Input("host"); !ok || p.Type != "host" || len(typ.Fields) != map[string]int{"lmstudio": 3, "strata": 2}[name] {
 			t.Fatalf("type: %+v", typ)
 		}
 		for _, port := range []string{"llm", "status"} {
