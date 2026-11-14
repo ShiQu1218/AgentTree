@@ -1,5 +1,5 @@
-// Package mesh finds the other AgentTree daemons of the same Tailscale user,
-// relays their events and forwards writes to them.
+// Package mesh finds the other AgentTree daemons of the same Tailscale user and
+// the peers listed for Cloudflare, relays their events and forwards writes to them.
 package mesh
 
 import (
@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -29,6 +30,7 @@ const (
 	defaultPoll      = 5 * time.Second
 	defaultIdle      = 45 * time.Second
 	probeTimeout     = 2 * time.Second
+	remoteTimeout    = 5 * time.Second // a probe through Cloudflare crosses the internet twice
 	headerTimeout    = 5 * time.Second
 	saveInterval     = time.Second
 	subscriberBuffer = 256
@@ -45,6 +47,24 @@ type Config struct {
 	BaseURL  func(m tailnet.Machine) string   // default "http://<IP>:<Port>"
 	Client   *http.Client                     // default: 2s dial timeout, no overall timeout
 	Log      func(format string, args ...any) // default log.Printf
+	// Remotes are peers at fixed addresses, used when Tailscale does not reach them.
+	Remotes      []Remote
+	RemoteClient *http.Client // required with Remotes: it proves who this machine is
+}
+
+var osPattern = regexp.MustCompile(`^[a-z0-9]{1,16}$`)
+
+// Remote is a peer reached through Cloudflare instead of a Tailscale address.
+type Remote struct {
+	ID, Name string
+	URL      string // https://<hostname>
+}
+
+// candidate is one way to reach a device that may be a peer.
+type candidate struct {
+	id, name, dnsName, os string
+	base                  string
+	remote                bool
 }
 
 // peerNode carries browser-only secret presence without adding it to stored graph nodes.
@@ -61,7 +81,8 @@ func (n peerNode) Clone() peerNode {
 
 type peer struct {
 	machine     server.Machine
-	address     tailnet.Machine // where to reach it; set while Tailscale lists it
+	base        string // where to reach it; set while it is a candidate
+	remote      bool   // reached through Cloudflare
 	nodes       map[string]peerNode
 	types       json.RawMessage            // the peer's node types, passed on as received
 	states      map[string]json.RawMessage // live node states; never cached on disk
@@ -156,20 +177,33 @@ func (m *Mesh) poll(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
 	}
-	var candidates []tailnet.Machine
-	onTailnet := map[string]bool{} // every device of this user, switched on or not
+	var direct []candidate
+	known := map[string]bool{} // every device that may be a peer, switched on or not
 	if err == nil {
 		for _, p := range st.Peers {
 			if p.UserID != st.Self.UserID || p.ID == st.Self.ID {
 				continue
 			}
-			onTailnet[p.ID] = true
+			known[p.ID] = true
 			if p.Online && p.IP != "" {
-				candidates = append(candidates, p)
+				direct = append(direct, candidate{id: p.ID, name: p.Name, dnsName: p.DNSName, os: p.OS, base: m.cfg.BaseURL(p)})
 			}
 		}
 	}
-	found := m.probeAll(ctx, candidates)
+	found := m.probeAll(ctx, direct)
+	// Cloudflare only carries what Tailscale does not reach.
+	var remote []candidate
+	for _, r := range m.cfg.Remotes {
+		known[r.ID] = true
+		if res, tried := found[r.ID]; !tried || res.err != nil {
+			remote = append(remote, candidate{id: r.ID, name: r.Name, dnsName: strings.TrimPrefix(r.URL, "https://"), base: r.URL, remote: true})
+		}
+	}
+	for id, res := range m.probeAll(ctx, remote) {
+		if _, tried := found[id]; !tried || res.err == nil {
+			found[id] = res
+		}
+	}
 	if ctx.Err() != nil {
 		return
 	}
@@ -177,47 +211,51 @@ func (m *Mesh) poll(ctx context.Context) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	changed := false
-	listed := map[string]bool{}
-	for _, c := range candidates {
-		listed[c.ID] = true
-		res := found[c.ID]
+	for id, res := range found {
+		c := res.candidate
 		if res.err != nil {
-			if !m.notPeer[c.ID] {
-				m.notPeer[c.ID] = true
-				m.cfg.Log("mesh: %s (%s) is not answering as an AgentTree peer: %v", c.Name, c.ID, res.err)
+			if !m.notPeer[id] {
+				m.notPeer[id] = true
+				m.cfg.Log("mesh: %s (%s) is not answering as an AgentTree peer: %v", c.name, id, res.err)
 			}
 			continue
 		}
-		delete(m.notPeer, c.ID)
-		p := m.peers[c.ID]
+		delete(m.notPeer, id)
+		p := m.peers[id]
 		if p == nil {
 			p = &peer{}
-			m.peers[c.ID] = p
+			m.peers[id] = p
 		}
 		state := server.StateOnline
 		if res.info.Protocol != m.cfg.Protocol {
 			state = server.StateIncompatible
 		}
-		next := server.Machine{ID: c.ID, Name: c.Name, DNSName: c.DNSName, OS: c.OS, State: state, Version: res.info.Version, Protocol: res.info.Protocol}
+		next := server.Machine{ID: id, Name: c.name, DNSName: c.dnsName, OS: c.os, State: state, Version: res.info.Version, Protocol: res.info.Protocol}
+		if c.remote && osPattern.MatchString(res.info.OS) {
+			next.OS = res.info.OS // Tailscale is not there to say; the canvas shows this string
+		}
 		if p.machine != next {
 			p.machine, changed = next, true
 		}
-		p.address = c
+		if p.base != c.base || p.remote != c.remote {
+			m.stopStream(p) // its stream follows the old route
+			p.base, p.remote = c.base, c.remote
+		}
 	}
 	for id := range m.notPeer {
-		if !listed[id] {
+		if _, listed := found[id]; !listed {
 			delete(m.notPeer, id)
 		}
 	}
 	for id, p := range m.peers {
-		if listed[id] && !m.notPeer[id] {
+		if _, listed := found[id]; listed && !m.notPeer[id] {
 			continue
 		}
 		m.stopStream(p)
 		switch {
-		case !p.hasSnapshot, err == nil && !onTailnet[id]:
+		case !p.hasSnapshot, err == nil && !known[id]:
 			// Nothing worth showing, or the device was removed from the tailnet
-			// and would otherwise stay on the canvas forever.
+			// and the peer list, and would otherwise stay on the canvas forever.
 			delete(m.peers, id)
 			changed = true
 		case p.machine.State != server.StateOffline:
@@ -232,11 +270,12 @@ func (m *Mesh) poll(ctx context.Context) {
 }
 
 type probeResult struct {
-	info server.Info
-	err  error
+	candidate candidate
+	info      server.Info
+	err       error
 }
 
-func (m *Mesh) probeAll(ctx context.Context, candidates []tailnet.Machine) map[string]probeResult {
+func (m *Mesh) probeAll(ctx context.Context, candidates []candidate) map[string]probeResult {
 	results := make(map[string]probeResult, len(candidates))
 	var mu sync.Mutex
 	var wg sync.WaitGroup
@@ -246,7 +285,7 @@ func (m *Mesh) probeAll(ctx context.Context, candidates []tailnet.Machine) map[s
 			defer wg.Done()
 			info, err := m.probe(ctx, c)
 			mu.Lock()
-			results[c.ID] = probeResult{info: info, err: err}
+			results[c.id] = probeResult{candidate: c, info: info, err: err}
 			mu.Unlock()
 		}()
 	}
@@ -254,14 +293,26 @@ func (m *Mesh) probeAll(ctx context.Context, candidates []tailnet.Machine) map[s
 	return results
 }
 
-func (m *Mesh) probe(ctx context.Context, c tailnet.Machine) (server.Info, error) {
-	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+// client returns the HTTP client for one kind of route.
+func (m *Mesh) client(remote bool) *http.Client {
+	if remote {
+		return m.cfg.RemoteClient
+	}
+	return m.cfg.Client
+}
+
+func (m *Mesh) probe(ctx context.Context, c candidate) (server.Info, error) {
+	timeout := probeTimeout
+	if c.remote {
+		timeout = remoteTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.cfg.BaseURL(c)+"/api/v1/local/info", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/api/v1/local/info", nil)
 	if err != nil {
 		return server.Info{}, err
 	}
-	res, err := m.cfg.Client.Do(req)
+	res, err := m.client(c.remote).Do(req)
 	if err != nil {
 		return server.Info{}, err
 	}
@@ -274,7 +325,7 @@ func (m *Mesh) probe(ctx context.Context, c tailnet.Machine) (server.Info, error
 		return server.Info{}, errors.New("the reply is not AgentTree information")
 	}
 	// The ID check stops another program, or another machine, from being listed under this name.
-	if info.ID != c.ID || info.Protocol <= 0 {
+	if info.ID != c.id || info.Protocol <= 0 {
 		return server.Info{}, errors.New("the reply names a different machine")
 	}
 	return info, nil
@@ -300,7 +351,7 @@ func (m *Mesh) ensureStreams() {
 		if wanted && p.stop == nil {
 			ctx, cancel := context.WithCancel(m.ctx)
 			p.stop, p.withMetrics = cancel, withMetrics
-			go m.stream(ctx, id, m.cfg.BaseURL(p.address), withMetrics)
+			go m.stream(ctx, id, p.base, p.remote, withMetrics)
 		}
 	}
 }
@@ -312,13 +363,18 @@ func (m *Mesh) stopStream(p *peer) {
 	}
 }
 
-func (m *Mesh) stream(ctx context.Context, id, base string, withMetrics bool) {
-	err := m.readStream(ctx, id, base, withMetrics)
+func (m *Mesh) stream(ctx context.Context, id, base string, remote, withMetrics bool) {
+	err := m.readStream(ctx, id, base, remote, withMetrics)
 	if ctx.Err() != nil {
 		return // stopped on purpose
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	// Streams are stopped under the lock: checked again here, a stream that was
+	// replaced while it waited cannot write over its successor.
+	if ctx.Err() != nil {
+		return
+	}
 	p := m.peers[id]
 	if p == nil {
 		return
@@ -333,7 +389,7 @@ func (m *Mesh) stream(ctx context.Context, id, base string, withMetrics bool) {
 	}
 }
 
-func (m *Mesh) readStream(ctx context.Context, id, base string, withMetrics bool) error {
+func (m *Mesh) readStream(ctx context.Context, id, base string, remote, withMetrics bool) error {
 	path := "/api/v1/local/events"
 	if !withMetrics {
 		path += "?metrics=0"
@@ -342,7 +398,7 @@ func (m *Mesh) readStream(ctx context.Context, id, base string, withMetrics bool
 	if err != nil {
 		return err
 	}
-	res, err := m.cfg.Client.Do(req)
+	res, err := m.client(remote).Do(req)
 	if err != nil {
 		return err
 	}
@@ -562,15 +618,27 @@ func (m *Mesh) Forward(machine string) (http.Handler, bool) {
 		m.mu.Unlock()
 		return nil, false
 	}
-	base := m.cfg.BaseURL(p.address)
+	base, transport, remote := p.base, m.forwardTransport, p.remote
+	if remote {
+		// Cloudflare ends a request that has not answered within 100 seconds,
+		// whatever this side would wait.
+		transport = m.cfg.RemoteClient.Transport
+	}
 	m.mu.Unlock()
 	target, err := url.Parse(base)
 	if err != nil {
 		return nil, false
 	}
 	proxy := &httputil.ReverseProxy{
-		Transport:     m.forwardTransport,
+		Transport:     transport,
 		FlushInterval: -1,
+		ModifyResponse: func(res *http.Response) error {
+			if remote {
+				// Access may answer with a cookie holding this machine's token for the peer.
+				res.Header.Del("Set-Cookie")
+			}
+			return nil
+		},
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(target)
 			r.Out.Host = target.Host

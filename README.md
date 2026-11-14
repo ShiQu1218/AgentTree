@@ -10,6 +10,7 @@ A node canvas that wires your computers together. Every computer runs the same s
 
 - Windows x64, or Linux x64 or arm64 (including Raspberry Pi)
 - [Tailscale](https://tailscale.com/download) installed and signed in, with every computer on the same Tailscale account
+- Optional: computers that Tailscale does not reach can connect [through Cloudflare](docs/cloudflare.md) instead
 
 ## Install
 
@@ -52,6 +53,8 @@ This stops the program and removes it. Your canvas is kept in `%APPDATA%\AgentTr
 Devices belonging to the same Tailscale user are trusted to view and edit the canvas. Each computer's **Allow access** setting limits access-wire tools and remote terminal attachment: **On** permits shell commands and terminals, **Folders only** permits file tools within the selected folders, and **Off** disables access-wire tools and remote terminals. **Allow remote plugin install** defaults to off and independently controls remote plugin installation and removal, because plugin backends can execute arbitrary commands. Only that computer's authenticated loopback canvas can change these settings; forwarded requests cannot. Loopback requests remain unrestricted by these remote execution settings. Trust installed plugins and local agents with the privileges of your signed-in OS user.
 
 AgentTree is reachable only through Tailscale and from the computer itself, never from your local network or the internet. A computer accepts another only when Tailscale confirms both belong to the same account, so every device signed in to your Tailscale account can view and change your canvas. Read the [security model](docs/superpowers/specs/2026-11-10-agenttree-design.md#9-security-model) before installing on a shared account.
+
+If you set up [Cloudflare](docs/cloudflare.md), the computers you list there are trusted like Tailscale devices, and Cloudflare can read the traffic it carries. Without `cloudflare.json` nothing is reachable through Cloudflare.
 
 ## Build from source
 

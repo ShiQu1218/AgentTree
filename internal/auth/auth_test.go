@@ -212,3 +212,46 @@ func TestTailnetRejectsOwnAddress(t *testing.T) {
 		t.Fatal("the caller must be rejected before Tailscale is asked")
 	}
 }
+
+func cloudflareHandler() http.Handler {
+	return Middleware(Config{
+		Mode: Cloudflare, Hosts: func() []string { return []string{"a.example.com"} },
+		Peer: func(token string) (string, bool) { return "nB", token == "signed" },
+	})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		machine, viaCloudflare := CloudflarePeer(r)
+		if machine != "nB" || !viaCloudflare || IsLoopback(r) || r.Header.Get(accessTokenHeader) != "" || r.Header.Get("Cookie") != "" {
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+}
+
+func TestCloudflareAcceptsOnlyAVerifiedPeer(t *testing.T) {
+	h, public := cloudflareHandler(), host("a.example.com")
+	expect(t, do(h, "GET", "/api/x", public, header(accessTokenHeader, "signed"), header("Cookie", "CF_Authorization=signed")), 200, "")
+	expect(t, do(h, "POST", "/api/x", public, header(accessTokenHeader, "signed")), 200, "")
+	expect(t, do(h, "GET", "/api/x", public), 403, "identity")
+	expect(t, do(h, "GET", "/api/x", public, header(accessTokenHeader, "forged")), 403, "identity")
+	// A local program reaching the listener directly has the loopback token at most.
+	expect(t, do(h, "GET", "/api/x", public, header("Authorization", "Bearer "+token), cookie), 403, "identity")
+	expect(t, do(h, "GET", "/api/x", header(accessTokenHeader, "signed")), 403, "host")
+	expect(t, do(h, "POST", "/api/x", public, header(accessTokenHeader, "signed"), header("Origin", "https://a.example.com")), 403, "origin")
+	twice := func(r *http.Request) {
+		r.Header.Add(accessTokenHeader, "forged")
+		r.Header.Add(accessTokenHeader, "signed")
+	}
+	expect(t, do(h, "GET", "/api/x", public, twice), 403, "identity")
+}
+
+func TestCloudflareWithoutAVerifierRefusesEveryone(t *testing.T) {
+	h := Middleware(Config{Mode: Cloudflare, Hosts: func() []string { return []string{"a.example.com"} }})(ok)
+	expect(t, do(h, "GET", "/api/x", host("a.example.com"), header(accessTokenHeader, "signed")), 403, "identity")
+}
+
+func TestCloudflarePeerIsEmptyOnOtherListeners(t *testing.T) {
+	h := Middleware(Config{Mode: Loopback, Hosts: func() []string { return []string{"127.0.0.1:7717"} }, Token: token})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if machine, viaCloudflare := CloudflarePeer(r); machine != "" || viaCloudflare {
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	expect(t, do(h, "GET", "/api/x", cookie, header(accessTokenHeader, "signed")), 200, "")
+}

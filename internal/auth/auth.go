@@ -2,6 +2,7 @@
 //
 // Loopback requests prove themselves with a secret token. Tailnet requests are
 // accepted when Tailscale says the caller belongs to the same user as this machine.
+// Cloudflare requests are accepted when Cloudflare Access signed them for a listed peer.
 package auth
 
 import (
@@ -26,6 +27,7 @@ import (
 type Mode int
 
 type modeKey struct{}
+type peerKey struct{}
 
 // IsLoopback reports the authenticated listener, never a forwarded address or header.
 func IsLoopback(r *http.Request) bool {
@@ -33,10 +35,24 @@ func IsLoopback(r *http.Request) bool {
 	return ok && mode == Loopback
 }
 
+// CloudflarePeer returns the machine ID of the peer Cloudflare Access authenticated,
+// and whether the request arrived on the Cloudflare listener at all.
+func CloudflarePeer(r *http.Request) (machine string, ok bool) {
+	if mode, _ := r.Context().Value(modeKey{}).(Mode); mode != Cloudflare {
+		return "", false
+	}
+	machine, _ = r.Context().Value(peerKey{}).(string)
+	return machine, true
+}
+
 const (
 	Loopback Mode = iota
 	Tailnet
+	Cloudflare
 )
+
+// accessTokenHeader carries the token Cloudflare Access signs for a request it let through.
+const accessTokenHeader = "Cf-Access-Jwt-Assertion"
 
 const (
 	CookieName = "agenttree_token"
@@ -54,6 +70,8 @@ type Config struct {
 	Source   tailnet.Source  // Tailnet only
 	SelfUser func() int64    // Tailnet only
 	SelfIP   func() string   // Tailnet only: this machine's own Tailscale address
+	// Cloudflare only: the listed peer's machine ID a Cloudflare Access token was issued to.
+	Peer func(token string) (machine string, ok bool)
 }
 
 // Error writes the JSON error body used by every API response.
@@ -77,6 +95,7 @@ func Middleware(c Config) func(http.Handler) http.Handler {
 			if (!safeMethod(r.Method) || len(r.Header.Values("Upgrade")) > 0) && !CheckOrigin(w, r) {
 				return
 			}
+			ctx := r.Context()
 			switch c.Mode {
 			case Loopback:
 				if r.Method == http.MethodGet && r.URL.Path == "/" && r.URL.Query().Has("token") {
@@ -102,11 +121,29 @@ func Middleware(c Config) func(http.Handler) http.Handler {
 					Error(w, http.StatusForbidden, "identity", "This device does not belong to the same Tailscale user.")
 					return
 				}
+			case Cloudflare:
+				// cloudflared connects from loopback, and so can any local program:
+				// only the signed token says who is calling.
+				tokens := r.Header.Values(accessTokenHeader)
+				machine, ok := "", false
+				if c.Peer != nil && len(tokens) == 1 {
+					machine, ok = c.Peer(tokens[0])
+				}
+				if !ok || machine == "" {
+					Error(w, http.StatusForbidden, "identity", "This request is not from a listed Cloudflare peer.")
+					return
+				}
+				// The token stays valid until it expires. Nothing behind this point,
+				// such as a program a tunnel forwards to, may get a copy to replay.
+				for _, h := range []string{accessTokenHeader, "Cf-Access-Token", "Cookie"} {
+					r.Header.Del(h)
+				}
+				ctx = context.WithValue(ctx, peerKey{}, machine)
 			default:
 				Error(w, http.StatusForbidden, "identity", "Access denied.")
 				return
 			}
-			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), modeKey{}, c.Mode)))
+			next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, modeKey{}, c.Mode)))
 		})
 	}
 }

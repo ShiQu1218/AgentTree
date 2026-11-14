@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,10 +35,33 @@ func loadIdentity(dir string) (identity, bool) {
 		return identity{}, false
 	}
 	var id identity
-	if json.Unmarshal(raw, &id) != nil || id.Machine == "" || id.User == 0 {
+	// User is 0 for a generated identity; Tailscale access then refuses everyone.
+	if json.Unmarshal(raw, &id) != nil || id.Machine == "" {
 		return identity{}, false
 	}
 	return id, true
+}
+
+// newIdentity makes up the identity of a computer that Tailscale does not name.
+func newIdentity(dnsName string) (identity, error) {
+	raw := make([]byte, 8)
+	if _, err := rand.Read(raw); err != nil {
+		return identity{}, fmt.Errorf("generate a machine ID: %w", err)
+	}
+	name, err := os.Hostname()
+	if err != nil || name == "" {
+		name = dnsName
+	}
+	return identity{Machine: "cf" + hex.EncodeToString(raw), Name: name, DNSName: dnsName}, nil
+}
+
+// noTailscale is the Source of a computer that uses Cloudflare only: a tailnet
+// with nobody on it.
+type noTailscale struct{}
+
+func (noTailscale) Status(context.Context) (tailnet.Status, error) { return tailnet.Status{}, nil }
+func (noTailscale) WhoIs(context.Context, string) (int64, error) {
+	return 0, tailnet.ErrUnavailable
 }
 
 func saveIdentity(dir string, id identity) error {

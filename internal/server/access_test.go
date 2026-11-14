@@ -63,8 +63,8 @@ func TestGrantBindsConsumerToCaller(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		h := auth.Middleware(auth.Config{Mode: mode, Token: "secret", Hosts: func() []string { return []string{"local.test"} }, Source: &tailnet.Fake{Users: map[string]int64{"100.64.0.2": 7}}, SelfUser: func() int64 { return 7 }})(New(Options{Access: m, Info: func() Info { return Info{ID: self} }, PeerMachine: func(addr string) string {
-			if addr == "100.64.0.2:1234" {
+		h := auth.Middleware(auth.Config{Mode: mode, Token: "secret", Hosts: func() []string { return []string{"local.test"} }, Source: &tailnet.Fake{Users: map[string]int64{"100.64.0.2": 7}}, SelfUser: func() int64 { return 7 }})(New(Options{Access: m, Info: func() Info { return Info{ID: self} }, PeerMachine: func(r *http.Request) string {
+			if r.RemoteAddr == "100.64.0.2:1234" {
 				return "peer"
 			}
 			return ""

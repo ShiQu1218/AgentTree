@@ -275,6 +275,8 @@ View-only JPEG frames over a WebSocket, about 5 per second, sent only while a sc
 
 Devices signed in to the same Tailscale account are trusted to view and edit the canvas. Each computer's **Allow access** setting limits access-wire tools and permits remote terminal attachment only when **On**. **Allow remote plugin install** defaults to off and independently controls remote plugin installation and removal. These execution settings can be changed only from that computer's authenticated loopback canvas; forwarded requests cannot change them.
 
+Computers listed in a computer's `cloudflare.json` are trusted in the same way when they connect through Cloudflare. Cloudflare Access authenticates each one by its own service token, and the daemon accepts only a token Access signed for a listed peer. Cloudflare can read this traffic. See [Connecting computers through Cloudflare](../../cloudflare.md).
+
 - Plugins run third-party code with the user's rights. The install dialog states this and shows the source URL and commit.
 - Agents decide for themselves when to ask for permission. AgentTree adds no approval layer.
 - Secret field values are stored in a file only the user can read, are never included in offers sent to other machines unless the plugin places them there, and are hidden on the canvas after saving.
