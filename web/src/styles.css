@@ -401,13 +401,29 @@ button:disabled { cursor: default; }
 .screen-display > .sub { position: absolute; bottom: 3px; left: 8px; pointer-events: none; }
 .screen-setting { margin-top: 8px; }
 .screen-setting label { display: flex; align-items: center; gap: 6px; }
-.plugins-button { position: fixed; top: 12px; right: 12px; z-index: 10; }
+.computer-actions, .agent-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+.computer-actions button, .agent-actions button, .field button.quick-action {
+  padding: 4px 8px;
+  font: inherit;
+  color: inherit;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  cursor: pointer;
+}
+.quick-action { border-color: var(--accent); color: var(--accent); font-weight: 500; }
+.top-actions { position: fixed; top: 12px; right: 12px; z-index: 10; display: flex; gap: 4px; align-items: center; }
 .plugins-panel { width: min(560px, calc(100vw - 24px)); max-height: calc(100vh - 32px); overflow: auto; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }
 .plugins-panel::backdrop { background: rgb(0 0 0 / 45%); }
 .plugins-panel h2 { margin-top: 0; }
 .plugins-panel label { display: grid; gap: 4px; margin: 12px 0; }
+.plugins-panel label.checkbox-row { display: flex; align-items: center; gap: 8px; }
+.plugins-panel label.checkbox-row input { width: auto; }
 .plugins-panel input, .plugins-panel select { width: 100%; padding: 6px; color: inherit; background: var(--bg); border: 1px solid var(--border); font: inherit; }
-.plugins-panel button, .plugins-button { padding: 6px 10px; margin: 4px; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; cursor: pointer; }
+.plugins-panel button, .plugins-button, .connection-button { padding: 6px 10px; margin: 4px; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; cursor: pointer; }
+.connection-machine { margin: 8px 0 12px; }
+.connection-actions { display: flex; justify-content: flex-end; gap: 4px; margin-top: 12px; }
+.peer-card { border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; margin: 8px 0; }
 .plugins-panel button:disabled { cursor: default; opacity: .5; }
 .plugins-panel dd, .plugins-panel li p { overflow-wrap: anywhere; white-space: pre-wrap; }
 .plugins-panel ul { padding-left: 20px; }

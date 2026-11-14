@@ -81,6 +81,33 @@ const en = {
   pluginInstalled: "Installed",
   pluginInstalling: "Installing…",
   pluginInstallSkipped: "Skipped because the first computer could not resolve a commit.",
+  quickAdd: "Add node",
+  quickAgent: "Quick AI Agent",
+  openTerminal: "Open terminal",
+  enableEngine: "Enable & load model",
+  addFolder: "Browse & add folder…",
+  connectionSettings: "Connection",
+  machineId: "This computer's Machine ID",
+  copy: "Copy",
+  copied: "Copied",
+  cloudflareTitle: "Cloudflare Tunnel (Optional)",
+  cloudflareEnable: "Enable Cloudflare connection",
+  cloudflareWithoutTailscale: "Use Cloudflare only (without Tailscale)",
+  cloudflareTeamDomain: "Zero Trust Team Domain",
+  cloudflareAudience: "Application Audience (AUD) Tag",
+  cloudflareHostname: "This computer's public hostname",
+  cloudflareClientId: "Service Token Client ID",
+  cloudflareClientSecret: "Service Token Client Secret",
+  cloudflarePeers: "Connected peer computers",
+  cloudflareAddPeer: "Add computer",
+  cloudflareRemovePeer: "Remove",
+  cloudflarePeerMachine: "Machine ID",
+  cloudflarePeerName: "Display name",
+  cloudflarePeerHostname: "Public hostname",
+  cloudflarePeerClientId: "Peer Client ID",
+  cloudflareSavedRestart: "Saved. Restart AgentTree to apply connection changes.",
+  cloudflareHelp: "Only needed to connect computers that Tailscale cannot reach.",
+  save: "Save",
 };
 
 export type Text = typeof en;
@@ -168,7 +195,52 @@ const zhTW: Text = {
   pluginInstalled: "已安裝",
   pluginInstalling: "安裝中…",
   pluginInstallSkipped: "首次安裝無法解析提交，因此略過這台電腦。",
+  quickAdd: "＋ 新增節點",
+  quickAgent: "⚡ 一鍵建立 AI 助手",
+  openTerminal: "開啟終端機",
+  enableEngine: "⚡ 立即啟用並載入模型",
+  addFolder: "＋ 瀏覽新增資料夾…",
+  connectionSettings: "連線設定",
+  machineId: "這台電腦的機器 ID (Machine ID)",
+  copy: "複製",
+  copied: "已複製",
+  cloudflareTitle: "Cloudflare 通道設定（選填）",
+  cloudflareEnable: "啟用 Cloudflare 跨網段連線",
+  cloudflareWithoutTailscale: "免 Tailscale 模式（僅使用 Cloudflare）",
+  cloudflareTeamDomain: "Zero Trust 團隊網域 (yourteam.cloudflareaccess.com)",
+  cloudflareAudience: "Access 應用程式 AUD 標籤",
+  cloudflareHostname: "這台電腦的公開網域 (例如 pc1.example.com)",
+  cloudflareClientId: "這台電腦的 Client ID",
+  cloudflareClientSecret: "這台電腦的 Client Secret",
+  cloudflarePeers: "要連線的其他電腦 (Peers)",
+  cloudflareAddPeer: "＋ 新增遠端電腦",
+  cloudflareRemovePeer: "移除",
+  cloudflarePeerMachine: "對方機器 ID",
+  cloudflarePeerName: "顯示名稱",
+  cloudflarePeerHostname: "對方公開網域",
+  cloudflarePeerClientId: "對方 Client ID",
+  cloudflareSavedRestart: "已儲存！請重新啟動 AgentTree 以套用新的連線設定。",
+  cloudflareHelp: "只有當電腦之間無法透過 Tailscale 連線時才需要設定。",
+  save: "儲存",
 };
 
+const isZh = navigator.language.toLowerCase().startsWith("zh");
+
 /** The interface text for the browser's language. */
-export const text: Text = navigator.language.toLowerCase().startsWith("zh") ? zhTW : en;
+export const text: Text = isZh ? zhTW : en;
+
+const zhFieldLabels: Record<string, string> = {
+  enabled: "啟用",
+  model: "模型",
+  "model (saved preset)": "模型（預設集）",
+  context: "上下文長度",
+  folder: "資料夾",
+  path: "路徑",
+};
+
+/** Translates well-known field labels in Traditional Chinese while keeping English unchanged. */
+export function fieldLabel(field: { name: string; label?: string }): string {
+  const raw = field.label ?? field.name;
+  if (!isZh) return raw;
+  return zhFieldLabels[raw.toLowerCase()] ?? zhFieldLabels[field.name.toLowerCase()] ?? raw;
+}

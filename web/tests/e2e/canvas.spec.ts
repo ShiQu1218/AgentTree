@@ -991,3 +991,185 @@ for (const [widget, draft, value] of [["number", "12", 12], ["toggle", "true", t
   await expect(input).toHaveValue("");
  });
 }
+
+test("clicking a source handle opens the add menu, and Quick AI Agent wires workspace, engine, agent, and terminal", async ({ page }) => {
+  const quickAgentType = {
+    name: "claude-code.agent",
+    title: "Claude Code",
+    face: "agent",
+    inputs: [{ name: "host", type: "host" }, { name: "workspace", type: "workspace" }, { name: "llm", type: "llm", many: true }],
+    outputs: [{ name: "session", type: "session" }],
+    fields: [],
+  };
+  const llmEngineType = {
+    name: "test.llm",
+    title: "Test LLM",
+    inputs: [{ name: "host", type: "host" }],
+    outputs: [{ name: "llm", type: "llm" }],
+    fields: [
+      { name: "enabled", widget: "toggle", label: "Enabled", default: false },
+      { name: "model", widget: "select", label: "Model", options: ["", "llama3"] },
+    ],
+  };
+  const engineNode = { ...hosted("nA", "en", "test.llm", 0, 260), fields: { enabled: false, model: "llama3" } };
+  const events = [
+    { type: "machines", data: [machine("nA", { self: true, name: "alpha" })] },
+    { type: "snapshot", machine: "nA", data: { nodes: [computer(0), engineNode], types: [...builtins, llmEngineType, quickAgentType], states: {} } },
+  ];
+  const created: Record<string, unknown>[] = [];
+  let seq = 0;
+  await page.route("**/api/v1/m/nA/nodes", async (route) => {
+    const body = route.request().postDataJSON() as Record<string, unknown>;
+    created.push(body);
+    seq += 1;
+    await route.fulfill({ status: 201, json: { id: `auto-${seq}`, fields: {}, ...body } });
+  });
+  let patchedFields: unknown;
+  await page.route("**/api/v1/m/nA/nodes/en", async (route) => {
+    patchedFields = route.request().postDataJSON();
+    await route.fulfill({ json: { ...engineNode, fields: { enabled: true, model: "llama3" } } });
+  });
+
+  await open(page, events);
+  await page.locator('[data-id="nA/computer"] .react-flow__handle.source').click();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Enable & load model", exact: true }).click();
+  await expect.poll(() => patchedFields).toEqual({ fields: { enabled: true } });
+
+  await page.getByRole("button", { name: "Quick AI Agent", exact: true }).click();
+  await expect.poll(() => created.length).toBe(3);
+  expect(created[0].type).toBe("workspace");
+  expect(created[1]).toMatchObject({
+    type: "claude-code.agent",
+    inputs: {
+      host: [{ machine: "nA", node: "computer", port: "host" }],
+      workspace: [{ machine: "nA", node: "auto-1", port: "workspace" }],
+      llm: [{ machine: "nA", node: "en", port: "llm" }],
+    },
+  });
+  expect(created[2]).toMatchObject({
+    type: "terminal",
+    inputs: { session: [{ machine: "nA", node: "auto-2", port: "session" }] },
+  });
+});
+
+test("agent Open terminal creates a terminal node and starts an unstarted agent", async ({ page }) => {
+  const quickAgentType = {
+    name: "claude-code.agent",
+    title: "Claude Code",
+    face: "agent",
+    inputs: [{ name: "host", type: "host" }],
+    outputs: [{ name: "session", type: "session" }],
+    fields: [],
+  };
+  const agentNode = { id: "ag", type: "claude-code.agent", title: "Claude Code", position: { x: 340, y: 0 }, fields: {}, inputs: { host: [{ machine: "nA", node: "computer", port: "host" }] } };
+  const events = [
+    { type: "machines", data: [machine("nA", { self: true, name: "alpha" })] },
+    { type: "snapshot", machine: "nA", data: { nodes: [computer(0), agentNode], types: [...builtins, quickAgentType], states: { ag: { outputs: {}, status: { state: "ok", message: "Not started" } } } } },
+  ];
+  let createdTerminal: unknown;
+  let started = false;
+  await page.route("**/api/v1/m/nA/nodes", async (route) => {
+    createdTerminal = route.request().postDataJSON();
+    await route.fulfill({ status: 201, json: { id: "term-1", fields: {}, ...(createdTerminal as object) } });
+  });
+  await page.route("**/api/v1/m/nA/nodes/ag/call/start", async (route) => {
+    started = true;
+    await route.fulfill({ json: null });
+  });
+
+  await open(page, events);
+  await page.getByRole("button", { name: "Open terminal", exact: true }).click();
+  await expect.poll(() => createdTerminal).toMatchObject({
+    type: "terminal",
+    inputs: { session: [{ machine: "nA", node: "ag", port: "session" }] },
+  });
+  await expect.poll(() => started).toBe(true);
+});
+
+test("access folder browser and Connection dialog configure folders and Cloudflare settings", async ({ page }) => {
+  let savedAccess: unknown;
+  let savedCloudflare: unknown;
+  await page.route("**/api/v1/m/*/access/settings", (route) => route.fulfill({ json: { allowAccess: "folders", folders: [], allowRemotePluginInstall: false } }));
+  await page.route("**/api/v1/local/access/settings", async (route) => {
+    savedAccess = route.request().postDataJSON();
+    await route.fulfill({ json: savedAccess });
+  });
+  await page.route("**/api/v1/local/browse", async (route) => {
+    const req = route.request().postDataJSON() as { path: string };
+    await route.fulfill({
+      json: req.path === "/work"
+        ? { path: "/work", parent: "/", entries: [] }
+        : { path: "/", parent: null, entries: [{ name: "work", dir: true }] },
+    });
+  });
+  await page.route("**/api/v1/local/cloudflare", async (route) => {
+    if (route.request().method() === "GET") {
+      await route.fulfill({
+        json: {
+          machine: "m-local-123",
+          name: "alpha",
+          configured: true,
+          secretSet: true,
+          config: {
+            teamDomain: "team.cloudflareaccess.com",
+            audience: "aud1",
+            hostname: "a.example.com",
+            clientId: "cid1",
+            clientSecret: "",
+            withoutTailscale: false,
+            peers: [],
+          },
+        },
+      });
+      return;
+    }
+    savedCloudflare = route.request().postDataJSON();
+    await route.fulfill({
+      json: {
+        machine: "m-local-123",
+        name: "alpha",
+        configured: true,
+        secretSet: true,
+        config: (savedCloudflare as { config: unknown }).config,
+      },
+    });
+  });
+
+  await open(page, [
+    { type: "machines", data: [machine("nA", { self: true, name: "alpha" }), machine("nB", { name: "beta" })] },
+    { type: "snapshot", machine: "nA", data: { nodes: [computer(0)] } },
+    { type: "snapshot", machine: "nB", data: { nodes: [computer(500), load("nB", 500)] } },
+  ]);
+  await page.getByRole("button", { name: "Browse & add folder…", exact: true }).click();
+  const folderDialog = page.getByRole("dialog");
+  await folderDialog.getByRole("button", { name: "work", exact: true }).click();
+  await folderDialog.getByRole("button", { name: "Use this folder", exact: true }).click();
+  await expect.poll(() => savedAccess).toEqual({ allowAccess: "folders", folders: ["/work"], allowRemotePluginInstall: false });
+
+  await page.getByRole("button", { name: "Connection", exact: true }).click();
+  const connDialog = page.getByRole("dialog");
+  await expect(connDialog.getByLabel("This computer's Machine ID")).toHaveValue("m-local-123");
+  await connDialog.getByLabel("Use Cloudflare only (without Tailscale)").check();
+  await connDialog.getByRole("button", { name: "Add computer", exact: true }).click();
+  await connDialog.getByLabel("Machine ID", { exact: true }).fill("m-peer-456");
+  await connDialog.getByLabel("Display name", { exact: true }).fill("beta");
+  await connDialog.getByLabel("Public hostname", { exact: true }).fill("b.example.com");
+  await connDialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => savedCloudflare).toEqual({
+    enabled: true,
+    config: {
+      teamDomain: "team.cloudflareaccess.com",
+      audience: "aud1",
+      hostname: "a.example.com",
+      clientId: "cid1",
+      clientSecret: "",
+      withoutTailscale: true,
+      peers: [{ machine: "m-peer-456", name: "beta", hostname: "b.example.com", clientId: "" }],
+    },
+  });
+  await expect(connDialog).toContainText("Restart AgentTree");
+});

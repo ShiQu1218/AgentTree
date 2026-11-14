@@ -1,19 +1,21 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { callNode } from "../api";
+import { callNode, type Folder } from "../api";
 import { text } from "../i18n";
 import type { WidgetProps } from "./Fields";
 import { Box } from "./Box";
 
-interface Folder {
-  path: string;
-  parent: string | null;
-  entries: { name: string; dir: boolean }[];
+interface FolderBrowserProps {
+  initialPath: string;
+  disabled: boolean;
+  browse: (path: string) => Promise<Folder>;
+  onSelect: (path: string) => void;
+  close: () => void;
 }
 
-function Browser({ data, value, commit, close }: WidgetProps & { close: () => void }) {
+export function FolderBrowser({ initialPath, disabled, browse, onSelect, close }: FolderBrowserProps) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [path, setPath] = useState(typeof value === "string" ? value : "");
+  const [path, setPath] = useState(initialPath);
   const [folder, setFolder] = useState<Folder | null>(null);
   const [error, setError] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -30,12 +32,12 @@ function Browser({ data, value, commit, close }: WidgetProps & { close: () => vo
     let active = true;
     setLoading(true);
     setError(false);
-    callNode<Folder>(data.machine.id, data.node.id, "browse", { path }).then((result) => {
+    browse(path).then((result) => {
       if (!result || typeof result.path !== "string" || !(result.parent === null || typeof result.parent === "string") || !Array.isArray(result.entries) || result.entries.some((entry) => !entry || typeof entry.name !== "string" || typeof entry.dir !== "boolean")) throw new Error();
       if (active) setFolder(result);
     }).catch(() => { if (active) setError(true); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [path, data.machine.id, data.node.id]);
+  }, [path, browse]);
   return createPortal(
     <dialog ref={dialog} className="folder-dialog nodrag nowheel" aria-label={text.browse} onCancel={(e) => { e.preventDefault(); dismiss(); }} onKeyDown={(e) => {
       e.stopPropagation();
@@ -52,7 +54,7 @@ function Browser({ data, value, commit, close }: WidgetProps & { close: () => vo
         <div className="folder-list nowheel">{folder.entries.filter((entry) => entry.dir).map((entry) => <button type="button" key={entry.name} onClick={() => setPath(folder.path === "/" && /^[a-z]:$/i.test(entry.name) ? `${entry.name}\\` : `${folder.path.replace(/[\\/]$/, "")}${/^(?:[a-z]:\\|\\\\)/i.test(folder.path) ? "\\" : "/"}${entry.name}`)}>{entry.name}</button>)}</div>
       </>}
       <footer>
-        <button type="button" disabled={loading || error || !folder || data.offline} onClick={() => { if (folder && folder.path !== value) commit(folder.path); dismiss(); }}>{text.useFolder}</button>
+        <button type="button" disabled={loading || error || !folder || disabled} onClick={() => { if (folder) onSelect(folder.path); dismiss(); }}>{text.useFolder}</button>
         <button type="button" onClick={dismiss}>{text.cancel}</button>
       </footer>
     </dialog>, document.body,
@@ -61,10 +63,12 @@ function Browser({ data, value, commit, close }: WidgetProps & { close: () => vo
 
 export function Path(props: WidgetProps) {
   const [open, setOpen] = useState(false);
-  const browse = useRef<HTMLButtonElement>(null);
+  const browseButton = useRef<HTMLButtonElement>(null);
+  const { data, value, disabled, commit } = props;
+  const load = useCallback((p: string) => callNode<Folder>(data.machine.id, data.node.id, "browse", { path: p }), [data.machine.id, data.node.id]);
   return <div className="path-widget">
     <Box {...props} />
-    <button ref={browse} type="button" className="nodrag" disabled={props.disabled} onKeyDown={(e) => e.stopPropagation()} onClick={() => setOpen(true)}>{text.browse}</button>
-    {open && <Browser {...props} close={() => { setOpen(false); browse.current?.focus(); }} />}
+    <button ref={browseButton} type="button" className="nodrag" disabled={disabled} onKeyDown={(e) => e.stopPropagation()} onClick={() => setOpen(true)}>{text.browse}</button>
+    {open && <FolderBrowser initialPath={typeof value === "string" ? value : ""} disabled={disabled} browse={load} onSelect={(selected) => { if (selected !== value) commit(selected); }} close={() => { setOpen(false); browseButton.current?.focus(); }} />}
   </div>;
 }

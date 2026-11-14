@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { callNode, type FieldDef } from "../api";
 import { statusOffer, type NodeData } from "../graph";
-import { text } from "../i18n";
+import { fieldLabel, text } from "../i18n";
 import { Path } from "./Path";
 import { Box } from "./Box";
 import { ActionsContext } from "./Title";
@@ -22,7 +22,7 @@ function keep(e: KeyboardEvent) {
 }
 
 function Toggle({ field, value, disabled, commit }: WidgetProps) {
-  return <input type="checkbox" className="nodrag" aria-label={field.label ?? field.name} checked={value === true} disabled={disabled} onChange={(e) => commit(e.target.checked)} onKeyDown={keep} />;
+  return <input type="checkbox" className="nodrag" aria-label={fieldLabel(field)} checked={value === true} disabled={disabled} onChange={(e) => commit(e.target.checked)} onKeyDown={keep} />;
 }
 
 function Select(props: WidgetProps) {
@@ -54,7 +54,7 @@ function Select(props: WidgetProps) {
   const current = typeof value === "string" ? value : "";
   if (current && !options.some((o) => o.value === current)) options.unshift({ value: current, label: current });
   return (
-    <select className="nodrag" aria-label={field.label ?? field.name} value={current} disabled={disabled} onPointerDown={() => void load()} onChange={(e) => commit(e.target.value === "" ? null : e.target.value)} onKeyDown={(e) => {
+    <select className="nodrag" aria-label={fieldLabel(field)} value={current} disabled={disabled} onPointerDown={() => void load()} onChange={(e) => commit(e.target.value === "" ? null : e.target.value)} onKeyDown={(e) => {
       if (["Enter", " ", "ArrowDown", "ArrowUp", "F4"].includes(e.key)) void load();
       keep(e);
     }}>
@@ -107,6 +107,11 @@ export function Fields({ data }: { data: NodeData }) {
   const { setField } = useContext(ActionsContext);
   const fields = data.type?.fields ?? [];
   if (fields.length === 0) return null;
+  const enabledField = fields.find((f) => f.name === "enabled" && f.widget === "toggle");
+  const modelField = fields.find((f) => f.name === "model");
+  const enabledValue = enabledField ? (data.node.fields.enabled ?? enabledField.default) === true : true;
+  const modelValue = modelField ? data.node.fields.model ?? modelField.default : undefined;
+  const showEnableHint = Boolean(enabledField && modelField && !enabledValue && typeof modelValue === "string" && modelValue !== "" && modelValue !== "default");
   return (
     <div className="fields">
       {fields.map((field) => {
@@ -114,7 +119,7 @@ export function Fields({ data }: { data: NodeData }) {
         const Widget = field.secret && !display ? Box : widgets[field.widget] ?? Box;
         return (
           <div className="field" key={field.name}>
-            <span>{field.label ?? field.name}</span>
+            <span>{fieldLabel(field)}</span>
             <Widget
               data={data}
               field={field}
@@ -129,6 +134,17 @@ export function Fields({ data }: { data: NodeData }) {
           </div>
         );
       })}
+      {showEnableHint && (
+        <button
+          type="button"
+          className="nodrag quick-action"
+          disabled={data.offline}
+          onKeyDown={keep}
+          onClick={() => setField(data.machine.id, data.node.id, "enabled", true)}
+        >
+          {text.enableEngine}
+        </button>
+      )}
     </div>
   );
 }

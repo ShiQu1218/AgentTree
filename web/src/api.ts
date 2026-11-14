@@ -211,3 +211,48 @@ export function connect(onEvent: (event: ServerEvent) => void, onStatus: (connec
 export function localInfo(): Promise<{warnings?: string[]}> {
  return request("GET", "/api/v1/local/info");
 }
+
+export interface Folder {
+  path: string;
+  parent: string | null;
+  entries: { name: string; dir: boolean }[];
+}
+
+export function browseLocal(path: string): Promise<Folder> {
+  return request("POST", "/api/v1/local/browse", { path });
+}
+
+export interface CloudflarePeer {
+  machine: string;
+  name: string;
+  hostname: string;
+  clientId: string;
+}
+
+export interface CloudflareConfig {
+  teamDomain: string;
+  audience: string;
+  hostname: string;
+  listen?: string;
+  clientId: string;
+  clientSecret: string;
+  withoutTailscale: boolean;
+  peers: CloudflarePeer[];
+}
+
+export interface CloudflareSettingsResponse {
+  machine: string;
+  name: string;
+  configured: boolean;
+  secretSet: boolean;
+  error?: string;
+  config?: CloudflareConfig;
+}
+
+export function getCloudflareSettings(): Promise<CloudflareSettingsResponse> {
+  return request("GET", "/api/v1/local/cloudflare");
+}
+
+export function saveCloudflareSettings(enabled: boolean, config?: CloudflareConfig): Promise<CloudflareSettingsResponse> {
+  return request("PUT", "/api/v1/local/cloudflare", enabled ? { enabled, config } : { enabled: false });
+}

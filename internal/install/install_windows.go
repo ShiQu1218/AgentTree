@@ -33,10 +33,146 @@ func register(path string) error {
 	if err := registerAs(runValue, path); err != nil {
 		return err
 	}
+	_ = ensureUserPath(filepath.Dir(path))
+	_ = createShortcuts(path)
 	return StartDetached(path)
 }
 
-func unregister() error { return unregisterAs(runValue) }
+func unregister() error {
+	if err := unregisterAs(runValue); err != nil {
+		return err
+	}
+	if installed, err := target(); err == nil {
+		_ = removeUserPath(filepath.Dir(installed))
+	}
+	_ = removeShortcuts()
+	return nil
+}
+
+const envKey = `Environment`
+
+func ensureUserPath(dir string) error {
+	key, _, err := registry.CreateKey(registry.CURRENT_USER, envKey, registry.QUERY_VALUE|registry.SET_VALUE)
+	if err != nil {
+		return err
+	}
+	defer key.Close()
+	current, valType, err := key.GetStringValue("Path")
+	if err != nil && !errors.Is(err, registry.ErrNotExist) {
+		return err
+	}
+	if valType != registry.EXPAND_SZ && valType != registry.SZ {
+		valType = registry.EXPAND_SZ
+	}
+	next, changed := addPathEntry(current, dir)
+	if !changed {
+		return nil
+	}
+	if valType == registry.EXPAND_SZ {
+		return key.SetExpandStringValue("Path", next)
+	}
+	return key.SetStringValue("Path", next)
+}
+
+func removeUserPath(dir string) error {
+	key, err := registry.OpenKey(registry.CURRENT_USER, envKey, registry.QUERY_VALUE|registry.SET_VALUE)
+	if err != nil {
+		return err
+	}
+	defer key.Close()
+	current, valType, err := key.GetStringValue("Path")
+	if err != nil {
+		return err
+	}
+	next, changed := removePathEntry(current, dir)
+	if !changed {
+		return nil
+	}
+	if valType == registry.EXPAND_SZ {
+		return key.SetExpandStringValue("Path", next)
+	}
+	return key.SetStringValue("Path", next)
+}
+
+func addPathEntry(current, dir string) (string, bool) {
+	want := filepath.Clean(dir)
+	var entries []string
+	for _, item := range strings.Split(current, ";") {
+		trimmed := strings.TrimSpace(item)
+		if trimmed == "" {
+			continue
+		}
+		if strings.EqualFold(filepath.Clean(trimmed), want) {
+			return current, false
+		}
+		entries = append(entries, trimmed)
+	}
+	entries = append(entries, want)
+	return strings.Join(entries, ";"), true
+}
+
+func removePathEntry(current, dir string) (string, bool) {
+	want := filepath.Clean(dir)
+	var kept []string
+	changed := false
+	for _, item := range strings.Split(current, ";") {
+		trimmed := strings.TrimSpace(item)
+		if trimmed == "" {
+			continue
+		}
+		if strings.EqualFold(filepath.Clean(trimmed), want) {
+			changed = true
+			continue
+		}
+		kept = append(kept, trimmed)
+	}
+	if !changed {
+		return current, false
+	}
+	return strings.Join(kept, ";"), true
+}
+
+func shortcutPaths() []string {
+	var paths []string
+	if appData := os.Getenv("APPDATA"); appData != "" {
+		startMenu := filepath.Join(appData, "Microsoft", "Windows", "Start Menu", "Programs")
+		if info, err := os.Stat(startMenu); err == nil && info.IsDir() {
+			paths = append(paths, filepath.Join(startMenu, "AgentTree.lnk"))
+		}
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		desktop := filepath.Join(home, "Desktop")
+		if info, err := os.Stat(desktop); err == nil && info.IsDir() {
+			paths = append(paths, filepath.Join(desktop, "AgentTree.lnk"))
+		}
+	}
+	return paths
+}
+
+func createShortcuts(exe string) error {
+	var firstErr error
+	for _, lnk := range shortcutPaths() {
+		cmd := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command",
+			`$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:AGENTTREE_LNK); $s.TargetPath = $env:AGENTTREE_EXE; $s.Arguments = 'open'; $s.WorkingDirectory = $env:AGENTTREE_DIR; $s.IconLocation = "$env:AGENTTREE_EXE,0"; $s.WindowStyle = 7; $s.Description = 'AgentTree'; $s.Save()`)
+		cmd.Env = append(os.Environ(),
+			"AGENTTREE_LNK="+lnk,
+			"AGENTTREE_EXE="+exe,
+			"AGENTTREE_DIR="+filepath.Dir(exe),
+		)
+		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW, HideWindow: true}
+		if err := cmd.Run(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+func removeShortcuts() error {
+	for _, lnk := range shortcutPaths() {
+		_ = os.Remove(lnk)
+	}
+	return nil
+}
 
 func registerAs(name, path string) error {
 	key, _, err := registry.CreateKey(registry.CURRENT_USER, runKey, registry.SET_VALUE)

@@ -12,8 +12,9 @@ import {
   type NodeChange,
 } from "@xyflow/react";
 import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
-import { ApiError, localInfo, connect, createNode, deleteNode, patchNode, type NodeType, type Position, type Ref } from "./api";
-import { empty, inputPort, modelUseCount, outputPort, reduce, toFlow, typesOf, type FlowEdge, type FlowNode } from "./graph";
+import { ApiError, callNode, connect, createNode, deleteNode, localInfo, patchNode, type NodeType, type Position, type Ref } from "./api";
+import { ConnectionSettings } from "./ConnectionSettings";
+import { BUILTIN_TYPES, empty, inputPort, modelUseCount, outputPort, reduce, toFlow, typesOf, type FlowEdge, type FlowNode, type State } from "./graph";
 import { text } from "./i18n";
 import { PluginControls } from "./Plugins";
 import { NodeView } from "./nodes/NodeView";
@@ -33,6 +34,25 @@ interface AddMenu {
 
 function hostRef(machine: string): Ref {
   return { machine, node: "computer", port: "host" };
+}
+
+function pickAgentType(types: Record<string, NodeType>): NodeType | undefined {
+  const candidates = Object.values(types).filter((t) => t.face === "agent").sort((a, b) => a.title.localeCompare(b.title));
+  return candidates.find((t) => t.name === "claude-code.agent") ?? candidates[0];
+}
+
+function collectLLMRefs(state: State, preferredMachine: string): Ref[] {
+  const order = [preferredMachine, ...Object.keys(state.machines).filter((id) => id !== preferredMachine)];
+  const refs: Ref[] = [];
+  for (const owner of order) {
+    if (state.machines[owner]?.state !== "online") continue;
+    const ownerTypes = typesOf(state, owner);
+    for (const node of Object.values(state.nodes[owner] ?? {})) {
+      const llmOut = ownerTypes[node.type]?.outputs?.find((p) => p.type === "llm");
+      if (llmOut) refs.push({ machine: owner, node: node.id, port: llmOut.name });
+    }
+  }
+  return refs;
 }
 
 function sameRef(a: Ref, b: Ref): boolean {
@@ -111,8 +131,104 @@ function Graph() {
         const choices = Object.values(typesOf(state, from.machine)).filter((t) => t.name !== "computer" && t.inputs?.some((p) => p.type === port.type));
         if (choices.length) setMenu({ from, portType: port.type, choices: choices.sort((a, b) => a.title.localeCompare(b.title)), screen, flow: screenToFlowPosition(screen) });
       },
+      canQuickSetupAgent: (machine) => state.machines[machine]?.state === "online" && Boolean(pickAgentType(typesOf(state, machine))),
+      quickSetupAgent: async (machine) => {
+        if (state.machines[machine]?.state !== "online") return;
+        const machineTypes = typesOf(state, machine);
+        const agentType = pickAgentType(machineTypes);
+        if (!agentType) return;
+        try {
+          const owned = Object.values(state.nodes[machine] ?? {});
+          const base = state.nodes[machine]?.computer?.position ?? { x: 0, y: 0 };
+          const y = Math.round(base.y + Math.max(0, owned.filter((n) => n.id !== "computer").length) * 180);
+          const wsType = machineTypes.workspace ?? BUILTIN_TYPES.workspace;
+          let workspace = owned.find((n) => n.type === "workspace");
+          if (!workspace && wsType) {
+            workspace = await createNode(machine, {
+              type: wsType.name,
+              title: titleOf(wsType),
+              position: { x: Math.round(base.x + 340), y },
+              inputs: inputPort(wsType, "host") ? { host: [hostRef(machine)] } : {},
+            });
+            dispatch({ type: "node", machine, data: { node: workspace } });
+          }
+          const inputs: Record<string, Ref[]> = {};
+          const hostIn = agentType.inputs?.find((p) => p.type === "host");
+          if (hostIn) inputs[hostIn.name] = [hostRef(machine)];
+          const wsIn = agentType.inputs?.find((p) => p.type === "workspace");
+          const wsOut = wsType?.outputs?.find((p) => p.type === "workspace");
+          if (wsIn && workspace && wsOut) inputs[wsIn.name] = [{ machine, node: workspace.id, port: wsOut.name }];
+          const llmIn = agentType.inputs?.find((p) => p.type === "llm");
+          if (llmIn) {
+            const llmRefs = collectLLMRefs(state, machine);
+            if (llmRefs.length) inputs[llmIn.name] = llmIn.many ? llmRefs : [llmRefs[0]];
+          }
+          const createdAgent = await createNode(machine, {
+            type: agentType.name,
+            title: titleOf(agentType),
+            position: { x: Math.round(base.x + 680), y },
+            inputs,
+          });
+          dispatch({ type: "node", machine, data: { node: createdAgent } });
+
+          const terminalType = machineTypes.terminal ?? BUILTIN_TYPES.terminal;
+          const sessionOut = agentType.outputs?.find((p) => p.type === "session");
+          const sessionIn = terminalType.inputs?.find((p) => p.type === "session");
+          if (sessionOut && sessionIn) {
+            const termInputs: Record<string, Ref[]> = { [sessionIn.name]: [{ machine, node: createdAgent.id, port: sessionOut.name }] };
+            if (inputPort(terminalType, "host")) termInputs.host = [hostRef(machine)];
+            const createdTerminal = await createNode(machine, {
+              type: terminalType.name,
+              title: titleOf(terminalType),
+              position: { x: Math.round(base.x + 1040), y },
+              inputs: termInputs,
+            });
+            dispatch({ type: "node", machine, data: { node: createdTerminal } });
+          }
+        } catch (reason) {
+          fail(reason);
+        }
+      },
+      openAgentTerminal: async (machine, agentId) => {
+        if (state.machines[machine]?.state !== "online") return;
+        const agentNode = state.nodes[machine]?.[agentId];
+        if (!agentNode) return;
+        const machineTypes = typesOf(state, machine);
+        const agentType = machineTypes[agentNode.type];
+        const sessionOut = agentType?.outputs?.find((p) => p.type === "session");
+        const sessionPort = sessionOut?.name ?? "session";
+        const targetRef: Ref = { machine, node: agentId, port: sessionPort };
+
+        const existingTerminal = Object.values(state.nodes).some((owned) =>
+          Object.values(owned).some(
+            (n) => n.type === "terminal" && Object.values(n.inputs).some((refs) => refs.some((r) => sameRef(r, targetRef))),
+          ),
+        );
+        if (!existingTerminal) {
+          const terminalType = machineTypes.terminal ?? BUILTIN_TYPES.terminal;
+          const sessionIn = terminalType.inputs?.find((p) => p.type === "session");
+          if (sessionIn) {
+            const termInputs: Record<string, Ref[]> = { [sessionIn.name]: [targetRef] };
+            if (inputPort(terminalType, "host")) termInputs.host = [hostRef(machine)];
+            const created = await createNode(machine, {
+              type: terminalType.name,
+              title: titleOf(terminalType),
+              position: { x: Math.round(agentNode.position.x + 360), y: Math.round(agentNode.position.y) },
+              inputs: termInputs,
+            });
+            dispatch({ type: "node", machine, data: { node: created } });
+          }
+        }
+
+        const agentState = state.states[machine]?.[agentId];
+        const sessionValue = agentState?.outputs?.[sessionPort]?.value;
+        const notRunning = !sessionValue || agentState?.status.message === "Not started" || agentState?.status.state === "error";
+        if (notRunning && agentState?.status.state !== "starting") {
+          await callNode(machine, agentId, "start");
+        }
+      },
     }),
-    [patch, nodes, state, screenToFlowPosition],
+    [patch, nodes, state, screenToFlowPosition, fail],
   );
 
   const onNodesChange = useCallback((changes: NodeChange<FlowNode>[]) => setNodes((current) => applyNodeChanges(changes, current)), []);
@@ -262,7 +378,7 @@ function Graph() {
 
   return (
     <ActionsContext.Provider value={actions}>
-      <PluginControls state={state}>
+      <PluginControls state={state} toolbar={<ConnectionSettings />}>
       <ReactFlow
         nodes={nodes}
         edges={edges}

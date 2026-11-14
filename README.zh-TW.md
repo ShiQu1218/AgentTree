@@ -9,11 +9,12 @@
 ## 需求
 
 - Windows x64，或 Linux x64／arm64（包含 Raspberry Pi）
-- 已安裝並登入 [Tailscale](https://tailscale.com/download)，所有電腦使用同一個 Tailscale 帳號
+- 已安裝 [Tailscale](https://tailscale.com/download)（選填，但若要直接自動連線跨網路電腦，建議於所有電腦登入同一個 Tailscale 帳號）
+- 沒有登入 Tailscale 時，啟動等待頁也可直接點選「先以本機模式繼續」離線／單機使用，或改在畫布右上角「連線設定」設定 [Cloudflare](docs/cloudflare.md)（英文說明）。
 
 ## 安裝
 
-在每台電腦執行一行指令，不需要系統管理員權限。
+在每台電腦執行一行指令，不需要系統管理員權限（或直接雙擊下載的執行檔 `agenttree.exe` / `agenttree` 即可自動安裝並啟動）。
 
 Windows（PowerShell）：
 
@@ -33,9 +34,11 @@ curl -fsSL https://github.com/ShiQu1218/AgentTree/releases/latest/download/insta
 
 ## 使用
 
-- `agenttree open` 會在瀏覽器開啟畫布。
+- 直接從開始選單／桌面捷徑啟動，或執行 `agenttree` / `agenttree open`，都會自動安裝或背景啟動服務並開啟瀏覽器畫布。
 - 每台電腦安裝後幾秒內就會以節點出現。
-- 從電腦節點的圓點拖曳到畫布空白處，選擇**負載**，即可查看那台電腦的 CPU、記憶體與 GPU。
+- 在線上的電腦節點上點選**＋ 新增節點**（或直接點選／拖曳右側圓點）即可加入**負載**、**工作區**等節點；已安裝 AI 插件時可點選 **⚡ 一鍵建立 AI 助手** 自動建立並接好工作區、模型與終端機。
+- 在模型引擎設定好模型後可點選 **⚡ 立即啟用並載入模型**；在 AI 助手點選**開啟終端機**會自動啟動並打開終端機。
+- 右上角**連線設定**可查看並複製本機 Machine ID，或圖形化設定選填的 Cloudflare 跨網段連線。
 - 拖曳節點可移動位置，雙擊名稱可重新命名，選取後按 Delete 可刪除。
 - 關機的電腦會留在畫布上並以灰色顯示，保留最後已知的節點。
 

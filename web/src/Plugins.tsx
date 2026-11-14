@@ -7,7 +7,7 @@ export const PluginsContext = createContext<{ canInstall: (type: string) => bool
 
 interface Pending extends PluginSource { machines: string[]; replace: boolean }
 
-export function PluginControls({ state, children }: { state: State; children: ReactNode }) {
+export function PluginControls({ state, toolbar, children }: { state: State; toolbar?: ReactNode; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const [machine, setMachine] = useState("");
   const [installed, setInstalled] = useState<PluginInfo[]>([]);
@@ -99,7 +99,10 @@ export function PluginControls({ state, children }: { state: State; children: Re
   return (
     <PluginsContext.Provider value={{ canInstall: (type) => sourcesFor(type).length > 0, installMissing: (target, type) => { void installMissing(target, type); } }}>
       {children}
-      <button type="button" className="plugins-button" onClick={() => { setOpen(true); setError(""); }}>{text.plugins}</button>
+      <div className="top-actions">
+        {toolbar}
+        <button type="button" className="plugins-button" onClick={() => { setOpen(true); setError(""); }}>{text.plugins}</button>
+      </div>
       <dialog ref={dialog} className="plugins-panel" aria-labelledby="plugins-title" onCancel={(e) => { if (busy) e.preventDefault(); }} onClose={() => { setOpen(false); setPending(null); }}>
         <h2 id="plugins-title">{text.plugins}</h2>
         {pending ? (
