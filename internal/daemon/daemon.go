@@ -135,8 +135,28 @@ func Run(ctx context.Context, o Options) error {
 	}
 	defer cleanupPID()
 	_, d.loopPort, _ = net.SplitHostPort(listener.Addr().String())
+	standaloneCh := make(chan struct{}, 1)
 	var handlerMu sync.RWMutex
 	var handler http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/local/standalone" {
+			if _, ok := loadIdentity(o.DataDir); !ok {
+				id, err := newIdentity("localhost")
+				if err != nil {
+					auth.Error(w, http.StatusInternalServerError, "identity", err.Error())
+					return
+				}
+				if err := saveIdentity(o.DataDir, id); err != nil {
+					auth.Error(w, http.StatusInternalServerError, "identity", err.Error())
+					return
+				}
+			}
+			select {
+			case standaloneCh <- struct{}{}:
+			default:
+			}
+			http.Redirect(w, r, "/", http.StatusSeeOther)
+			return
+		}
 		_, err := d.source.Status(r.Context())
 		reason := ""
 		if err != nil {
@@ -147,7 +167,7 @@ func Run(ctx context.Context, o Options) error {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
 		w.WriteHeader(http.StatusServiceUnavailable)
-		fmt.Fprintf(w, "<!doctype html><title>Waiting for Tailscale</title><h1>Waiting for Tailscale</h1><p>%s</p>", html.EscapeString(reason))
+		fmt.Fprintf(w, "<!doctype html><meta charset=\"utf-8\"><title>Waiting for Tailscale</title><h1>Waiting for Tailscale</h1><p>%s</p><p>尚未偵測到 Tailscale 連線。你可以登入 Tailscale 後自動進入，或先以單機模式開啟畫布：</p><form method=\"post\" action=\"/api/v1/local/standalone\"><button type=\"submit\">免 Tailscale 先以單機模式開始 / Continue without Tailscale</button></form><p>單機模式的 Machine ID 會在之後登入 Tailscale 時改為 Tailscale 的 ID。<br>The local-mode machine ID changes to the Tailscale ID once you sign in to Tailscale.</p>", html.EscapeString(reason))
 	})
 	// Tunnel consumers (/t/) authorize by their random ID, not the canvas token; until tunnels exist they are not found.
 	var consumer http.Handler = http.NotFoundHandler()
@@ -191,7 +211,7 @@ func Run(ctx context.Context, o Options) error {
 		if err := d.standaloneIdentity(ctx); err != nil {
 			return err
 		}
-	} else if !d.bootstrap(ctx) {
+	} else if !d.bootstrap(ctx, standaloneCh) {
 		return nil // stopped while waiting for Tailscale
 	}
 
@@ -426,19 +446,24 @@ func (d *daemon) standaloneIdentity(ctx context.Context) error {
 }
 
 // bootstrap settles this machine's identity. Without a cached identity it
-// waits for Tailscale; it returns false if ctx ends first.
-func (d *daemon) bootstrap(ctx context.Context) bool {
+// waits for Tailscale or a local-only confirmation; it returns false if ctx ends first.
+func (d *daemon) bootstrap(ctx context.Context, standaloneCh <-chan struct{}) bool {
 	cached, haveCache := loadIdentity(d.o.DataDir)
 	waiting := false
 	for {
 		st, err := d.source.refresh(ctx)
 		if err == nil {
+			if next := identityOf(st.Self).Machine; haveCache && cached.Machine != next {
+				log.Printf("daemon: machine ID changes from %s to Tailscale's %s; update computers that list the old ID", cached.Machine, next)
+			}
 			d.adopt(st.Self)
 			return true
 		}
 		if haveCache {
 			log.Printf("daemon: Tailscale is unavailable (%v); serving this computer's nodes on loopback only", err)
+			d.mu.Lock()
 			d.id = cached
+			d.mu.Unlock()
 			return true
 		}
 		if !waiting {
@@ -448,6 +473,14 @@ func (d *daemon) bootstrap(ctx context.Context) bool {
 		select {
 		case <-ctx.Done():
 			return false
+		case <-standaloneCh:
+			if id, ok := loadIdentity(d.o.DataDir); ok {
+				log.Printf("daemon: starting in local mode without Tailscale (machine ID %s)", id.Machine)
+				d.mu.Lock()
+				d.id = id
+				d.mu.Unlock()
+				return true
+			}
 		case <-time.After(d.o.Retry):
 		}
 	}

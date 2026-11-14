@@ -1,13 +1,21 @@
 import type { NodeData } from "../graph";
 import { text } from "../i18n";
-import { useEffect, useState } from "react";
-import { accessSettings, screenSettings, type AccessSettings } from "../api";
+import { useContext, useEffect, useRef, useState } from "react";
+import { accessSettings, browseLocal, screenSettings, type AccessSettings } from "../api";
+import { FolderBrowser } from "./Path";
+import { ActionsContext } from "./Title";
+
+function parseFolders(raw: string): string[] {
+  return raw.split("\n").map((p) => p.trim()).filter(Boolean);
+}
 
 function AccessSetting({ data }: { data: NodeData }) {
   const [settings, setSettings] = useState<AccessSettings>();
   const [folders, setFolders] = useState("");
   const [busy, setBusy] = useState(false);
+  const [browsing, setBrowsing] = useState(false);
   const [error, setError] = useState(false);
+  const saveSeq = useRef(0);
   useEffect(() => {
     let active = true;
     void accessSettings(data.machine.id).then((s) => { if (active) { setSettings(s); setFolders(s.folders.join("\n")); } }).catch(() => {});
@@ -15,16 +23,60 @@ function AccessSetting({ data }: { data: NodeData }) {
   }, [data.machine.id]);
   if (!settings) return null;
   const editable = data.machine.self && !data.offline;
+  const save = (next: AccessSettings, { lock, syncFolders }: { lock: boolean; syncFolders: boolean }) => {
+    const seq = ++saveSeq.current;
+    if (lock) setBusy(true);
+    setError(false);
+    void accessSettings(data.machine.id, next)
+      .then((saved) => {
+        if (seq !== saveSeq.current) return;
+        setSettings(saved);
+        if (syncFolders) setFolders(saved.folders.join("\n"));
+      })
+      .catch(() => { if (seq === saveSeq.current) setError(true); })
+      .finally(() => { if (lock) setBusy(false); });
+  };
   return <div className="screen-setting nodrag" onKeyDown={(e) => e.stopPropagation()}>
-    <label>{text.allowAccess}<select aria-label={text.allowAccess} disabled={!editable || busy} value={settings.allowAccess} onChange={(e) => setSettings({ ...settings, allowAccess: e.target.value as AccessSettings["allowAccess"] })}>
+    <label>{text.allowAccess}<select aria-label={text.allowAccess} disabled={!editable || busy} value={settings.allowAccess} onChange={(e) => {
+      const next = { ...settings, allowAccess: e.target.value as AccessSettings["allowAccess"] };
+      setSettings(next);
+      save({ ...next, folders: parseFolders(folders) }, { lock: false, syncFolders: false });
+    }}>
       <option value="on">{text.on}</option><option value="folders">{text.foldersOnly}</option><option value="off">{text.off}</option>
     </select></label>
-    <label><input type="checkbox" checked={settings.allowRemotePluginInstall} disabled={!editable || busy} onChange={(e) => setSettings({ ...settings, allowRemotePluginInstall: e.target.checked })} />{text.allowRemotePluginInstall}</label>
-    {settings.allowAccess === "folders" && <label>{text.allowedFolders}<textarea aria-label={text.allowedFolders} disabled={!editable || busy} value={folders} onChange={(e) => setFolders(e.target.value)} /></label>}
+    <label><input type="checkbox" checked={settings.allowRemotePluginInstall} disabled={!editable || busy} onChange={(e) => {
+      const next = { ...settings, allowRemotePluginInstall: e.target.checked };
+      setSettings(next);
+      save({ ...next, folders: parseFolders(folders) }, { lock: false, syncFolders: false });
+    }} />{text.allowRemotePluginInstall}</label>
+    {settings.allowAccess === "folders" && (
+      <>
+        <label>{text.allowedFolders}<textarea aria-label={text.allowedFolders} disabled={!editable || busy} value={folders} onChange={(e) => setFolders(e.target.value)} /></label>
+        {editable && (
+          <div className="path-widget">
+            <button type="button" disabled={busy} onClick={() => setBrowsing(true)}>{text.addFolder}</button>
+          </div>
+        )}
+        {browsing && editable && (
+          <FolderBrowser
+            initialPath=""
+            disabled={busy}
+            browse={browseLocal}
+            onSelect={(chosen) => {
+              const current = parseFolders(folders);
+              const nextFolders = current.includes(chosen) ? current : [...current, chosen];
+              setFolders(nextFolders.join("\n"));
+              setBrowsing(false);
+              save({ ...settings, folders: nextFolders }, { lock: true, syncFolders: true });
+            }}
+            close={() => setBrowsing(false)}
+          />
+        )}
+      </>
+    )}
     <p className="sub">{text.accessWarning}</p>
     {editable && <button disabled={busy} onClick={() => {
-      setBusy(true); setError(false);
-      void accessSettings(data.machine.id, { ...settings, folders: folders.split("\n").map((p) => p.trim()).filter(Boolean) }).then(setSettings).catch(() => setError(true)).finally(() => setBusy(false));
+      save({ ...settings, folders: parseFolders(folders) }, { lock: true, syncFolders: true });
     }}>{text.saveAccess}</button>}
     {error && <p role="alert">{text.requestFailed}</p>}
   </div>;
@@ -52,7 +104,9 @@ const stateText = { online: text.online, offline: text.offline, incompatible: te
 
 /** The body of a Computer node. */
 export function ComputerFace({ data }: { data: NodeData }) {
-  const { machine, showDns, update } = data;
+  const { machine, showDns, update, offline, node, type } = data;
+  const { addFromOutput, canQuickSetupAgent, quickSetupAgent } = useContext(ActionsContext);
+  const hostPort = type?.outputs?.find((p) => p.type === "host")?.name;
   return (
     <>
       <p className="sub">
@@ -60,6 +114,26 @@ export function ComputerFace({ data }: { data: NodeData }) {
       </p>
       {showDns && <p className="sub mono">{machine.dnsName}</p>}
       {update && <p className="notice">{update === "this" ? text.updateThis : text.updateThat}</p>}
+      {!offline && machine.state === "online" && (hostPort || canQuickSetupAgent?.(machine.id)) && (
+        <div className="computer-actions nodrag" onKeyDown={(e) => e.stopPropagation()}>
+          {hostPort && (
+            <button
+              type="button"
+              onClick={(e) => {
+                const rect = e.currentTarget.closest(".node")!.getBoundingClientRect();
+                addFromOutput({ machine: machine.id, node: node.id, port: hostPort }, { x: rect.right + 12, y: rect.top });
+              }}
+            >
+              {text.quickAdd}
+            </button>
+          )}
+          {canQuickSetupAgent?.(machine.id) && (
+            <button type="button" className="quick-action" onClick={() => void quickSetupAgent?.(machine.id)}>
+              {text.quickAgent}
+            </button>
+          )}
+        </div>
+      )}
       {machine.self && machine.state === "online" && <ScreenSetting />}
       {machine.state === "online" && <AccessSetting data={data} />}
     </>

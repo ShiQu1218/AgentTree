@@ -3,7 +3,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -13,6 +12,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -37,12 +37,15 @@ const (
 const usage = `AgentTree wires your computers, engines and agents together on one canvas.
 
 Usage:
+  agenttree            install or start in the background, and open the canvas
   agenttree install    install for this user, start at sign-in, open the canvas
   agenttree update     download, verify and install the latest release
   agenttree uninstall  stop and remove it (your settings are kept)
-  agenttree open       open the canvas in your browser
+  agenttree open       open the canvas in your browser (starts if needed)
   agenttree run        run in this terminal
   agenttree start      run in the background
+  agenttree stop       stop the background service
+  agenttree restart    restart the background service
   agenttree version    print the version
 `
 
@@ -54,6 +57,9 @@ func main() {
 }
 
 func dispatch(args []string) error {
+	if len(args) == 0 {
+		return quickLaunch()
+	}
 	if len(args) != 1 {
 		fmt.Fprint(os.Stderr, usage)
 		return fmt.Errorf("expected one command")
@@ -69,6 +75,14 @@ func dispatch(args []string) error {
 			return err
 		}
 		return install.StartDetached(exe)
+	case "stop":
+		if err := stopSelf(); err != nil {
+			return err
+		}
+		fmt.Println("AgentTree is stopped.")
+		return nil
+	case "restart":
+		return restartSelf()
 	case "install":
 		return installSelf()
 	case "update":
@@ -82,10 +96,142 @@ func dispatch(args []string) error {
 	case "version":
 		fmt.Println(version)
 		return nil
+	case "help", "-h", "--help":
+		fmt.Fprint(os.Stdout, usage)
+		return nil
 	default:
 		fmt.Fprint(os.Stderr, usage)
 		return fmt.Errorf("unknown command %q", args[0])
 	}
+}
+
+type launchOps struct {
+	serving        func() bool
+	isInstalled    func() bool
+	installedNewer func() bool
+	install        func() error
+	startAndOpen   func() error
+	open           func() error
+}
+
+func quickLaunch() error {
+	return runQuickLaunch(launchOps{
+		serving:        isServingNow,
+		isInstalled:    install.IsCurrentInstalled,
+		installedNewer: installedIsNewer,
+		install:        installSelf,
+		startAndOpen:   startAndOpen,
+		open:           openCanvas,
+	})
+}
+
+func runQuickLaunch(ops launchOps) error {
+	if !ops.isInstalled() {
+		if ops.installedNewer == nil || !ops.installedNewer() {
+			return ops.install()
+		}
+		fmt.Println("A newer AgentTree is already installed; opening it instead of replacing it.")
+	}
+	if ops.serving() {
+		return ops.open()
+	}
+	return ops.startAndOpen()
+}
+
+// installedIsNewer reports whether the installed copy is a newer release than this binary,
+// so double-clicking an old download does not downgrade it.
+func installedIsNewer() bool {
+	exe, err := install.Target()
+	if err != nil || !install.IsInstalled() {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe, "version")
+	proc.HideWindow(cmd)
+	out, err := cmd.Output()
+	if err != nil {
+		return false
+	}
+	return newerVersion(strings.TrimSpace(string(out)), version)
+}
+
+// newerVersion reports a > b for "vX.Y.Z" versions; unparsable ones such as "dev" never compare newer.
+func newerVersion(a, b string) bool {
+	pa, okA := parseVersion(a)
+	pb, okB := parseVersion(b)
+	if !okA || !okB {
+		return false
+	}
+	for i := range pa {
+		if pa[i] != pb[i] {
+			return pa[i] > pb[i]
+		}
+	}
+	return false
+}
+
+func parseVersion(v string) ([3]int, bool) {
+	var parsed [3]int
+	parts := strings.SplitN(strings.TrimPrefix(v, "v"), ".", 3)
+	if len(parts) != 3 {
+		return parsed, false
+	}
+	for i, part := range parts {
+		part, _, _ = strings.Cut(part, "-")
+		n, err := strconv.Atoi(part)
+		if err != nil {
+			return parsed, false
+		}
+		parsed[i] = n
+	}
+	return parsed, true
+}
+
+type stopOps struct {
+	signalTray func() bool
+	isRunning  func() bool
+	stopForce  func() error
+	waitStep   time.Duration
+}
+
+func stopSelf() error {
+	return runStop(stopOps{
+		signalTray: signalTrayClose,
+		isRunning: func() bool {
+			dir, err := daemon.DefaultDataDir()
+			return err == nil && daemon.CheckRunning(dir) == nil
+		},
+		stopForce: install.Stop,
+		waitStep:  100 * time.Millisecond,
+	})
+}
+
+func runStop(ops stopOps) error {
+	if ops.signalTray != nil && ops.signalTray() {
+		deadline := time.Now().Add(2 * time.Second)
+		for ops.isRunning != nil && ops.isRunning() && time.Now().Before(deadline) {
+			time.Sleep(ops.waitStep)
+		}
+	}
+	if ops.stopForce != nil {
+		return ops.stopForce()
+	}
+	return nil
+}
+
+func restartSelf() error {
+	if err := stopSelf(); err != nil {
+		return err
+	}
+	exe, err := install.Target()
+	if err != nil || !install.IsInstalled() {
+		exe, err = os.Executable()
+		if err != nil {
+			return err
+		}
+	}
+	return install.StartDetached(exe)
 }
 
 func runDaemon() error {
@@ -107,6 +253,8 @@ func runDaemon() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	stopTray := startTray(stop)
+	defer stopTray()
 	p := &providers{}
 	defer func() {
 		if p.host != nil {
@@ -160,10 +308,10 @@ func canvasURL() (string, error) {
 
 // installSelf installs this binary, waits for the daemon to answer and opens the canvas.
 func installSelf() error {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	if _, err := tailnet.NewCLI().Status(ctx); err != nil && !cloudflareOnly() {
-		return errors.New("Tailscale is not signed in. Sign in, then run this command again.")
+		fmt.Println("Note: Tailscale is not signed in yet. You can sign in later or continue in local mode from the browser.")
 	}
 	exe, err := os.Executable()
 	if err != nil {
@@ -179,7 +327,7 @@ func installSelf() error {
 		return fmt.Errorf("AgentTree was installed but is not answering yet; see %s", filepath.Join(dir, logFile))
 	}
 	fmt.Println("AgentTree is running and will start when you sign in.")
-	return openCanvas()
+	return openCanvasDirect()
 }
 
 // cloudflareOnly reports that cloudflare.json sets this computer up without Tailscale.
@@ -190,6 +338,20 @@ func cloudflareOnly() bool {
 	}
 	cfg, err := cloudflare.Load(dir)
 	return err == nil && cfg != nil && cfg.WithoutTailscale
+}
+
+func isServingNow() bool {
+	url, err := canvasURL()
+	if err != nil {
+		return false
+	}
+	client := &http.Client{Timeout: 500 * time.Millisecond}
+	res, err := client.Get(url)
+	if err != nil {
+		return false
+	}
+	res.Body.Close()
+	return true
 }
 
 func waitUntilServing(limit time.Duration) bool {
@@ -208,7 +370,33 @@ func waitUntilServing(limit time.Duration) bool {
 	return false
 }
 
+func startAndOpen() error {
+	exe, err := install.Target()
+	if err != nil || !install.IsInstalled() {
+		exe, err = os.Executable()
+		if err != nil {
+			return err
+		}
+	}
+	if err := install.StartDetached(exe); err != nil {
+		return err
+	}
+	if !waitUntilServing(startWait) {
+		dir, _ := daemon.DefaultDataDir()
+		return fmt.Errorf("AgentTree was started but is not answering yet; see %s", filepath.Join(dir, logFile))
+	}
+	return openCanvasDirect()
+}
+
 func openCanvas() error {
+	if _, err := canvasURL(); err != nil {
+		fmt.Println("Starting AgentTree...")
+		return startAndOpen()
+	}
+	return openCanvasDirect()
+}
+
+func openCanvasDirect() error {
 	url, err := canvasURL()
 	if err != nil {
 		return err

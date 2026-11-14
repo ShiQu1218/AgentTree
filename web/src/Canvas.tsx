@@ -11,9 +11,10 @@ import {
   type FinalConnectionState,
   type NodeChange,
 } from "@xyflow/react";
-import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
-import { ApiError, localInfo, connect, createNode, deleteNode, patchNode, type NodeType, type Position, type Ref } from "./api";
-import { empty, inputPort, modelUseCount, outputPort, reduce, toFlow, typesOf, type FlowEdge, type FlowNode } from "./graph";
+import { useCallback, useEffect, useMemo, useLayoutEffect, useReducer, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { ApiError, callNode, connect, createNode, deleteNode, localInfo, patchNode, type NodeType, type Position, type Ref } from "./api";
+import { ConnectionSettings } from "./ConnectionSettings";
+import { BUILTIN_TYPES, empty, inputPort, modelUseCount, outputPort, reduce, toFlow, typesOf, type FlowEdge, type FlowNode, type State } from "./graph";
 import { text } from "./i18n";
 import { PluginControls } from "./Plugins";
 import { NodeView } from "./nodes/NodeView";
@@ -21,18 +22,67 @@ import { ActionsContext, type Actions } from "./nodes/Title";
 
 const nodeTypes = { node: NodeView };
 
-/** The menu shown after a wire is dropped on empty canvas: which nodes can take that wire. */
-interface AddMenu {
-  /** The output the wire was dragged from. The new node is created on its machine. */
-  from: Ref;
-  portType: string;
-  choices: NodeType[];
+interface MenuItem {
+  key: string;
+  label: string;
+  run: () => void;
+}
+
+interface MenuGroup {
+  key: string;
+  /** Shown above the items when the menu holds more than one computer. */
+  label?: string;
+  items: MenuItem[];
+}
+
+/** The canvas menu: after a wire is dropped on empty canvas, or on a right-click of the canvas or a node. */
+interface CanvasMenu {
+  label: string;
   screen: Position;
-  flow: Position;
+  groups: MenuGroup[];
+  /** Shown instead of items when there are none. */
+  empty?: string;
+  /** Shown above the items, to explain them. */
+  note?: string;
+}
+
+/** The output a new node is wired to when it is added from a dropped wire. */
+interface WiredFrom {
+  ref: Ref;
+  portType: string;
+}
+
+function byTitle(a: NodeType, b: NodeType): number {
+  return a.title.localeCompare(b.title);
+}
+
+function nodeKey(machine: string, node: string): string {
+  return `${machine}/${node}`;
 }
 
 function hostRef(machine: string): Ref {
   return { machine, node: "computer", port: "host" };
+}
+
+function pickAgentType(types: Record<string, NodeType>): NodeType | undefined {
+  const candidates = Object.values(types).filter((t) => t.face === "agent").sort((a, b) => a.title.localeCompare(b.title));
+  return candidates.find((t) => t.name === "claude-code.agent") ?? candidates[0];
+}
+
+/** LLM outputs of the preferred machine, or else of the first other online machine that has any. */
+function collectLLMRefs(state: State, preferredMachine: string): Ref[] {
+  const order = [preferredMachine, ...Object.keys(state.machines).filter((id) => id !== preferredMachine)];
+  for (const owner of order) {
+    if (state.machines[owner]?.state !== "online") continue;
+    const ownerTypes = typesOf(state, owner);
+    const refs: Ref[] = [];
+    for (const node of Object.values(state.nodes[owner] ?? {})) {
+      const llmOut = ownerTypes[node.type]?.outputs?.find((p) => p.type === "llm");
+      if (llmOut) refs.push({ machine: owner, node: node.id, port: llmOut.name });
+    }
+    if (refs.length) return refs;
+  }
+  return [];
 }
 
 function sameRef(a: Ref, b: Ref): boolean {
@@ -55,7 +105,20 @@ function Graph() {
   const [error, setError] = useState<string | null>(null);
   const [nodes, setNodes] = useState<FlowNode[]>([]);
   const [selectedWires, setSelectedWires] = useState<ReadonlySet<string>>(new Set());
-  const [menu, setMenu] = useState<AddMenu | null>(null);
+  const [menu, setMenu] = useState<CanvasMenu | null>(null);
+  // Nodes this browser deleted, so a late reply to an earlier change cannot bring them back.
+  const deletedNodes = useRef(new Set<string>());
+  const menuElement = useRef<HTMLDivElement>(null);
+
+  // Keep the menu inside the window when it opens near an edge.
+  useLayoutEffect(() => {
+    const el = menuElement.current;
+    if (!menu || !el) return;
+    const margin = 8;
+    const { width, height } = el.getBoundingClientRect();
+    el.style.left = `${Math.max(margin, Math.min(menu.screen.x, window.innerWidth - width - margin))}px`;
+    el.style.top = `${Math.max(margin, Math.min(menu.screen.y, window.innerHeight - height - margin))}px`;
+  }, [menu]);
   // Bumped after a failed request so the canvas returns to what the server last reported.
   const [resync, bumpResync] = useReducer((n: number) => n + 1, 0);
   const { screenToFlowPosition } = useReactFlow();
@@ -83,7 +146,46 @@ function Graph() {
   const patch = useCallback(
     (machine: string, node: string, change: Parameters<typeof patchNode>[2]) => {
       patchNode(machine, node, change)
-        .then((updated) => dispatch({ type: "node", machine, data: { node: updated } }))
+        .then((updated) => {
+          if (!deletedNodes.current.has(nodeKey(machine, node))) dispatch({ type: "node", machine, data: { node: updated } });
+        })
+        .catch(fail);
+    },
+    [fail],
+  );
+
+  /** Deletes nodes and drops them from the canvas at once, instead of waiting for the event stream. */
+  const removeNodes = useCallback(
+    (deleted: FlowNode[]) => {
+      for (const { data } of deleted) {
+        const machine = data.machine.id;
+        const id = data.node.id;
+        const key = nodeKey(machine, id);
+        const forget = () => dispatch({ type: "node.deleted", machine, data: { id } });
+        deletedNodes.current.add(key);
+        deleteNode(machine, id)
+          .then(forget)
+          .catch((reason: unknown) => {
+            // Already gone on its owner: the canvas only missed that news.
+            if (reason instanceof ApiError && reason.status === 404) return forget();
+            deletedNodes.current.delete(key);
+            fail(reason);
+          });
+      }
+    },
+    [fail],
+  );
+
+  const createAt = useCallback(
+    (machine: string, type: NodeType, flowPosition: Position, from?: WiredFrom) => {
+      setMenu(null);
+      const inputs: Record<string, Ref[]> = {};
+      if (inputPort(type, "host")) inputs.host = [hostRef(machine)];
+      const wired = from && from.portType !== "host" ? type.inputs?.find((p) => p.type === from.portType) : undefined;
+      if (from && wired) inputs[wired.name] = [from.ref];
+      const position = { x: Math.round(flowPosition.x), y: Math.round(flowPosition.y) };
+      createNode(machine, { type: type.name, title: titleOf(type), position, inputs })
+        .then((created) => dispatch({ type: "node", machine, data: { node: created } }))
         .catch(fail);
     },
     [fail],
@@ -108,11 +210,112 @@ function Graph() {
         const source = nodes.find((n) => n.data.machine.id === from.machine && n.data.node.id === from.node);
         const port = outputPort(source?.data.type, from.port);
         if (!port || source?.data.offline) return;
-        const choices = Object.values(typesOf(state, from.machine)).filter((t) => t.name !== "computer" && t.inputs?.some((p) => p.type === port.type));
-        if (choices.length) setMenu({ from, portType: port.type, choices: choices.sort((a, b) => a.title.localeCompare(b.title)), screen, flow: screenToFlowPosition(screen) });
+        const flowPosition = screenToFlowPosition(screen);
+        const items = Object.values(typesOf(state, from.machine))
+          .filter((t) => t.name !== "computer" && t.inputs?.some((p) => p.type === port.type))
+          .sort(byTitle)
+          .map((t) => ({ key: t.name, label: titleOf(t), run: () => createAt(from.machine, t, flowPosition, { ref: from, portType: port.type }) }));
+        setMenu({ label: port.type === "host" ? text.addMenu : text.addNode, screen, groups: [{ key: from.machine, items }], empty: text.noCompatibleNodes });
+      },
+      canQuickSetupAgent: (machine) => state.machines[machine]?.state === "online" && Boolean(pickAgentType(typesOf(state, machine))),
+      quickSetupAgent: async (machine) => {
+        if (state.machines[machine]?.state !== "online") return;
+        const machineTypes = typesOf(state, machine);
+        const agentType = pickAgentType(machineTypes);
+        if (!agentType) return;
+        try {
+          const owned = Object.values(state.nodes[machine] ?? {});
+          const base = state.nodes[machine]?.computer?.position ?? { x: 0, y: 0 };
+          const y = Math.round(base.y + Math.max(0, owned.filter((n) => n.id !== "computer").length) * 180);
+          const wsType = machineTypes.workspace ?? BUILTIN_TYPES.workspace;
+          let workspace = owned.find((n) => n.type === "workspace");
+          if (!workspace && wsType) {
+            workspace = await createNode(machine, {
+              type: wsType.name,
+              title: titleOf(wsType),
+              position: { x: Math.round(base.x + 340), y },
+              inputs: inputPort(wsType, "host") ? { host: [hostRef(machine)] } : {},
+            });
+            dispatch({ type: "node", machine, data: { node: workspace } });
+          }
+          const inputs: Record<string, Ref[]> = {};
+          const hostIn = agentType.inputs?.find((p) => p.type === "host");
+          if (hostIn) inputs[hostIn.name] = [hostRef(machine)];
+          const wsIn = agentType.inputs?.find((p) => p.type === "workspace");
+          const wsOut = wsType?.outputs?.find((p) => p.type === "workspace");
+          if (wsIn && workspace && wsOut) inputs[wsIn.name] = [{ machine, node: workspace.id, port: wsOut.name }];
+          const llmIn = agentType.inputs?.find((p) => p.type === "llm");
+          if (llmIn) {
+            const llmRefs = collectLLMRefs(state, machine);
+            if (llmRefs.length) inputs[llmIn.name] = llmIn.many ? llmRefs : [llmRefs[0]];
+          }
+          const createdAgent = await createNode(machine, {
+            type: agentType.name,
+            title: titleOf(agentType),
+            position: { x: Math.round(base.x + 680), y },
+            inputs,
+          });
+          dispatch({ type: "node", machine, data: { node: createdAgent } });
+
+          const terminalType = machineTypes.terminal ?? BUILTIN_TYPES.terminal;
+          const sessionOut = agentType.outputs?.find((p) => p.type === "session");
+          const sessionIn = terminalType.inputs?.find((p) => p.type === "session");
+          if (sessionOut && sessionIn) {
+            const termInputs: Record<string, Ref[]> = { [sessionIn.name]: [{ machine, node: createdAgent.id, port: sessionOut.name }] };
+            if (inputPort(terminalType, "host")) termInputs.host = [hostRef(machine)];
+            const createdTerminal = await createNode(machine, {
+              type: terminalType.name,
+              title: titleOf(terminalType),
+              position: { x: Math.round(base.x + 1040), y },
+              inputs: termInputs,
+            });
+            dispatch({ type: "node", machine, data: { node: createdTerminal } });
+          }
+        } catch (reason) {
+          fail(reason);
+        }
+      },
+      openAgentTerminal: async (machine, agentId) => {
+        if (state.machines[machine]?.state !== "online") return;
+        const agentNode = state.nodes[machine]?.[agentId];
+        if (!agentNode) return;
+        const machineTypes = typesOf(state, machine);
+        const agentType = machineTypes[agentNode.type];
+        const sessionOut = agentType?.outputs?.find((p) => p.type === "session");
+        const sessionPort = sessionOut?.name ?? "session";
+        const targetRef: Ref = { machine, node: agentId, port: sessionPort };
+
+        const existingTerminal = Object.values(state.nodes).some((owned) =>
+          Object.values(owned).some(
+            (n) => n.type === "terminal" && Object.values(n.inputs).some((refs) => refs.some((r) => sameRef(r, targetRef))),
+          ),
+        );
+        // Without a session output there is nothing a terminal could attach to.
+        if (sessionOut && !existingTerminal) {
+          const terminalType = machineTypes.terminal ?? BUILTIN_TYPES.terminal;
+          const sessionIn = terminalType.inputs?.find((p) => p.type === "session");
+          if (sessionIn) {
+            const termInputs: Record<string, Ref[]> = { [sessionIn.name]: [targetRef] };
+            if (inputPort(terminalType, "host")) termInputs.host = [hostRef(machine)];
+            const created = await createNode(machine, {
+              type: terminalType.name,
+              title: titleOf(terminalType),
+              position: { x: Math.round(agentNode.position.x + 360), y: Math.round(agentNode.position.y) },
+              inputs: termInputs,
+            });
+            dispatch({ type: "node", machine, data: { node: created } });
+          }
+        }
+
+        const agentState = state.states[machine]?.[agentId];
+        const sessionValue = agentState?.outputs?.[sessionPort]?.value;
+        const notRunning = !sessionValue || agentState?.status.message === "Not started" || agentState?.status.state === "error";
+        if (notRunning && agentState?.status.state !== "starting") {
+          await callNode(machine, agentId, "start");
+        }
       },
     }),
-    [patch, nodes, state, screenToFlowPosition],
+    [patch, nodes, state, screenToFlowPosition, fail, createAt],
   );
 
   const onNodesChange = useCallback((changes: NodeChange<FlowNode>[]) => setNodes((current) => applyNodeChanges(changes, current)), []);
@@ -145,24 +348,81 @@ function Graph() {
     [fail],
   );
 
-  const onNodesDelete = useCallback(
-    (deleted: FlowNode[]) => {
-      for (const { data } of deleted) {
-        deleteNode(data.machine.id, data.node.id).catch(fail);
-      }
+  /** Right-click on empty canvas: every node type each online computer can host, placed where the click was. */
+  const onPaneContextMenu = useCallback(
+    (event: MouseEvent | ReactMouseEvent) => {
+      event.preventDefault();
+      const screen = { x: event.clientX, y: event.clientY };
+      const flowPosition = screenToFlowPosition(screen);
+      const online = Object.values(state.machines)
+        .filter((m) => m.state === "online")
+        .sort((a, b) => Number(b.self) - Number(a.self) || a.name.localeCompare(b.name));
+      const groups = online
+        .map((m) => ({
+          key: m.id,
+          label: online.length > 1 ? (m.self ? `${m.name} (${text.thisComputer})` : m.name) : undefined,
+          items: Object.values(typesOf(state, m.id))
+            .filter((t) => t.name !== "computer")
+            .sort(byTitle)
+            .map((t) => ({ key: nodeKey(m.id, t.name), label: titleOf(t), run: () => createAt(m.id, t, flowPosition) })),
+        }))
+        .filter((g) => g.items.length > 0);
+      setMenu({ label: text.addNode, screen, groups, empty: text.noNodeTypes });
     },
-    [fail],
+    [state, screenToFlowPosition, createAt],
+  );
+
+  /** Right-click on a node: add from a computer, or delete any other node. */
+  const onNodeContextMenu = useCallback(
+    (event: ReactMouseEvent, node: FlowNode) => {
+      event.preventDefault();
+      const screen = { x: event.clientX, y: event.clientY };
+      const { machine, type, offline } = node.data;
+      if (offline) return;
+      const items: MenuItem[] = [];
+      const hostPort = type?.outputs?.find((p) => p.type === "host")?.name;
+      if (hostPort) {
+        items.push({ key: "add", label: text.quickAdd, run: () => actions.addFromOutput({ machine: machine.id, node: node.data.node.id, port: hostPort }, screen) });
+      }
+      if (node.deletable !== false) {
+        items.push({ key: "delete", label: text.deleteNode, run: () => { setMenu(null); removeNodes([node]); } });
+      }
+      if (items.length) setMenu({ label: node.data.node.title, screen, groups: [{ key: node.id, items }] });
+    },
+    [actions, removeNodes],
   );
 
   const onEdgesDelete = useCallback(
     (deleted: FlowEdge[]) => {
+      // One change per input port, so deleting several wires of a port keeps none of them.
+      const byPort = new Map<string, { machine: string; node: string; port: string; refs: Ref[] }>();
       for (const { data } of deleted) {
         if (!data) continue;
-        const refs = state.nodes[data.machine]?.[data.node]?.inputs[data.port] ?? [];
-        patch(data.machine, data.node, { inputs: { [data.port]: refs.filter((r) => !sameRef(r, data.ref)) } });
+        const key = `${nodeKey(data.machine, data.node)}:${data.port}`;
+        const entry = byPort.get(key) ?? { machine: data.machine, node: data.node, port: data.port, refs: state.nodes[data.machine]?.[data.node]?.inputs[data.port] ?? [] };
+        byPort.set(key, { ...entry, refs: entry.refs.filter((r) => !sameRef(r, data.ref)) });
       }
+      for (const { machine, node, port, refs } of byPort.values()) patch(machine, node, { inputs: { [port]: refs } });
     },
     [state.nodes, patch],
+  );
+
+  /** Right-click on a wire: delete it, or say why a host wire stays. */
+  const onEdgeContextMenu = useCallback(
+    (event: ReactMouseEvent, edge: FlowEdge) => {
+      event.preventDefault();
+      const screen = { x: event.clientX, y: event.clientY };
+      const target = nodes.find((n) => n.id === edge.target);
+      if (edge.deletable !== false) {
+        setMenu({ label: text.wireMenu, screen, groups: [{ key: edge.id, items: [{ key: "delete", label: text.deleteWire, run: () => { setMenu(null); onEdgesDelete([edge]); } }] }] });
+        return;
+      }
+      const items: MenuItem[] = target && target.deletable !== false
+        ? [{ key: "delete-node", label: text.deleteNode, run: () => { setMenu(null); removeNodes([target]); } }]
+        : [];
+      setMenu({ label: text.wireMenu, screen, groups: [{ key: edge.id, items }], note: text.hostWireStays, empty: text.hostWireStays });
+    },
+    [nodes, onEdgesDelete, removeNodes],
   );
 
   const find = useCallback((id: string | null) => nodes.find((n) => n.id === id), [nodes]);
@@ -247,22 +507,9 @@ function Graph() {
     [actions],
   );
 
-  const add = (target: AddMenu, type: NodeType) => {
-    setMenu(null);
-    const machine = target.from.machine;
-    const inputs: Record<string, Ref[]> = {};
-    if (inputPort(type, "host")) inputs.host = [hostRef(machine)];
-    const wired = type.inputs?.find((p) => p.type === target.portType);
-    if (wired && target.portType !== "host") inputs[wired.name] = [target.from];
-    const position = { x: Math.round(target.flow.x), y: Math.round(target.flow.y) };
-    createNode(machine, { type: type.name, title: titleOf(type), position, inputs })
-      .then((created) => dispatch({ type: "node", machine, data: { node: created } }))
-      .catch(fail);
-  };
-
   return (
     <ActionsContext.Provider value={actions}>
-      <PluginControls state={state}>
+      <PluginControls state={state} toolbar={<ConnectionSettings />}>
       <ReactFlow
         nodes={nodes}
         edges={edges}
@@ -270,7 +517,11 @@ function Graph() {
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onNodeDragStop={onNodeDragStop}
-        onNodesDelete={onNodesDelete}
+        onNodesDelete={removeNodes}
+        onPaneContextMenu={onPaneContextMenu}
+        onNodeContextMenu={onNodeContextMenu}
+        onEdgeContextMenu={onEdgeContextMenu}
+        onMoveStart={() => setMenu(null)}
         onEdgesDelete={onEdgesDelete}
         onConnect={onConnect}
         onConnectEnd={onConnectEnd}
@@ -286,7 +537,7 @@ function Graph() {
         <Controls showInteractive={false} />
       </ReactFlow>
 
-      {nodes.length === 0 && <p className="empty">{text.connecting}</p>}
+      {nodes.length === 0 ? <p className="empty">{text.connecting}</p> : <p className="canvas-hint">{text.canvasHint}</p>}
       {connected && state.tailnet?.available === false && <p className="bar" role="status" data-testid="tailnet-bar">{text.tailnetDown} {state.tailnet.reason}</p>}
       {!connected && (
         <p className="bar" role="status">
@@ -303,9 +554,10 @@ function Graph() {
       )}
       {menu && (
         <div
+          ref={menuElement}
           className="menu"
           role="menu"
-          aria-label={menu.portType === "host" ? text.addMenu : text.addNode}
+          aria-label={menu.label}
           style={{ left: menu.screen.x, top: menu.screen.y }}
           onKeyDown={(e) => {
             if (e.key === "Escape") setMenu(null);
@@ -317,11 +569,21 @@ function Graph() {
             items[next]?.focus();
           }}
         >
-          {menu.choices.map((type, index) => (
-            <button type="button" role="menuitem" key={type.name} autoFocus={index === 0} onClick={() => add(menu, type)}>
-              {titleOf(type)}
-            </button>
-          ))}
+          {menu.note && menu.groups.some((g) => g.items.length > 0) && <p className="menu-empty">{menu.note}</p>}
+          {menu.groups.length === 0 || menu.groups.every((g) => g.items.length === 0) ? (
+            <p className="menu-empty">{menu.empty}</p>
+          ) : (
+            menu.groups.map((group, groupIndex) => (
+              <div role="group" key={group.key} aria-label={group.label}>
+                {group.label && <p className="menu-heading">{group.label}</p>}
+                {group.items.map((item, index) => (
+                  <button type="button" role="menuitem" key={item.key} autoFocus={groupIndex === 0 && index === 0} onClick={item.run}>
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            ))
+          )}
         </div>
       )}
       </PluginControls>

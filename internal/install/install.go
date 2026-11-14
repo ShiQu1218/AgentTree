@@ -3,12 +3,72 @@
 package install
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 )
+
+// Target returns the permanent path where AgentTree is installed for this user.
+func Target() (string, error) {
+	return target()
+}
+
+// IsInstalled reports whether AgentTree is already installed at its permanent path.
+func IsInstalled() bool {
+	p, err := target()
+	if err != nil {
+		return false
+	}
+	info, err := os.Stat(p)
+	return err == nil && !info.IsDir()
+}
+
+// IsCurrentInstalled reports whether the currently running executable matches
+// the binary already installed at Target.
+func IsCurrentInstalled() bool {
+	installed, err := target()
+	if err != nil {
+		return false
+	}
+	info, err := os.Stat(installed)
+	if err != nil || info.IsDir() {
+		return false
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return false
+	}
+	if same, err := sameFile(exe, installed); err == nil && same {
+		return true
+	}
+	hExe, err := fileSHA256(exe)
+	if err != nil {
+		return false
+	}
+	hInstalled, err := fileSHA256(installed)
+	if err != nil {
+		return false
+	}
+	return hExe == hInstalled
+}
+
+func fileSHA256(path string) ([32]byte, error) {
+	var zero [32]byte
+	f, err := os.Open(path)
+	if err != nil {
+		return zero, err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return zero, err
+	}
+	copy(zero[:], h.Sum(nil))
+	return zero, nil
+}
 
 // Install copies exe to its permanent place, registers start at sign-in and
 // starts the daemon. It replaces a copy that is already installed and running.
@@ -39,6 +99,16 @@ func Uninstall() error {
 	if err := removeBinary(installed); err != nil {
 		return fmt.Errorf("remove %s: %w", installed, err)
 	}
+	return nil
+}
+
+// Stop stops any running AgentTree daemon installed for this user.
+func Stop() error {
+	installed, err := target()
+	if err != nil {
+		return err
+	}
+	stopRunning(installed)
 	return nil
 }
 

@@ -30,6 +30,13 @@ const en = {
   vram: "VRAM",
   notAvailable: "Not available",
   addNode: "Add a node",
+  deleteNode: "Delete node",
+  wireMenu: "Wire",
+  deleteWire: "Delete wire",
+  hostWireStays: "This wire shows which computer runs the node. Drag from another computer's host port to move it, or delete the node.",
+  noCompatibleNodes: "No node can take this wire.",
+  noNodeTypes: "No computer is online to add nodes to.",
+  canvasHint: "Right-click the canvas to add a node, or a wire or node to delete it.",
   pluginMissing: "The plugin for this node is not installed on its computer.",
   statusStarting: "Starting…",
   wireStatus: "Connect a status output to see its rows.",
@@ -41,6 +48,9 @@ const en = {
   pluginBusy: "Too many pending plugin calls. Try again shortly.",
   loading: "Loading…",
   optionsFailed: "Could not load options.",
+  howToSet: "How to set this",
+  typeInstead: "Type it instead",
+  chooseFromList: "Choose from list",
   browse: "Browse",
   browseFailed: "Could not browse folders.",
   parentFolder: "Parent folder",
@@ -81,6 +91,33 @@ const en = {
   pluginInstalled: "Installed",
   pluginInstalling: "Installing…",
   pluginInstallSkipped: "Skipped because the first computer could not resolve a commit.",
+  quickAdd: "Add node",
+  quickAgent: "Quick AI Agent",
+  openTerminal: "Open terminal",
+  enableEngine: "Enable & load model",
+  addFolder: "Browse & add folder…",
+  connectionSettings: "Connection",
+  machineId: "This computer's Machine ID",
+  copy: "Copy",
+  copied: "Copied",
+  cloudflareTitle: "Cloudflare Tunnel (Optional)",
+  cloudflareEnable: "Enable Cloudflare connection",
+  cloudflareWithoutTailscale: "Use Cloudflare only (without Tailscale)",
+  cloudflareTeamDomain: "Zero Trust Team Domain",
+  cloudflareAudience: "Application Audience (AUD) Tag",
+  cloudflareHostname: "This computer's public hostname",
+  cloudflareClientId: "Service Token Client ID",
+  cloudflareClientSecret: "Service Token Client Secret",
+  cloudflarePeers: "Connected peer computers",
+  cloudflareAddPeer: "Add computer",
+  cloudflareRemovePeer: "Remove",
+  cloudflarePeerMachine: "Machine ID",
+  cloudflarePeerName: "Display name",
+  cloudflarePeerHostname: "Public hostname",
+  cloudflarePeerClientId: "Peer Client ID",
+  cloudflareSavedRestart: "Saved. Restart AgentTree to apply connection changes.",
+  cloudflareHelp: "Only needed to connect computers that Tailscale cannot reach.",
+  save: "Save",
 };
 
 export type Text = typeof en;
@@ -117,6 +154,13 @@ const zhTW: Text = {
   vram: "VRAM",
   notAvailable: "無法取得",
   addNode: "新增節點",
+  deleteNode: "刪除節點",
+  wireMenu: "連線",
+  deleteWire: "刪除連線",
+  hostWireStays: "這條線代表節點跑在哪台電腦上，不能單獨刪除。要換電腦，請從另一台電腦的 host 接點拉線過來；或直接刪除節點。",
+  noCompatibleNodes: "沒有節點能接這條線。",
+  noNodeTypes: "目前沒有可新增節點的線上電腦。",
+  canvasHint: "在畫布空白處按右鍵新增節點；在連線或節點上按右鍵可刪除。",
   pluginMissing: "這個節點的插件沒有安裝在它所在的電腦上。",
   statusStarting: "啟動中…",
   wireStatus: "連接狀態輸出以顯示狀態列。",
@@ -128,6 +172,9 @@ const zhTW: Text = {
   pluginBusy: "等待中的插件呼叫過多，請稍後再試。",
   loading: "載入中…",
   optionsFailed: "無法載入選項。",
+  howToSet: "如何設定？",
+  typeInstead: "改為手動輸入",
+  chooseFromList: "改回從清單選擇",
   browse: "瀏覽",
   browseFailed: "無法瀏覽資料夾。",
   parentFolder: "上一層資料夾",
@@ -168,7 +215,68 @@ const zhTW: Text = {
   pluginInstalled: "已安裝",
   pluginInstalling: "安裝中…",
   pluginInstallSkipped: "首次安裝無法解析提交，因此略過這台電腦。",
+  quickAdd: "＋ 新增節點",
+  quickAgent: "⚡ 一鍵建立 AI 助手",
+  openTerminal: "開啟終端機",
+  enableEngine: "⚡ 立即啟用並載入模型",
+  addFolder: "＋ 瀏覽新增資料夾…",
+  connectionSettings: "連線設定",
+  machineId: "這台電腦的機器 ID (Machine ID)",
+  copy: "複製",
+  copied: "已複製",
+  cloudflareTitle: "Cloudflare 通道設定（選填）",
+  cloudflareEnable: "啟用 Cloudflare 跨網段連線",
+  cloudflareWithoutTailscale: "免 Tailscale 模式（僅使用 Cloudflare）",
+  cloudflareTeamDomain: "Zero Trust 團隊網域 (yourteam.cloudflareaccess.com)",
+  cloudflareAudience: "Access 應用程式 AUD 標籤",
+  cloudflareHostname: "這台電腦的公開網域 (例如 pc1.example.com)",
+  cloudflareClientId: "這台電腦的 Client ID",
+  cloudflareClientSecret: "這台電腦的 Client Secret",
+  cloudflarePeers: "要連線的其他電腦 (Peers)",
+  cloudflareAddPeer: "＋ 新增遠端電腦",
+  cloudflareRemovePeer: "移除",
+  cloudflarePeerMachine: "對方機器 ID",
+  cloudflarePeerName: "顯示名稱",
+  cloudflarePeerHostname: "對方公開網域",
+  cloudflarePeerClientId: "對方 Client ID",
+  cloudflareSavedRestart: "已儲存！請重新啟動 AgentTree 以套用新的連線設定。",
+  cloudflareHelp: "只有當電腦之間無法透過 Tailscale 連線時才需要設定。",
+  save: "儲存",
 };
 
+const isZh = navigator.language.toLowerCase().startsWith("zh");
+
 /** The interface text for the browser's language. */
-export const text: Text = navigator.language.toLowerCase().startsWith("zh") ? zhTW : en;
+export const text: Text = isZh ? zhTW : en;
+
+const zhFieldLabels: Record<string, string> = {
+  enabled: "啟用",
+  model: "模型",
+  "model (saved preset)": "模型（預設集）",
+  context: "上下文長度",
+  folder: "資料夾",
+  path: "路徑",
+  "lms program": "lms 程式路徑",
+  "strata program": "strata 程式路徑",
+};
+
+/** Help for shipped fields in Traditional Chinese, keyed by the field's English label. */
+const zhFieldHelp: Record<string, string> = {
+  "lms program":
+    "終端機能直接執行 lms 就保持「lms」。否則請填完整路徑：Windows 通常是 C:\\Users\\<你的帳號>\\.lmstudio\\bin\\lms.exe，macOS 是 /Users/<你的帳號>/.lmstudio/bin/lms，Linux 是 /home/<你的帳號>/.lmstudio/bin/lms。LM Studio 第一次開啟時會建立它；在終端機執行一次「lms bootstrap」可把它加進 PATH。填好後把「啟用」關掉再打開。",
+  "strata program":
+    "終端機能直接執行 strata 就保持「strata」。否則請填完整路徑：在終端機執行「where strata」（Windows）或「which strata」（macOS/Linux）即可查到。填好後把「啟用」關掉再打開。",
+};
+
+/** Translates well-known field labels in Traditional Chinese while keeping English unchanged. */
+export function fieldLabel(field: { name: string; label?: string }): string {
+  const raw = field.label ?? field.name;
+  if (!isZh) return raw;
+  return zhFieldLabels[raw.toLowerCase()] ?? zhFieldLabels[field.name.toLowerCase()] ?? raw;
+}
+
+/** The field's help text, translated for shipped fields. */
+export function fieldHelp(field: { name: string; label?: string; help?: string }): string {
+  if (!field.help || !isZh) return field.help ?? "";
+  return zhFieldHelp[(field.label ?? field.name).toLowerCase()] ?? field.help;
+}

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { text } from "../i18n";
+import { fieldLabel, text } from "../i18n";
 import type { WidgetProps } from "./Fields";
 
 /** A text or number box that stores its value on Enter or when focus leaves. */
@@ -25,7 +25,7 @@ export function Box({ field, value, disabled, commit, secretSet }: WidgetProps) 
     <input
       className="nodrag"
       type={field.secret ? "password" : numeric ? "number" : "text"}
-      aria-label={field.label ?? field.name}
+      aria-label={fieldLabel(field)}
       placeholder={secretSet ? text.secretSaved : undefined}
       value={draft}
       disabled={disabled}

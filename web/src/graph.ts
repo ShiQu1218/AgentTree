@@ -258,6 +258,8 @@ export function toFlow(state: State): { nodes: FlowNode[]; edges: FlowEdge[] } {
             target: id,
             targetHandle: port,
             className: `wire-${portType}`,
+            // Wires are thin; a wider invisible band makes them easy to click.
+            interactionWidth: 24,
             // A host wire is where the node lives; it goes only when the node does.
             deletable: online && portType !== "host",
             data: { machine: machine.id, node: node.id, port, ref },

@@ -226,6 +226,8 @@ func TestCrossMachineWrite(t *testing.T) {
 	eventually(t, "A sees B online", func() bool { return stateOf(a.machines(), "nB") == "online" })
 	ch := a.events()
 	waitEvent(t, ch, "B snapshot", func(e event.Event) bool { return e.Type == "snapshot" && e.Machine == "nB" })
+	// Wait for the live stream (see TestCloudflarePeersWorkWithoutTailscale) before writing.
+	waitEvent(t, ch, "metrics from B", func(e event.Event) bool { return e.Type == "metrics" && e.Machine == "nB" })
 	status, raw := a.do("POST", "/api/v1/m/nB/nodes", loadOnB)
 	if status != 201 {
 		t.Fatalf("status = %d, body = %s", status, raw)
@@ -234,7 +236,6 @@ func TestCrossMachineWrite(t *testing.T) {
 		t.Fatalf("B nodes: status %d, body %s", status, raw)
 	}
 	waitEvent(t, ch, "node event from B", func(e event.Event) bool { return e.Type == "node" && e.Machine == "nB" })
-	waitEvent(t, ch, "metrics from B", func(e event.Event) bool { return e.Type == "metrics" && e.Machine == "nB" })
 }
 
 func TestPeerLoss(t *testing.T) {
@@ -504,5 +505,70 @@ func TestTailnetEventsFollowAvailability(t *testing.T) {
 	fake.Set(tailnet.Status{Self: mach("nA", "alpha", "127.0.0.2")}, nil)
 	waitEvent(t, ch, "tailnet recovers", func(e event.Event) bool {
 		return e.Type == "tailnet" && strings.Contains(string(e.Data), `"available":true`)
+	})
+}
+
+func TestContinueWithoutTailscaleStartsCanvas(t *testing.T) {
+	port := freePort(t)
+	fake := &tailnet.Fake{}
+	fake.Set(tailnet.Status{}, errors.New("not signed in"))
+	dir := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- Run(ctx, Options{DataDir: dir, Port: port, Source: fake, Retry: fast, Web: web}) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	base := fmt.Sprintf("http://127.0.0.1:%d", port)
+	var token string
+	eventually(t, "waiting page", func() bool {
+		raw, _ := os.ReadFile(filepath.Join(dir, "token"))
+		token = string(raw)
+		req, _ := http.NewRequest("GET", base+"/", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return false
+		}
+		defer res.Body.Close()
+		body, _ := io.ReadAll(res.Body)
+		return res.StatusCode == 503 && strings.Contains(string(body), "/api/v1/local/standalone")
+	})
+
+	// Unauthenticated POST must be rejected.
+	res, err := http.Post(base+"/api/v1/local/standalone", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != 401 {
+		t.Fatalf("unauthenticated standalone POST: %d", res.StatusCode)
+	}
+
+	// Authenticated POST generates a local identity and starts the canvas.
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	req, _ := http.NewRequest("POST", base+"/api/v1/local/standalone", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	res, err = client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != 303 {
+		t.Fatalf("standalone POST status = %d", res.StatusCode)
+	}
+
+	eventually(t, "canvas ready after standalone POST", func() bool {
+		req, _ := http.NewRequest("GET", base+"/api/v1/local/info", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return false
+		}
+		defer res.Body.Close()
+		return res.StatusCode == 200
 	})
 }
