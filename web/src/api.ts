@@ -103,7 +103,14 @@ export type NewNode = Pick<GraphNode, "type" | "title" | "position" | "inputs"> 
 export type NodePatch = Partial<Pick<GraphNode, "title" | "position" | "fields" | "inputs">>;
 
 /** An error whose message is safe to show to the person using the canvas. */
-export class ApiError extends Error {}
+export class ApiError extends Error {
+  /** The HTTP status, or 0 when the request never reached the server. */
+  readonly status: number;
+  constructor(message: string, status = 0) {
+    super(message);
+    this.status = status;
+  }
+}
 
 export interface PluginSource { url: string; commit: string }
 export interface PluginInfo { name: string; version: string; types: string[]; source?: PluginSource; error?: string }
@@ -141,7 +148,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
     const message = (payload as { error?: { message?: unknown } } | null)?.error?.message;
-    throw new ApiError(typeof message === "string" ? message : "");
+    throw new ApiError(typeof message === "string" ? message : "", response.status);
   }
   return payload as T;
 }

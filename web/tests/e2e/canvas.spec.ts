@@ -1173,3 +1173,52 @@ test("access folder browser and Connection dialog configure folders and Cloudfla
   });
   await expect(connDialog).toContainText("Restart AgentTree");
 });
+
+test("right-clicking empty canvas offers node types per online computer and adds one where clicked", async ({ page }) => {
+  const seen = writes(page);
+  await page.route("**/api/v1/m/nB/nodes", (route) =>
+    route.fulfill({ status: 201, contentType: "application/json", body: JSON.stringify({ ...load("nB", 400), id: "bbbb" }) }),
+  );
+  await open(page, twoMachines);
+  await expect(page.getByText("Right-click the canvas to add a node.")).toBeVisible();
+  await page.mouse.click(emptySpot.x, emptySpot.y, { button: "right" });
+  const menu = page.getByRole("menu", { name: "Add a node" });
+  await expect(menu.getByRole("group", { name: "alpha (This computer)" })).toBeVisible();
+  await menu.getByRole("group", { name: "beta" }).getByRole("menuitem", { name: "Load" }).click();
+  await expect.poll(() => seen.length).toBe(1);
+  expect(new URL(seen[0].url()).pathname).toBe("/api/v1/m/nB/nodes");
+  const body = seen[0].postDataJSON();
+  expect(body.type).toBe("load");
+  expect(body.inputs.host).toEqual([{ machine: "nB", node: "computer", port: "host" }]);
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(page.locator('[data-id="nB/bbbb"]')).toBeVisible();
+});
+
+test("a deleted node leaves the canvas even when its delete event never arrives", async ({ page }) => {
+  await page.route("**/api/v1/m/nB/nodes/aaaa", (route) => route.fulfill({ status: 204 }));
+  await open(page, twoMachines);
+  await page.locator('[data-id="nB/aaaa"]').click();
+  await page.keyboard.press("Delete");
+  // An unrelated update re-renders the canvas from the server's view; the node must stay gone.
+  await emit(page, { type: "node", machine: "nA", data: { node: { ...computer(0), title: "Renamed" } } });
+  await expect(page.locator('[data-id="nB/aaaa"]')).toHaveCount(0);
+});
+
+test("right-click delete removes a node that its owner already deleted", async ({ page }) => {
+  await page.route("**/api/v1/m/nB/nodes/aaaa", (route) =>
+    route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ error: { code: "not_found", message: "The node does not exist." } }) }),
+  );
+  await open(page, twoMachines);
+  await page.locator('[data-id="nB/aaaa"]').click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Delete node" }).click();
+  await expect(page.locator('[data-id="nB/aaaa"]')).toHaveCount(0);
+  await expect(page.getByTestId("error-bar")).toHaveCount(0);
+});
+
+test("right-clicking a computer offers to add a node but never to delete it", async ({ page }) => {
+  await open(page, twoMachines);
+  await page.locator('[data-id="nB/computer"] .node-title, [data-id="nB/computer"]').first().click({ button: "right", position: { x: 10, y: 10 } });
+  await expect(page.getByRole("menuitem", { name: "Delete node" })).toHaveCount(0);
+  await page.getByRole("menuitem", { name: "Add node" }).click();
+  await expect(page.getByRole("menu", { name: "Add to this computer" }).getByRole("menuitem", { name: "Load" })).toBeVisible();
+});

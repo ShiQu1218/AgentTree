@@ -363,6 +363,33 @@ body {
   border-color: transparent;
 }
 
+.menu {
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+.menu-heading {
+  margin: 6px 10px 2px;
+  font-size: 0.8em;
+  color: var(--muted);
+}
+
+.menu-empty {
+  margin: 4px 10px;
+  color: var(--muted);
+}
+
+.canvas-hint {
+  position: fixed;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  font-size: 0.85em;
+  color: var(--muted);
+  pointer-events: none;
+}
+
 .menu button:hover,
 .menu button:focus-visible,
 .bar button:hover,
