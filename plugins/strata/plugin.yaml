@@ -1,5 +1,5 @@
 name: strata
-version: 0.1.0
+version: 0.1.1
 nodes:
   - type: strata.engine
     title: Strata
@@ -21,7 +21,7 @@ nodes:
         url: http://127.0.0.1:8080/v1/telemetry
         rows:
           Model: model.id
-          State: instance.state
+          Loaded: model.loaded
           Speed: rates.answer_tok_s
           Queue: work.queued
       # shortcut: the selected value is a launch preset; resolve its API model ID when offers support response-derived values.

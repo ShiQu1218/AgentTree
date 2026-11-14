@@ -19,7 +19,7 @@ func TestInstallAndLoad(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if m.Name != name || m.Version != "0.1.0" || len(m.Nodes) != 1 {
+		if m.Name != name || m.Version != map[string]string{"lmstudio": "0.1.0", "strata": "0.1.1"}[name] || len(m.Nodes) != 1 {
 			t.Fatalf("manifest: %+v", m)
 		}
 		typ := m.Nodes[0].Type
