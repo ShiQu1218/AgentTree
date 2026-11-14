@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -30,7 +32,11 @@ func updateSelf() error {
 	if runtime.GOOS == "windows" {
 		asset += ".exe"
 	}
-	data, err := downloadUpdate(ctx, &http.Client{Timeout: 2 * time.Minute}, "https://api.github.com", asset, version)
+	key, err := base64.StdEncoding.DecodeString(releasePublicKey)
+	if err != nil || len(key) != ed25519.PublicKeySize {
+		return errors.New("invalid built-in release signing key")
+	}
+	data, err := downloadUpdate(ctx, &http.Client{Timeout: 2 * time.Minute}, "https://api.github.com", asset, version, key)
 	if err != nil {
 		return fmt.Errorf("download update: %w", err)
 	}
@@ -57,8 +63,12 @@ func updateSelf() error {
 	return cmd.Run()
 }
 
+// releasePublicKey verifies SHA256SUMS.sig. The private key is the RELEASE_SIGNING_KEY
+// repository secret, so a tampered GitHub release cannot pass for a real one.
+const releasePublicKey = "zk4puuQKozY5WTzPT6b+CgtX6FJt2zGzf06yNMfxWAw="
+
 // Download and checksum validation are ported from RaspAgent's internal/hub/update.
-func downloadUpdate(ctx context.Context, client *http.Client, base, asset, current string) ([]byte, error) {
+func downloadUpdate(ctx context.Context, client *http.Client, base, asset, current string, key ed25519.PublicKey) ([]byte, error) {
 	raw, err := releaseGet(ctx, client, base+"/repos/ShiQu1218/AgentTree/releases/latest", 2<<20)
 	if err != nil {
 		return nil, err
@@ -81,21 +91,30 @@ func downloadUpdate(ctx context.Context, client *http.Client, base, asset, curre
 	if release.Tag == current {
 		return nil, nil
 	}
-	var binaryURL, sumsURL string
+	var binaryURL, sumsURL, sigURL string
 	for _, a := range release.Assets {
-		if a.Name == asset {
+		switch a.Name {
+		case asset:
 			binaryURL = a.URL
-		}
-		if a.Name == "SHA256SUMS" {
+		case "SHA256SUMS":
 			sumsURL = a.URL
+		case "SHA256SUMS.sig":
+			sigURL = a.URL
 		}
 	}
-	if binaryURL == "" || sumsURL == "" {
-		return nil, errors.New("release is missing this platform's binary or SHA256SUMS")
+	if binaryURL == "" || sumsURL == "" || sigURL == "" {
+		return nil, errors.New("release is missing this platform's binary, SHA256SUMS or SHA256SUMS.sig")
 	}
 	sums, err := releaseGet(ctx, client, sumsURL, 1<<20)
 	if err != nil {
 		return nil, err
+	}
+	sig, err := releaseGet(ctx, client, sigURL, ed25519.SignatureSize)
+	if err != nil {
+		return nil, err
+	}
+	if !ed25519.Verify(key, sums, sig) {
+		return nil, errors.New("SHA256SUMS signature is not valid")
 	}
 	expected := ""
 	for _, line := range strings.Split(string(sums), "\n") {
