@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { callNode, type FieldDef } from "../api";
+import { ApiError, callNode, type FieldDef } from "../api";
 import { statusOffer, type NodeData } from "../graph";
-import { fieldLabel, text } from "../i18n";
+import { fieldHelp, fieldLabel, text } from "../i18n";
 import { Path } from "./Path";
 import { Box } from "./Box";
 import { ActionsContext } from "./Title";
@@ -30,6 +30,9 @@ function Select(props: WidgetProps) {
   const action = (field.options as { call?: unknown } | null)?.call;
   const [remote, setRemote] = useState<unknown>([]);
   const [state, setState] = useState("");
+  const [failure, setFailure] = useState("");
+  // When the list cannot be read, the person may type the value instead.
+  const [manual, setManual] = useState(false);
   const busy = useRef(false);
   const initiallySet = useRef(value != null && value !== "");
   const load = useCallback(async () => {
@@ -41,8 +44,10 @@ function Select(props: WidgetProps) {
       if (!Array.isArray(result) || result.some((o) => typeof o !== "string" && !(o && typeof o.value === "string" && typeof o.label === "string"))) throw new Error();
       setRemote(result);
       setState("");
-    } catch {
+      setFailure("");
+    } catch (reason) {
       setState(text.optionsFailed);
+      setFailure(reason instanceof ApiError && reason.message ? reason.message : text.optionsFailed);
     } finally {
       busy.current = false;
     }
@@ -53,7 +58,17 @@ function Select(props: WidgetProps) {
   const options: { value: string; label: string }[] = Array.isArray(list) ? list.flatMap((o) => typeof o === "string" ? [{ value: o, label: o }] : o && typeof o.value === "string" && typeof o.label === "string" ? [o] : []) : [];
   const current = typeof value === "string" ? value : "";
   if (current && !options.some((o) => o.value === current)) options.unshift({ value: current, label: current });
+  const fallback = typeof action === "string" && (manual || failure) && (
+    <>
+      {failure && !manual && <p className="field-error" role="alert">{failure}</p>}
+      <button type="button" className="nodrag link-button" disabled={disabled} onKeyDown={keep} onClick={() => setManual(!manual)}>
+        {manual ? text.chooseFromList : text.typeInstead}
+      </button>
+    </>
+  );
+  if (manual) return <><Box {...props} />{fallback}</>;
   return (
+    <>
     <select className="nodrag" aria-label={fieldLabel(field)} value={current} disabled={disabled} onPointerDown={() => void load()} onChange={(e) => commit(e.target.value === "" ? null : e.target.value)} onKeyDown={(e) => {
       if (["Enter", " ", "ArrowDown", "ArrowUp", "F4"].includes(e.key)) void load();
       keep(e);
@@ -66,6 +81,8 @@ function Select(props: WidgetProps) {
         </option>
       ))}
     </select>
+    {fallback}
+    </>
   );
 }
 
@@ -128,6 +145,12 @@ export function Fields({ data }: { data: NodeData }) {
               disabled={data.offline}
               commit={(value) => setField(data.machine.id, data.node.id, field.name, value)}
             />
+            {field.help && (
+              <details className="field-help nodrag" onKeyDown={keep}>
+                <summary>{text.howToSet}</summary>
+                <p>{fieldHelp(field)}</p>
+              </details>
+            )}
             {field.secret && data.node.secretSet?.includes(field.name) && field.widget !== "number" && field.widget !== "toggle" && (
               <button type="button" className="nodrag" disabled={data.offline} onKeyDown={keep} onClick={() => setField(data.machine.id, data.node.id, field.name, "")}>{text.secretClear}</button>
             )}

@@ -454,3 +454,38 @@ button:disabled { cursor: default; }
 .plugins-panel button:disabled { cursor: default; opacity: .5; }
 .plugins-panel dd, .plugins-panel li p { overflow-wrap: anywhere; white-space: pre-wrap; }
 .plugins-panel ul { padding-left: 20px; }
+
+/* Help, errors and the manual-entry switch sit under a field, across both columns. */
+.field > .field-help,
+.field > .field-error,
+.field > .link-button {
+  grid-column: 1 / -1;
+}
+
+.field-help summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+
+.field-help p {
+  margin: 4px 0 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.field-error {
+  margin: 0;
+  color: var(--danger, #c0392b);
+  overflow-wrap: anywhere;
+}
+
+.link-button {
+  justify-self: start;
+  padding: 0;
+  font: inherit;
+  color: var(--accent, inherit);
+  text-decoration: underline;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}

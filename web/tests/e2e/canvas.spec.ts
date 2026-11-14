@@ -1180,7 +1180,7 @@ test("right-clicking empty canvas offers node types per online computer and adds
     route.fulfill({ status: 201, contentType: "application/json", body: JSON.stringify({ ...load("nB", 400), id: "bbbb" }) }),
   );
   await open(page, twoMachines);
-  await expect(page.getByText("Right-click the canvas to add a node.")).toBeVisible();
+  await expect(page.getByText("Right-click the canvas to add a node, or a wire or node to delete it.")).toBeVisible();
   await page.mouse.click(emptySpot.x, emptySpot.y, { button: "right" });
   const menu = page.getByRole("menu", { name: "Add a node" });
   await expect(menu.getByRole("group", { name: "alpha (This computer)" })).toBeVisible();
@@ -1221,4 +1221,64 @@ test("right-clicking a computer offers to add a node but never to delete it", as
   await expect(page.getByRole("menuitem", { name: "Delete node" })).toHaveCount(0);
   await page.getByRole("menuitem", { name: "Add node" }).click();
   await expect(page.getByRole("menu", { name: "Add to this computer" }).getByRole("menuitem", { name: "Load" })).toBeVisible();
+});
+
+test("a model list that cannot be read shows why and lets the value be typed", async ({ page }) => {
+  const seen = writes(page);
+  await page.route("**/api/v1/m/nB/nodes/en/call/models", (route) =>
+    route.fulfill({ status: 400, json: { error: { code: "invalid", message: 'Cannot find the program "lms". Enter its full path in the "lms program" field.' } } }),
+  );
+  const node = await widgets(page, [
+    { name: "cli", widget: "text", label: "lms program", default: "lms", local: true, help: "Enter the full path to lms." },
+    { name: "model", widget: "select", options: { call: "models" } },
+  ]);
+  await node.getByText("How to set this").click();
+  await expect(node.getByText("Enter the full path to lms.")).toBeVisible();
+
+  const select = node.getByRole("combobox", { name: "model" });
+  await select.press("Space");
+  await page.keyboard.press("Escape");
+  await expect(node.getByRole("alert")).toContainText('Cannot find the program "lms"');
+  await node.getByRole("button", { name: "Type it instead" }).click();
+  const box = node.getByRole("textbox", { name: "model" });
+  await box.fill("qwen3-8b");
+  await box.press("Enter");
+  const patches = () => seen.filter((r) => r.method() === "PATCH");
+  await expect.poll(() => patches().length).toBe(1);
+  expect(patches()[0].postDataJSON()).toEqual({ fields: { model: "qwen3-8b" } });
+  await node.getByRole("button", { name: "Choose from list" }).click();
+  await expect(node.getByRole("combobox", { name: "model" })).toHaveValue("qwen3-8b");
+});
+
+test("right-clicking a wire deletes it, and a host wire explains why it stays", async ({ page }) => {
+  const seen = writes(page);
+  await echoPatch(page, "**/api/v1/m/nA/nodes/ag", hosted("nA", "ag", "test.agent", 700, 0));
+  await open(page, plugins({ model: [wire] }));
+  await page.locator(".react-flow__edge.wire-llm").click({ button: "right", force: true });
+  await page.getByRole("menuitem", { name: "Delete wire" }).click();
+  await expect.poll(() => seen.length).toBe(1);
+  expect(seen[0].postDataJSON()).toEqual({ inputs: { model: [] } });
+  await expect(page.locator(".react-flow__edge.wire-llm")).toHaveCount(0);
+
+  await page.locator(".react-flow__edge.wire-host").first().click({ button: "right", force: true });
+  const menu = page.getByRole("menu", { name: "Wire" });
+  await expect(menu).toContainText("which computer runs the node");
+  await expect(menu.getByRole("menuitem", { name: "Delete wire" })).toHaveCount(0);
+  await expect(menu.getByRole("menuitem", { name: "Delete node" })).toBeVisible();
+});
+
+test("deleting two wires of one port removes both", async ({ page }) => {
+  const seen = writes(page);
+  const second = { machine: "nA", node: "en2", port: "llm" };
+  await echoPatch(page, "**/api/v1/m/nA/nodes/ag", hosted("nA", "ag", "test.agent", 700, 0));
+  const events = plugins({ model: [wire, second] });
+  (events[1].data as { nodes: unknown[] }).nodes.push({ ...hosted("nA", "en2", "test.engine", 340, 0) });
+  (events[1].data as { types: unknown[] }).types.push(engineType);
+  await open(page, events);
+  await expect(page.locator(".react-flow__edge.wire-llm")).toHaveCount(2);
+  await page.locator(".react-flow__edge.wire-llm").nth(0).click({ force: true });
+  await page.locator(".react-flow__edge.wire-llm").nth(1).click({ force: true, modifiers: ["ControlOrMeta"] });
+  await page.keyboard.press("Delete");
+  await expect.poll(() => seen.length).toBe(1);
+  expect(seen[0].postDataJSON()).toEqual({ inputs: { model: [] } });
 });

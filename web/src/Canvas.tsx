@@ -42,6 +42,8 @@ interface CanvasMenu {
   groups: MenuGroup[];
   /** Shown instead of items when there are none. */
   empty?: string;
+  /** Shown above the items, to explain them. */
+  note?: string;
 }
 
 /** The output a new node is wired to when it is added from a dropped wire. */
@@ -392,13 +394,35 @@ function Graph() {
 
   const onEdgesDelete = useCallback(
     (deleted: FlowEdge[]) => {
+      // One change per input port, so deleting several wires of a port keeps none of them.
+      const byPort = new Map<string, { machine: string; node: string; port: string; refs: Ref[] }>();
       for (const { data } of deleted) {
         if (!data) continue;
-        const refs = state.nodes[data.machine]?.[data.node]?.inputs[data.port] ?? [];
-        patch(data.machine, data.node, { inputs: { [data.port]: refs.filter((r) => !sameRef(r, data.ref)) } });
+        const key = `${nodeKey(data.machine, data.node)}:${data.port}`;
+        const entry = byPort.get(key) ?? { machine: data.machine, node: data.node, port: data.port, refs: state.nodes[data.machine]?.[data.node]?.inputs[data.port] ?? [] };
+        byPort.set(key, { ...entry, refs: entry.refs.filter((r) => !sameRef(r, data.ref)) });
       }
+      for (const { machine, node, port, refs } of byPort.values()) patch(machine, node, { inputs: { [port]: refs } });
     },
     [state.nodes, patch],
+  );
+
+  /** Right-click on a wire: delete it, or say why a host wire stays. */
+  const onEdgeContextMenu = useCallback(
+    (event: ReactMouseEvent, edge: FlowEdge) => {
+      event.preventDefault();
+      const screen = { x: event.clientX, y: event.clientY };
+      const target = nodes.find((n) => n.id === edge.target);
+      if (edge.deletable !== false) {
+        setMenu({ label: text.wireMenu, screen, groups: [{ key: edge.id, items: [{ key: "delete", label: text.deleteWire, run: () => { setMenu(null); onEdgesDelete([edge]); } }] }] });
+        return;
+      }
+      const items: MenuItem[] = target && target.deletable !== false
+        ? [{ key: "delete-node", label: text.deleteNode, run: () => { setMenu(null); removeNodes([target]); } }]
+        : [];
+      setMenu({ label: text.wireMenu, screen, groups: [{ key: edge.id, items }], note: text.hostWireStays, empty: text.hostWireStays });
+    },
+    [nodes, onEdgesDelete, removeNodes],
   );
 
   const find = useCallback((id: string | null) => nodes.find((n) => n.id === id), [nodes]);
@@ -496,6 +520,7 @@ function Graph() {
         onNodesDelete={removeNodes}
         onPaneContextMenu={onPaneContextMenu}
         onNodeContextMenu={onNodeContextMenu}
+        onEdgeContextMenu={onEdgeContextMenu}
         onMoveStart={() => setMenu(null)}
         onEdgesDelete={onEdgesDelete}
         onConnect={onConnect}
@@ -544,6 +569,7 @@ function Graph() {
             items[next]?.focus();
           }}
         >
+          {menu.note && menu.groups.some((g) => g.items.length > 0) && <p className="menu-empty">{menu.note}</p>}
           {menu.groups.length === 0 || menu.groups.every((g) => g.items.length === 0) ? (
             <p className="menu-empty">{menu.empty}</p>
           ) : (

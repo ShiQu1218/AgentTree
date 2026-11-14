@@ -51,6 +51,10 @@ export interface FieldDef {
   /** A list of strings, or {call: "<action>"} to ask the node. */
   options?: unknown;
   secret?: boolean;
+  /** How to fill the field when the default does not work. */
+  help?: string;
+  /** Names a program to run; only that computer's own canvas may set it. */
+  local?: boolean;
 }
 
 export interface NodeType {
