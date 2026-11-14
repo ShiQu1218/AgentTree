@@ -226,6 +226,8 @@ func TestCrossMachineWrite(t *testing.T) {
 	eventually(t, "A sees B online", func() bool { return stateOf(a.machines(), "nB") == "online" })
 	ch := a.events()
 	waitEvent(t, ch, "B snapshot", func(e event.Event) bool { return e.Type == "snapshot" && e.Machine == "nB" })
+	// Wait for the live stream (see TestCloudflarePeersWorkWithoutTailscale) before writing.
+	waitEvent(t, ch, "metrics from B", func(e event.Event) bool { return e.Type == "metrics" && e.Machine == "nB" })
 	status, raw := a.do("POST", "/api/v1/m/nB/nodes", loadOnB)
 	if status != 201 {
 		t.Fatalf("status = %d, body = %s", status, raw)
@@ -234,7 +236,6 @@ func TestCrossMachineWrite(t *testing.T) {
 		t.Fatalf("B nodes: status %d, body %s", status, raw)
 	}
 	waitEvent(t, ch, "node event from B", func(e event.Event) bool { return e.Type == "node" && e.Machine == "nB" })
-	waitEvent(t, ch, "metrics from B", func(e event.Event) bool { return e.Type == "metrics" && e.Machine == "nB" })
 }
 
 func TestPeerLoss(t *testing.T) {

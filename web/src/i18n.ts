@@ -30,6 +30,13 @@ const en = {
   vram: "VRAM",
   notAvailable: "Not available",
   addNode: "Add a node",
+  deleteNode: "Delete node",
+  wireMenu: "Wire",
+  deleteWire: "Delete wire",
+  hostWireStays: "This wire shows which computer runs the node. Drag from another computer's host port to move it, or delete the node.",
+  noCompatibleNodes: "No node can take this wire.",
+  noNodeTypes: "No computer is online to add nodes to.",
+  canvasHint: "Right-click the canvas to add a node, or a wire or node to delete it.",
   pluginMissing: "The plugin for this node is not installed on its computer.",
   statusStarting: "Starting…",
   wireStatus: "Connect a status output to see its rows.",
@@ -41,6 +48,9 @@ const en = {
   pluginBusy: "Too many pending plugin calls. Try again shortly.",
   loading: "Loading…",
   optionsFailed: "Could not load options.",
+  howToSet: "How to set this",
+  typeInstead: "Type it instead",
+  chooseFromList: "Choose from list",
   browse: "Browse",
   browseFailed: "Could not browse folders.",
   parentFolder: "Parent folder",
@@ -144,6 +154,13 @@ const zhTW: Text = {
   vram: "VRAM",
   notAvailable: "無法取得",
   addNode: "新增節點",
+  deleteNode: "刪除節點",
+  wireMenu: "連線",
+  deleteWire: "刪除連線",
+  hostWireStays: "這條線代表節點跑在哪台電腦上，不能單獨刪除。要換電腦，請從另一台電腦的 host 接點拉線過來；或直接刪除節點。",
+  noCompatibleNodes: "沒有節點能接這條線。",
+  noNodeTypes: "目前沒有可新增節點的線上電腦。",
+  canvasHint: "在畫布空白處按右鍵新增節點；在連線或節點上按右鍵可刪除。",
   pluginMissing: "這個節點的插件沒有安裝在它所在的電腦上。",
   statusStarting: "啟動中…",
   wireStatus: "連接狀態輸出以顯示狀態列。",
@@ -155,6 +172,9 @@ const zhTW: Text = {
   pluginBusy: "等待中的插件呼叫過多，請稍後再試。",
   loading: "載入中…",
   optionsFailed: "無法載入選項。",
+  howToSet: "如何設定？",
+  typeInstead: "改為手動輸入",
+  chooseFromList: "改回從清單選擇",
   browse: "瀏覽",
   browseFailed: "無法瀏覽資料夾。",
   parentFolder: "上一層資料夾",
@@ -236,6 +256,16 @@ const zhFieldLabels: Record<string, string> = {
   context: "上下文長度",
   folder: "資料夾",
   path: "路徑",
+  "lms program": "lms 程式路徑",
+  "strata program": "strata 程式路徑",
+};
+
+/** Help for shipped fields in Traditional Chinese, keyed by the field's English label. */
+const zhFieldHelp: Record<string, string> = {
+  "lms program":
+    "終端機能直接執行 lms 就保持「lms」。否則請填完整路徑：Windows 通常是 C:\\Users\\<你的帳號>\\.lmstudio\\bin\\lms.exe，macOS 是 /Users/<你的帳號>/.lmstudio/bin/lms，Linux 是 /home/<你的帳號>/.lmstudio/bin/lms。LM Studio 第一次開啟時會建立它；在終端機執行一次「lms bootstrap」可把它加進 PATH。填好後把「啟用」關掉再打開。",
+  "strata program":
+    "終端機能直接執行 strata 就保持「strata」。否則請填完整路徑：在終端機執行「where strata」（Windows）或「which strata」（macOS/Linux）即可查到。填好後把「啟用」關掉再打開。",
 };
 
 /** Translates well-known field labels in Traditional Chinese while keeping English unchanged. */
@@ -243,4 +273,10 @@ export function fieldLabel(field: { name: string; label?: string }): string {
   const raw = field.label ?? field.name;
   if (!isZh) return raw;
   return zhFieldLabels[raw.toLowerCase()] ?? zhFieldLabels[field.name.toLowerCase()] ?? raw;
+}
+
+/** The field's help text, translated for shipped fields. */
+export function fieldHelp(field: { name: string; label?: string; help?: string }): string {
+  if (!field.help || !isZh) return field.help ?? "";
+  return zhFieldHelp[(field.label ?? field.name).toLowerCase()] ?? field.help;
 }

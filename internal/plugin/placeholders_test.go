@@ -52,3 +52,15 @@ func TestPlaceholders(t *testing.T) {
 		}
 	}
 }
+
+func TestExpandCommandUnquotesAPastedProgramPath(t *testing.T) {
+	command := []string{"{field.cli}", "server", "start"}
+	pasted := `"C:\Program Files\LM Studio\lms.exe"`
+	got, err := ExpandCommand(command, resolve.Request{Node: graph.Node{Fields: map[string]any{"cli": pasted}}, Type: graph.Type{Fields: []graph.Field{{Name: "cli"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[0] != `C:\Program Files\LM Studio\lms.exe` || got[1] != "server" {
+		t.Fatalf("got %q", got)
+	}
+}

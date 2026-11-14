@@ -5,6 +5,14 @@ import "@xterm/xterm/css/xterm.css";
 import type { NodeData } from "../graph";
 import { text } from "../i18n";
 
+/**
+ * Named fonts first: the bare "monospace" family can resolve to a CJK font such as
+ * MingLiU, and xterm sizes its cells from a canvas measurement that may resolve it
+ * differently than the page, which spreads the letters apart. CJK glyphs fall back
+ * to the later fonts.
+ */
+const TERMINAL_FONT = 'Consolas, "Cascadia Mono", "SF Mono", Menlo, "DejaVu Sans Mono", "Liberation Mono", "Microsoft JhengHei", "PingFang TC", "Noto Sans Mono CJK TC", monospace';
+
 function sessionOffer(value: unknown): { machine: string; sessionId: string } | undefined {
   if (!value || typeof value !== "object") return;
   const offer = value as Record<string, unknown>;
@@ -26,7 +34,7 @@ export function TerminalFace({ data }: { data: NodeData }) {
       setStatus(text.terminalNotStarted);
       return;
     }
-    const term = new Terminal({ fontSize: 13, scrollback: 5000, screenReaderMode: true });
+    const term = new Terminal({ fontFamily: TERMINAL_FONT, fontSize: 13, scrollback: 5000, screenReaderMode: true });
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(container.current);

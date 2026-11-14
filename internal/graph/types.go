@@ -29,6 +29,11 @@ type Field struct {
 	// Options is a list of strings, or {"call": "<name>"} to ask the node's runtime.
 	Options any  `json:"options,omitempty"`
 	Secret  bool `json:"secret,omitempty"`
+	// Help tells the person how to fill the field when the default does not work.
+	Help string `json:"help,omitempty"`
+	// Local marks a field that names a program to run. Like installing a plugin, only
+	// this computer's canvas, or a peer allowed to install plugins, may set it.
+	Local bool `json:"local,omitempty"`
 }
 
 // Type describes a kind of node. Built-in types and plugin types use the same shape.

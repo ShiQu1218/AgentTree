@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -105,31 +106,86 @@ func dispatch(args []string) error {
 }
 
 type launchOps struct {
-	serving      func() bool
-	isInstalled  func() bool
-	install      func() error
-	startAndOpen func() error
-	open         func() error
+	serving        func() bool
+	isInstalled    func() bool
+	installedNewer func() bool
+	install        func() error
+	startAndOpen   func() error
+	open           func() error
 }
 
 func quickLaunch() error {
 	return runQuickLaunch(launchOps{
-		serving:      isServingNow,
-		isInstalled:  install.IsCurrentInstalled,
-		install:      installSelf,
-		startAndOpen: startAndOpen,
-		open:         openCanvas,
+		serving:        isServingNow,
+		isInstalled:    install.IsCurrentInstalled,
+		installedNewer: installedIsNewer,
+		install:        installSelf,
+		startAndOpen:   startAndOpen,
+		open:           openCanvas,
 	})
 }
 
 func runQuickLaunch(ops launchOps) error {
 	if !ops.isInstalled() {
-		return ops.install()
+		if ops.installedNewer == nil || !ops.installedNewer() {
+			return ops.install()
+		}
+		fmt.Println("A newer AgentTree is already installed; opening it instead of replacing it.")
 	}
 	if ops.serving() {
 		return ops.open()
 	}
 	return ops.startAndOpen()
+}
+
+// installedIsNewer reports whether the installed copy is a newer release than this binary,
+// so double-clicking an old download does not downgrade it.
+func installedIsNewer() bool {
+	exe, err := install.Target()
+	if err != nil || !install.IsInstalled() {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe, "version")
+	proc.HideWindow(cmd)
+	out, err := cmd.Output()
+	if err != nil {
+		return false
+	}
+	return newerVersion(strings.TrimSpace(string(out)), version)
+}
+
+// newerVersion reports a > b for "vX.Y.Z" versions; unparsable ones such as "dev" never compare newer.
+func newerVersion(a, b string) bool {
+	pa, okA := parseVersion(a)
+	pb, okB := parseVersion(b)
+	if !okA || !okB {
+		return false
+	}
+	for i := range pa {
+		if pa[i] != pb[i] {
+			return pa[i] > pb[i]
+		}
+	}
+	return false
+}
+
+func parseVersion(v string) ([3]int, bool) {
+	var parsed [3]int
+	parts := strings.SplitN(strings.TrimPrefix(v, "v"), ".", 3)
+	if len(parts) != 3 {
+		return parsed, false
+	}
+	for i, part := range parts {
+		part, _, _ = strings.Cut(part, "-")
+		n, err := strconv.Atoi(part)
+		if err != nil {
+			return parsed, false
+		}
+		parsed[i] = n
+	}
+	return parsed, true
 }
 
 type stopOps struct {

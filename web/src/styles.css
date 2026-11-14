@@ -363,6 +363,33 @@ body {
   border-color: transparent;
 }
 
+.menu {
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+.menu-heading {
+  margin: 6px 10px 2px;
+  font-size: 0.8em;
+  color: var(--muted);
+}
+
+.menu-empty {
+  margin: 4px 10px;
+  color: var(--muted);
+}
+
+.canvas-hint {
+  position: fixed;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  font-size: 0.85em;
+  color: var(--muted);
+  pointer-events: none;
+}
+
 .menu button:hover,
 .menu button:focus-visible,
 .bar button:hover,
@@ -427,3 +454,38 @@ button:disabled { cursor: default; }
 .plugins-panel button:disabled { cursor: default; opacity: .5; }
 .plugins-panel dd, .plugins-panel li p { overflow-wrap: anywhere; white-space: pre-wrap; }
 .plugins-panel ul { padding-left: 20px; }
+
+/* Help, errors and the manual-entry switch sit under a field, across both columns. */
+.field > .field-help,
+.field > .field-error,
+.field > .link-button {
+  grid-column: 1 / -1;
+}
+
+.field-help summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+
+.field-help p {
+  margin: 4px 0 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.field-error {
+  margin: 0;
+  color: var(--danger, #c0392b);
+  overflow-wrap: anywhere;
+}
+
+.link-button {
+  justify-self: start;
+  padding: 0;
+  font: inherit;
+  color: var(--accent, inherit);
+  text-decoration: underline;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}

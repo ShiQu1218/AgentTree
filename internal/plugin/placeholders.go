@@ -183,6 +183,10 @@ func ExpandCommand(command []string, r resolve.Request) ([]string, error) {
 		}
 		args[i] = value
 	}
+	// A program path pasted with Windows "Copy as path" arrives wrapped in quotes.
+	if len(args) > 0 {
+		args[0] = strings.Trim(strings.TrimSpace(args[0]), `"`)
+	}
 	return args, nil
 }
 

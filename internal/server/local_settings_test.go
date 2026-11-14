@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -98,11 +99,11 @@ func TestCloudflareSettingsLoopbackOnlyAndRedactsSecret(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer res.Body.Close()
-		var buf strings.Builder
-		_, _ = buf.WriteString("")
-		raw := make([]byte, 8192)
-		n, _ := res.Body.Read(raw)
-		return res.StatusCode, string(raw[:n])
+		raw, err := io.ReadAll(res.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.StatusCode, string(raw)
 	}
 
 	status, body := do("GET", "")
