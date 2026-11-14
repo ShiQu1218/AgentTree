@@ -86,9 +86,11 @@ func desktopPath() (string, error) {
 }
 
 func desktopFile(exe string) string {
+	// Desktop Entry spec: inside quotes " ` $ \ need a backslash, and the string-value
+	// unescape runs first, so each of those backslashes is itself doubled on disk.
 	quoted := exe
-	if strings.ContainsAny(quoted, " \t\"") {
-		quoted = `"` + strings.ReplaceAll(quoted, `"`, `\"`) + `"`
+	if strings.ContainsAny(quoted, " \t\"`$\\") {
+		quoted = `"` + strings.NewReplacer(`\`, `\\\\`, `"`, `\\"`, "`", "\\\\`", `$`, `\\$`).Replace(quoted) + `"`
 	}
 	return "[Desktop Entry]\nType=Application\nName=AgentTree\nComment=Wire your computers, engines and agents together\nExec=" + quoted + " open\nTerminal=false\nCategories=Utility;Development;\n"
 }

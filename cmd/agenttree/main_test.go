@@ -65,6 +65,12 @@ func TestDispatchAndQuickLaunch(t *testing.T) {
 		t.Fatalf("installed stopped: err=%v action=%q", err, action)
 	}
 
+	newer := ops(false, false)
+	newer.installedNewer = func() bool { return true }
+	if err := runQuickLaunch(newer); err != nil || action != "startAndOpen" {
+		t.Fatalf("older download must not downgrade: err=%v action=%q", err, action)
+	}
+
 	var calls []string
 	checks := 0
 	err := runStop(stopOps{
@@ -75,5 +81,24 @@ func TestDispatchAndQuickLaunch(t *testing.T) {
 	})
 	if err != nil || len(calls) != 2 || calls[0] != "tray" || calls[1] != "force" || checks != 2 {
 		t.Fatalf("stop: err=%v calls=%v checks=%d", err, calls, checks)
+	}
+}
+
+func TestNewerVersion(t *testing.T) {
+	for _, tc := range []struct {
+		a, b string
+		want bool
+	}{
+		{"v1.2.0", "v1.1.9", true},
+		{"v1.10.0", "v1.9.0", true},
+		{"v1.2.0", "v1.2.0", false},
+		{"v1.1.0", "v1.2.0", false},
+		{"v2.0.0-rc1", "v1.9.9", true},
+		{"dev", "v1.0.0", false},
+		{"v1.0.0", "dev", false},
+	} {
+		if got := newerVersion(tc.a, tc.b); got != tc.want {
+			t.Errorf("newerVersion(%q, %q) = %v, want %v", tc.a, tc.b, got, tc.want)
+		}
 	}
 }

@@ -18,3 +18,10 @@ func TestDesktopFile(t *testing.T) {
 		}
 	}
 }
+
+func TestDesktopFileEscapesSpecialCharacters(t *testing.T) {
+	entry := desktopFile(`/home/a$b/x"y/agenttree`)
+	if want := `Exec="/home/a\\$b/x\\"y/agenttree" open`; !strings.Contains(entry, want) {
+		t.Errorf("desktop file missing %s:\n%s", want, entry)
+	}
+}

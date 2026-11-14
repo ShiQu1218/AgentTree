@@ -53,28 +53,28 @@ var (
 	shell32  = windows.NewLazySystemDLL("shell32.dll")
 	kernel32 = windows.NewLazySystemDLL("kernel32.dll")
 
-	procGetModuleHandleW     = kernel32.NewProc("GetModuleHandleW")
-	procRegisterClassExW     = user32.NewProc("RegisterClassExW")
-	procCreateWindowExW      = user32.NewProc("CreateWindowExW")
-	procDefWindowProcW       = user32.NewProc("DefWindowProcW")
-	procDestroyWindow        = user32.NewProc("DestroyWindow")
-	procGetMessageW          = user32.NewProc("GetMessageW")
-	procTranslateMessage     = user32.NewProc("TranslateMessage")
-	procDispatchMessageW     = user32.NewProc("DispatchMessageW")
-	procPostMessageW         = user32.NewProc("PostMessageW")
-	procPostQuitMessage      = user32.NewProc("PostQuitMessage")
-	procFindWindowW          = user32.NewProc("FindWindowW")
-	procLoadIconW            = user32.NewProc("LoadIconW")
-	procCreateIcon           = user32.NewProc("CreateIcon")
-	procDestroyIcon          = user32.NewProc("DestroyIcon")
-	procCreatePopupMenu      = user32.NewProc("CreatePopupMenu")
-	procAppendMenuW          = user32.NewProc("AppendMenuW")
-	procTrackPopupMenu       = user32.NewProc("TrackPopupMenu")
-	procDestroyMenu          = user32.NewProc("DestroyMenu")
-	procSetForegroundWindow  = user32.NewProc("SetForegroundWindow")
-	procGetCursorPos         = user32.NewProc("GetCursorPos")
-	procRegisterWindowMsgW   = user32.NewProc("RegisterWindowMessageW")
-	procShellNotifyIconW     = shell32.NewProc("Shell_NotifyIconW")
+	procGetModuleHandleW    = kernel32.NewProc("GetModuleHandleW")
+	procRegisterClassExW    = user32.NewProc("RegisterClassExW")
+	procCreateWindowExW     = user32.NewProc("CreateWindowExW")
+	procDefWindowProcW      = user32.NewProc("DefWindowProcW")
+	procDestroyWindow       = user32.NewProc("DestroyWindow")
+	procGetMessageW         = user32.NewProc("GetMessageW")
+	procTranslateMessage    = user32.NewProc("TranslateMessage")
+	procDispatchMessageW    = user32.NewProc("DispatchMessageW")
+	procPostMessageW        = user32.NewProc("PostMessageW")
+	procPostQuitMessage     = user32.NewProc("PostQuitMessage")
+	procFindWindowW         = user32.NewProc("FindWindowW")
+	procLoadIconW           = user32.NewProc("LoadIconW")
+	procCreateIcon          = user32.NewProc("CreateIcon")
+	procDestroyIcon         = user32.NewProc("DestroyIcon")
+	procCreatePopupMenu     = user32.NewProc("CreatePopupMenu")
+	procAppendMenuW         = user32.NewProc("AppendMenuW")
+	procTrackPopupMenu      = user32.NewProc("TrackPopupMenu")
+	procDestroyMenu         = user32.NewProc("DestroyMenu")
+	procSetForegroundWindow = user32.NewProc("SetForegroundWindow")
+	procGetCursorPos        = user32.NewProc("GetCursorPos")
+	procRegisterWindowMsgW  = user32.NewProc("RegisterWindowMessageW")
+	procShellNotifyIconW    = shell32.NewProc("Shell_NotifyIconW")
 )
 
 type wndClassExW struct {
@@ -237,10 +237,8 @@ func (c *trayController) init() bool {
 		hInstance:     hInstance,
 		lpszClassName: classPtr,
 	}
-	atom, _, _ := procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
-	if atom == 0 {
-		// Class may already exist in-process; CreateWindowExW still works if so.
-	}
+	// A failed registration means the class already exists in-process; CreateWindowExW still works.
+	procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
 
 	hwnd, _, _ := procCreateWindowExW.Call(
 		0,
@@ -305,11 +303,11 @@ func (c *trayController) handleMessage(hwnd uintptr, msg uint32, wParam, lParam 
 		}
 		return 0
 	case wmClose:
-		c.removeIconAndStop(false)
+		c.removeIconAndStop()
 		procDestroyWindow.Call(hwnd)
 		return 0
 	case wmDestroy:
-		c.removeIconAndStop(false)
+		c.removeIconAndStop()
 		procPostQuitMessage.Call(0)
 		return 0
 	}
@@ -343,12 +341,12 @@ func (c *trayController) showMenu(hwnd uintptr) {
 	case menuRestart:
 		go restartFromTray()
 	case menuQuit:
-		c.removeIconAndStop(true)
+		c.removeIconAndStop()
 		procDestroyWindow.Call(hwnd)
 	}
 }
 
-func (c *trayController) removeIconAndStop(forceExit bool) {
+func (c *trayController) removeIconAndStop() {
 	c.mu.Lock()
 	nid := c.nid
 	onStop := c.onStop
@@ -361,13 +359,6 @@ func (c *trayController) removeIconAndStop(forceExit bool) {
 	}
 	if !already && onStop != nil {
 		onStop()
-	}
-	if forceExit {
-		// Ensure Quit closes cleanly even if shutdown hooks are still waiting.
-		go func() {
-			time.Sleep(4 * time.Second)
-			os.Exit(0)
-		}()
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"github.com/shirou/gopsutil/v4/process"
 	"golang.org/x/sys/windows"
@@ -68,10 +69,7 @@ func ensureUserPath(dir string) error {
 	if !changed {
 		return nil
 	}
-	if valType == registry.EXPAND_SZ {
-		return key.SetExpandStringValue("Path", next)
-	}
-	return key.SetStringValue("Path", next)
+	return setUserPath(key, valType, next)
 }
 
 func removeUserPath(dir string) error {
@@ -88,11 +86,30 @@ func removeUserPath(dir string) error {
 	if !changed {
 		return nil
 	}
-	if valType == registry.EXPAND_SZ {
-		return key.SetExpandStringValue("Path", next)
-	}
-	return key.SetStringValue("Path", next)
+	return setUserPath(key, valType, next)
 }
+
+// setUserPath writes Path and tells Explorer, so terminals opened afterwards see it without signing out.
+func setUserPath(key registry.Key, valType uint32, next string) error {
+	var err error
+	if valType == registry.EXPAND_SZ {
+		err = key.SetExpandStringValue("Path", next)
+	} else {
+		err = key.SetStringValue("Path", next)
+	}
+	if err != nil {
+		return err
+	}
+	param, err := windows.UTF16PtrFromString("Environment")
+	if err != nil {
+		return err
+	}
+	const hwndBroadcast, wmSettingChange, smtoAbortIfHung, timeoutMs = 0xffff, 0x001A, 0x0002, 1000
+	procSendMessageTimeoutW.Call(hwndBroadcast, wmSettingChange, 0, uintptr(unsafe.Pointer(param)), smtoAbortIfHung, timeoutMs, 0)
+	return nil
+}
+
+var procSendMessageTimeoutW = windows.NewLazySystemDLL("user32.dll").NewProc("SendMessageTimeoutW")
 
 func addPathEntry(current, dir string) (string, bool) {
 	want := filepath.Clean(dir)
