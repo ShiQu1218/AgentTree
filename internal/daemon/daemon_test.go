@@ -60,9 +60,9 @@ type running struct {
 }
 
 // start runs a daemon and waits until it is serving.
-func start(t *testing.T, fake *tailnet.Fake, port int, dir string) *running {
+func start(t *testing.T, fake *tailnet.Fake, port int, dir string, edit ...func(*Options)) *running {
 	t.Helper()
-	r := launch(t, fake, port, dir)
+	r := launch(t, fake, port, dir, edit...)
 	select {
 	case r.url = <-r.ready:
 	case err := <-r.err:
@@ -78,7 +78,7 @@ func start(t *testing.T, fake *tailnet.Fake, port int, dir string) *running {
 	return r
 }
 
-func launch(t *testing.T, fake *tailnet.Fake, port int, dir string) *running {
+func launch(t *testing.T, fake *tailnet.Fake, port int, dir string, edit ...func(*Options)) *running {
 	t.Helper()
 	if dir == "" {
 		dir = t.TempDir()
@@ -91,13 +91,17 @@ func launch(t *testing.T, fake *tailnet.Fake, port int, dir string) *running {
 		status, _ := fake.Status(ctx)
 		transport := &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 2 * time.Second, LocalAddr: &net.TCPAddr{IP: net.ParseIP(status.Self.IP)}}).DialContext, ResponseHeaderTimeout: 5 * time.Second}
 		defer transport.CloseIdleConnections()
-		r.err <- Run(ctx, Options{
+		o := Options{
 			DataDir: dir, Port: port, LoopbackAddr: "127.0.0.1:0", Source: fake, Web: web, Version: "test",
 			Retry: fast, Poll: fast, Idle: 300 * time.Millisecond, Ping: fast,
 			Ready:      func(u string) { ready <- u },
 			Setup:      testSetup,
 			PeerClient: &http.Client{Transport: transport},
-		})
+		}
+		for _, f := range edit {
+			f(&o)
+		}
+		r.err <- Run(ctx, o)
 		close(done)
 	}()
 	stopped := false

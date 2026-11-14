@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ShiQu1218/AgentTree/internal/cloudflare"
 	"github.com/ShiQu1218/AgentTree/internal/daemon"
 	"github.com/ShiQu1218/AgentTree/internal/install"
 	"github.com/ShiQu1218/AgentTree/internal/proc"
@@ -161,7 +162,7 @@ func canvasURL() (string, error) {
 func installSelf() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if _, err := tailnet.NewCLI().Status(ctx); err != nil {
+	if _, err := tailnet.NewCLI().Status(ctx); err != nil && !cloudflareOnly() {
 		return errors.New("Tailscale is not signed in. Sign in, then run this command again.")
 	}
 	exe, err := os.Executable()
@@ -179,6 +180,16 @@ func installSelf() error {
 	}
 	fmt.Println("AgentTree is running and will start when you sign in.")
 	return openCanvas()
+}
+
+// cloudflareOnly reports that cloudflare.json sets this computer up without Tailscale.
+func cloudflareOnly() bool {
+	dir, err := daemon.DefaultDataDir()
+	if err != nil {
+		return false
+	}
+	cfg, err := cloudflare.Load(dir)
+	return err == nil && cfg != nil && cfg.WithoutTailscale
 }
 
 func waitUntilServing(limit time.Duration) bool {

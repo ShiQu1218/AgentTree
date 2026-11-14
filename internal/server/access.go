@@ -53,7 +53,7 @@ func (s *server) accessGrant(w http.ResponseWriter, r *http.Request) {
 	if auth.IsLoopback(r) {
 		caller = s.o.Info().ID
 	} else if s.o.PeerMachine != nil {
-		caller = s.o.PeerMachine(r.RemoteAddr)
+		caller = s.o.PeerMachine(r)
 	}
 	if caller == "" || body.Consumer.Machine != caller {
 		auth.Error(w, 403, "consumer_identity", "Access grants must belong to the calling computer.")

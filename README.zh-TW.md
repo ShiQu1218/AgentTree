@@ -51,6 +51,8 @@ agenttree uninstall
 
 AgentTree 只能透過 Tailscale 或本機存取，區域網路與網際網路都無法連線。只有 Tailscale 確認兩台電腦屬於同一個帳號時才會互相接受，因此登入你 Tailscale 帳號的每一台裝置都能檢視及修改你的畫布。在共用帳號上安裝前，請先閱讀[安全模型](docs/superpowers/specs/2026-11-10-agenttree-design.md#9-security-model)。
 
+Tailscale 連不到的電腦可以改走 [Cloudflare](docs/cloudflare.md)（英文說明）。設定之後，你在 `cloudflare.json` 列出的電腦會和 Tailscale 裝置一樣受信任，而且 Cloudflare 讀得到經過它的流量。沒有 `cloudflare.json` 時，任何東西都無法經由 Cloudflare 連線。
+
 ## 從原始碼建置
 
 需要 Go 1.27 與 Node.js 24。

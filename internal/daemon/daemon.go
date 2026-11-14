@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"github.com/ShiQu1218/AgentTree/internal/access"
 	"github.com/ShiQu1218/AgentTree/internal/auth"
+	"github.com/ShiQu1218/AgentTree/internal/cloudflare"
 	"github.com/ShiQu1218/AgentTree/internal/event"
 	"github.com/ShiQu1218/AgentTree/internal/graph"
 	"github.com/ShiQu1218/AgentTree/internal/mesh"
@@ -48,14 +49,16 @@ type Options struct {
 	Port         int            // default 7717
 	LoopbackAddr string         // default "127.0.0.1:<Port>"
 	Source       tailnet.Source // required
-	PeerClient   *http.Client   // optional transport for peer connections
-	Web          fs.FS
-	Version      string
-	Retry        time.Duration // how often Tailscale is asked; default 5s
-	Poll         time.Duration // mesh poll; default 5s
-	Idle         time.Duration // peer stream idle limit; default 45s
-	Ping         time.Duration // event stream ping; default 15s
-	Ready        func(loopbackURL string)
+	// Cloudflare links peers through Cloudflare Tunnel; nil reads cloudflare.json in DataDir.
+	Cloudflare *cloudflare.Config
+	PeerClient *http.Client // optional transport for peer connections
+	Web        fs.FS
+	Version    string
+	Retry      time.Duration // how often Tailscale is asked; default 5s
+	Poll       time.Duration // mesh poll; default 5s
+	Idle       time.Duration // peer stream idle limit; default 45s
+	Ping       time.Duration // event stream ping; default 15s
+	Ready      func(loopbackURL string)
 	// Setup runs once before the daemon serves. Node type providers (plugins,
 	// engines, terminals) register their types here. ctx ends when the daemon stops.
 	Setup           func(ctx context.Context, c Core) error
@@ -90,6 +93,9 @@ type daemon struct {
 	ip       string // current Tailscale address, "" while unknown
 	tailnet  *http.Server
 	loopPort string
+
+	link       *cloudflare.Link // nil: Cloudflare is not used
+	cloudflare *http.Server
 }
 
 // Run serves until ctx ends. It returns an error only when it cannot start.
@@ -113,7 +119,11 @@ func Run(ctx context.Context, o Options) error {
 	if err != nil {
 		return err
 	}
-	d := &daemon{o: o, source: newLatest(o.Source)}
+	d := &daemon{o: o, source: newLatest(o.Source), link: loadCloudflare(o)}
+	standalone := d.link != nil && d.link.WithoutTailscale()
+	if standalone {
+		d.source = newLatest(noTailscale{})
+	}
 	listener, err := net.Listen("tcp", o.LoopbackAddr)
 	if err != nil {
 		return fmt.Errorf("AgentTree is already running or port %d is in use: %w", o.Port, err)
@@ -177,7 +187,11 @@ func Run(ctx context.Context, o Options) error {
 	}()
 	defer func() { _ = loopback.Close(); <-served }()
 
-	if !d.bootstrap(ctx) {
+	if standalone {
+		if err := d.standaloneIdentity(ctx); err != nil {
+			return err
+		}
+	} else if !d.bootstrap(ctx) {
 		return nil // stopped while waiting for Tailscale
 	}
 
@@ -189,7 +203,18 @@ func Run(ctx context.Context, o Options) error {
 	if err != nil {
 		return err
 	}
-	peers := mesh.New(mesh.Config{Source: d.source, Port: o.Port, Protocol: server.Protocol, CacheDir: o.DataDir, Poll: o.Poll, Idle: o.Idle, Client: o.PeerClient})
+	meshConfig := mesh.Config{Source: d.source, Port: o.Port, Protocol: server.Protocol, CacheDir: o.DataDir, Poll: o.Poll, Idle: o.Idle, Client: o.PeerClient}
+	if d.link != nil {
+		meshConfig.RemoteClient = d.link.Client()
+		for _, p := range d.link.Peers() {
+			if p.Machine == d.id.Machine {
+				log.Printf("daemon: %s lists this computer as its own peer; the entry is ignored", cloudflare.FileName)
+				continue
+			}
+			meshConfig.Remotes = append(meshConfig.Remotes, mesh.Remote{ID: p.Machine, Name: p.Name, URL: "https://" + p.Hostname})
+		}
+	}
+	peers := mesh.New(meshConfig)
 	tunnels := tunnel.New(d.id.Machine, st, "http://127.0.0.1:"+d.loopPort, peers.Forward)
 	accessTools, err := access.New(o.DataDir, d.id.Machine)
 	if err != nil {
@@ -217,21 +242,31 @@ func Run(ctx context.Context, o Options) error {
 			return fmt.Errorf("set up node types: %w", err)
 		}
 	}
+	tailnetStatus := func() server.TailnetStatus {
+		_, err := d.source.Status(context.Background())
+		if err != nil {
+			return server.TailnetStatus{Reason: err.Error()}
+		}
+		return server.TailnetStatus{Available: true}
+	}
+	if standalone {
+		tailnetStatus = nil // this computer is not waiting for Tailscale
+	}
 	api := server.New(server.Options{
-		Store: st,
-		Tailnet: func() server.TailnetStatus {
-			_, err := d.source.Status(context.Background())
-			if err != nil {
-				return server.TailnetStatus{Reason: err.Error()}
+		Store:   st,
+		Tailnet: tailnetStatus,
+		Types:   registry,
+		Engine:  engine,
+		Info:    d.info,
+		Metrics: metrics.NewBroker(metrics.Collect, metricsInterval),
+		Peers:   peers,
+		PeerMachine: func(r *http.Request) string {
+			// Cloudflare names its caller in a signed token; an address means nothing there.
+			if machine, viaCloudflare := auth.CloudflarePeer(r); viaCloudflare {
+				return machine
 			}
-			return server.TailnetStatus{Available: true}
+			return peers.CallerMachine(r.RemoteAddr)
 		},
-		Types:           registry,
-		Engine:          engine,
-		Info:            d.info,
-		Metrics:         metrics.NewBroker(metrics.Collect, metricsInterval),
-		Peers:           peers,
-		PeerMachine:     peers.CallerMachine,
 		Web:             o.Web,
 		Ping:            o.Ping,
 		Plugins:         o.Plugins,
@@ -302,6 +337,7 @@ func Run(ctx context.Context, o Options) error {
 	go func() { defer wg.Done(); engine.Run(ctx) }()
 	go func() { defer wg.Done(); d.watch(ctx, tailnetHandler) }()
 	d.bind(tailnetHandler)
+	d.serveCloudflare(protected)
 	if o.Ready != nil {
 		o.Ready("http://" + listener.Addr().String())
 	}
@@ -312,8 +348,80 @@ func Run(ctx context.Context, o Options) error {
 	if d.tailnet != nil {
 		_ = d.tailnet.Close()
 	}
+	if d.cloudflare != nil {
+		_ = d.cloudflare.Close()
+	}
 	d.mu.Unlock()
 	wg.Wait()
+	return nil
+}
+
+// loadCloudflare returns nil when Cloudflare is not set up. A broken setup is
+// logged and left unused, so the canvas of this computer still opens.
+func loadCloudflare(o Options) *cloudflare.Link {
+	cfg := o.Cloudflare
+	if cfg == nil {
+		loaded, err := cloudflare.Load(o.DataDir)
+		if err != nil {
+			log.Printf("daemon: Cloudflare is not used: %v", err)
+			return nil
+		}
+		cfg = loaded
+	}
+	if cfg == nil {
+		return nil
+	}
+	link, err := cloudflare.New(*cfg)
+	if err != nil {
+		log.Printf("daemon: Cloudflare is not used: %s: %v", cloudflare.FileName, err)
+		return nil
+	}
+	return link
+}
+
+// serveCloudflare accepts listed peers on the loopback address cloudflared forwards to.
+func (d *daemon) serveCloudflare(next http.Handler) {
+	if d.link == nil {
+		return
+	}
+	link := d.link
+	handler := auth.Middleware(auth.Config{Mode: auth.Cloudflare, Hosts: func() []string { return []string{link.Hostname()} }, Peer: link.Caller})(next)
+	listener, err := net.Listen("tcp", link.Listen())
+	if err != nil {
+		log.Printf("daemon: Cloudflare peers cannot connect: cannot listen on %s: %v", link.Listen(), err)
+		return
+	}
+	srv := &http.Server{Handler: handler, ReadHeaderTimeout: readHeaderTimeout}
+	d.mu.Lock()
+	d.cloudflare = srv
+	d.mu.Unlock()
+	log.Printf("daemon: accepting Cloudflare peers for %s on %s", link.Hostname(), link.Listen())
+	go func() {
+		if err := srv.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
+			log.Printf("daemon: Cloudflare server stopped: %v", err)
+		}
+	}()
+}
+
+// standaloneIdentity settles the identity of a computer that uses Cloudflare
+// only. Its machine ID is generated once, because wires and grants name it.
+func (d *daemon) standaloneIdentity(ctx context.Context) error {
+	_, _ = d.source.refresh(ctx) // noTailscale always answers
+	id, ok := loadIdentity(d.o.DataDir)
+	if !ok {
+		generated, err := newIdentity(d.link.Hostname())
+		if err != nil {
+			return err
+		}
+		if err := saveIdentity(d.o.DataDir, generated); err != nil {
+			return fmt.Errorf("save this computer's identity: %w", err)
+		}
+		id = generated
+	}
+	log.Printf("daemon: this computer uses Cloudflare only; its machine ID is %s", id.Machine)
+	d.mu.Lock()
+	d.id = id
+	d.mu.Unlock()
 	return nil
 }
 
@@ -366,6 +474,9 @@ func (d *daemon) adopt(self tailnet.Machine) {
 
 // watch keeps the identity and the tailnet listener in step with Tailscale.
 func (d *daemon) watch(ctx context.Context, handler http.Handler) {
+	if d.link != nil && d.link.WithoutTailscale() {
+		return
+	}
 	ticker := time.NewTicker(d.o.Retry)
 	defer ticker.Stop()
 	for {
