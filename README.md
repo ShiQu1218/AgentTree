@@ -38,6 +38,7 @@ On Linux the program runs as a systemd user service, so it stops when you sign o
 - If Tailscale isn't signed in yet during first startup, the waiting page lets you continue immediately in local mode without blocking.
 - Each computer appears as a node within a few seconds of being installed.
 - Click **Add node** (or click/drag any output dot) on a computer node to add nodes like **Load** or **Workspace**, or click **Quick AI Agent** when an agent plugin is installed to wire Workspace, available LLM engines, Agent, and Terminal automatically.
+- To install, configure or write plugins (or to brief an agent doing it), see [docs/plugins.md](docs/plugins.md).
 - Use **Enable & load model** on engines with a selected model, **Open terminal** on agents, and top-right **Connection** to view your Machine ID or configure Cloudflare tunnels graphically.
 - Drag a node to move it, double-click its name to rename it, and select it and press Delete to remove it.
 - A computer that is switched off stays on the canvas, greyed out, with its last known nodes.
