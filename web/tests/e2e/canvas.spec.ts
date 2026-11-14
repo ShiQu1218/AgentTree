@@ -991,3 +991,294 @@ for (const [widget, draft, value] of [["number", "12", 12], ["toggle", "true", t
   await expect(input).toHaveValue("");
  });
 }
+
+test("clicking a source handle opens the add menu, and Quick AI Agent wires workspace, engine, agent, and terminal", async ({ page }) => {
+  const quickAgentType = {
+    name: "claude-code.agent",
+    title: "Claude Code",
+    face: "agent",
+    inputs: [{ name: "host", type: "host" }, { name: "workspace", type: "workspace" }, { name: "llm", type: "llm", many: true }],
+    outputs: [{ name: "session", type: "session" }],
+    fields: [],
+  };
+  const llmEngineType = {
+    name: "test.llm",
+    title: "Test LLM",
+    inputs: [{ name: "host", type: "host" }],
+    outputs: [{ name: "llm", type: "llm" }],
+    fields: [
+      { name: "enabled", widget: "toggle", label: "Enabled", default: false },
+      { name: "model", widget: "select", label: "Model", options: ["", "llama3"] },
+    ],
+  };
+  const engineNode = { ...hosted("nA", "en", "test.llm", 0, 260), fields: { enabled: false, model: "llama3" } };
+  const events = [
+    { type: "machines", data: [machine("nA", { self: true, name: "alpha" })] },
+    { type: "snapshot", machine: "nA", data: { nodes: [computer(0), engineNode], types: [...builtins, llmEngineType, quickAgentType], states: {} } },
+  ];
+  const created: Record<string, unknown>[] = [];
+  let seq = 0;
+  await page.route("**/api/v1/m/nA/nodes", async (route) => {
+    const body = route.request().postDataJSON() as Record<string, unknown>;
+    created.push(body);
+    seq += 1;
+    await route.fulfill({ status: 201, json: { id: `auto-${seq}`, fields: {}, ...body } });
+  });
+  let patchedFields: unknown;
+  await page.route("**/api/v1/m/nA/nodes/en", async (route) => {
+    patchedFields = route.request().postDataJSON();
+    await route.fulfill({ json: { ...engineNode, fields: { enabled: true, model: "llama3" } } });
+  });
+
+  await open(page, events);
+  await page.locator('[data-id="nA/computer"] .react-flow__handle.source').click();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Enable & load model", exact: true }).click();
+  await expect.poll(() => patchedFields).toEqual({ fields: { enabled: true } });
+
+  await page.getByRole("button", { name: "Quick AI Agent", exact: true }).click();
+  await expect.poll(() => created.length).toBe(3);
+  expect(created[0].type).toBe("workspace");
+  expect(created[1]).toMatchObject({
+    type: "claude-code.agent",
+    inputs: {
+      host: [{ machine: "nA", node: "computer", port: "host" }],
+      workspace: [{ machine: "nA", node: "auto-1", port: "workspace" }],
+      llm: [{ machine: "nA", node: "en", port: "llm" }],
+    },
+  });
+  expect(created[2]).toMatchObject({
+    type: "terminal",
+    inputs: { session: [{ machine: "nA", node: "auto-2", port: "session" }] },
+  });
+});
+
+test("agent Open terminal creates a terminal node and starts an unstarted agent", async ({ page }) => {
+  const quickAgentType = {
+    name: "claude-code.agent",
+    title: "Claude Code",
+    face: "agent",
+    inputs: [{ name: "host", type: "host" }],
+    outputs: [{ name: "session", type: "session" }],
+    fields: [],
+  };
+  const agentNode = { id: "ag", type: "claude-code.agent", title: "Claude Code", position: { x: 340, y: 0 }, fields: {}, inputs: { host: [{ machine: "nA", node: "computer", port: "host" }] } };
+  const events = [
+    { type: "machines", data: [machine("nA", { self: true, name: "alpha" })] },
+    { type: "snapshot", machine: "nA", data: { nodes: [computer(0), agentNode], types: [...builtins, quickAgentType], states: { ag: { outputs: {}, status: { state: "ok", message: "Not started" } } } } },
+  ];
+  let createdTerminal: unknown;
+  let started = false;
+  await page.route("**/api/v1/m/nA/nodes", async (route) => {
+    createdTerminal = route.request().postDataJSON();
+    await route.fulfill({ status: 201, json: { id: "term-1", fields: {}, ...(createdTerminal as object) } });
+  });
+  await page.route("**/api/v1/m/nA/nodes/ag/call/start", async (route) => {
+    started = true;
+    await route.fulfill({ json: null });
+  });
+
+  await open(page, events);
+  await page.getByRole("button", { name: "Open terminal", exact: true }).click();
+  await expect.poll(() => createdTerminal).toMatchObject({
+    type: "terminal",
+    inputs: { session: [{ machine: "nA", node: "ag", port: "session" }] },
+  });
+  await expect.poll(() => started).toBe(true);
+});
+
+test("access folder browser and Connection dialog configure folders and Cloudflare settings", async ({ page }) => {
+  let savedAccess: unknown;
+  let savedCloudflare: unknown;
+  await page.route("**/api/v1/m/*/access/settings", (route) => route.fulfill({ json: { allowAccess: "folders", folders: [], allowRemotePluginInstall: false } }));
+  await page.route("**/api/v1/local/access/settings", async (route) => {
+    savedAccess = route.request().postDataJSON();
+    await route.fulfill({ json: savedAccess });
+  });
+  await page.route("**/api/v1/local/browse", async (route) => {
+    const req = route.request().postDataJSON() as { path: string };
+    await route.fulfill({
+      json: req.path === "/work"
+        ? { path: "/work", parent: "/", entries: [] }
+        : { path: "/", parent: null, entries: [{ name: "work", dir: true }] },
+    });
+  });
+  await page.route("**/api/v1/local/cloudflare", async (route) => {
+    if (route.request().method() === "GET") {
+      await route.fulfill({
+        json: {
+          machine: "m-local-123",
+          name: "alpha",
+          configured: true,
+          secretSet: true,
+          config: {
+            teamDomain: "team.cloudflareaccess.com",
+            audience: "aud1",
+            hostname: "a.example.com",
+            clientId: "cid1",
+            clientSecret: "",
+            withoutTailscale: false,
+            peers: [],
+          },
+        },
+      });
+      return;
+    }
+    savedCloudflare = route.request().postDataJSON();
+    await route.fulfill({
+      json: {
+        machine: "m-local-123",
+        name: "alpha",
+        configured: true,
+        secretSet: true,
+        config: (savedCloudflare as { config: unknown }).config,
+      },
+    });
+  });
+
+  await open(page, [
+    { type: "machines", data: [machine("nA", { self: true, name: "alpha" }), machine("nB", { name: "beta" })] },
+    { type: "snapshot", machine: "nA", data: { nodes: [computer(0)] } },
+    { type: "snapshot", machine: "nB", data: { nodes: [computer(500), load("nB", 500)] } },
+  ]);
+  await page.getByRole("button", { name: "Browse & add folder…", exact: true }).click();
+  const folderDialog = page.getByRole("dialog");
+  await folderDialog.getByRole("button", { name: "work", exact: true }).click();
+  await folderDialog.getByRole("button", { name: "Use this folder", exact: true }).click();
+  await expect.poll(() => savedAccess).toEqual({ allowAccess: "folders", folders: ["/work"], allowRemotePluginInstall: false });
+
+  await page.getByRole("button", { name: "Connection", exact: true }).click();
+  const connDialog = page.getByRole("dialog");
+  await expect(connDialog.getByLabel("This computer's Machine ID")).toHaveValue("m-local-123");
+  await connDialog.getByLabel("Use Cloudflare only (without Tailscale)").check();
+  await connDialog.getByRole("button", { name: "Add computer", exact: true }).click();
+  await connDialog.getByLabel("Machine ID", { exact: true }).fill("m-peer-456");
+  await connDialog.getByLabel("Display name", { exact: true }).fill("beta");
+  await connDialog.getByLabel("Public hostname", { exact: true }).fill("b.example.com");
+  await connDialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => savedCloudflare).toEqual({
+    enabled: true,
+    config: {
+      teamDomain: "team.cloudflareaccess.com",
+      audience: "aud1",
+      hostname: "a.example.com",
+      clientId: "cid1",
+      clientSecret: "",
+      withoutTailscale: true,
+      peers: [{ machine: "m-peer-456", name: "beta", hostname: "b.example.com", clientId: "" }],
+    },
+  });
+  await expect(connDialog).toContainText("Restart AgentTree");
+});
+
+test("right-clicking empty canvas offers node types per online computer and adds one where clicked", async ({ page }) => {
+  const seen = writes(page);
+  await page.route("**/api/v1/m/nB/nodes", (route) =>
+    route.fulfill({ status: 201, contentType: "application/json", body: JSON.stringify({ ...load("nB", 400), id: "bbbb" }) }),
+  );
+  await open(page, twoMachines);
+  await expect(page.getByText("Right-click the canvas to add a node, or a wire or node to delete it.")).toBeVisible();
+  await page.mouse.click(emptySpot.x, emptySpot.y, { button: "right" });
+  const menu = page.getByRole("menu", { name: "Add a node" });
+  await expect(menu.getByRole("group", { name: "alpha (This computer)" })).toBeVisible();
+  await menu.getByRole("group", { name: "beta" }).getByRole("menuitem", { name: "Load" }).click();
+  await expect.poll(() => seen.length).toBe(1);
+  expect(new URL(seen[0].url()).pathname).toBe("/api/v1/m/nB/nodes");
+  const body = seen[0].postDataJSON();
+  expect(body.type).toBe("load");
+  expect(body.inputs.host).toEqual([{ machine: "nB", node: "computer", port: "host" }]);
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(page.locator('[data-id="nB/bbbb"]')).toBeVisible();
+});
+
+test("a deleted node leaves the canvas even when its delete event never arrives", async ({ page }) => {
+  await page.route("**/api/v1/m/nB/nodes/aaaa", (route) => route.fulfill({ status: 204 }));
+  await open(page, twoMachines);
+  await page.locator('[data-id="nB/aaaa"]').click();
+  await page.keyboard.press("Delete");
+  // An unrelated update re-renders the canvas from the server's view; the node must stay gone.
+  await emit(page, { type: "node", machine: "nA", data: { node: { ...computer(0), title: "Renamed" } } });
+  await expect(page.locator('[data-id="nB/aaaa"]')).toHaveCount(0);
+});
+
+test("right-click delete removes a node that its owner already deleted", async ({ page }) => {
+  await page.route("**/api/v1/m/nB/nodes/aaaa", (route) =>
+    route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ error: { code: "not_found", message: "The node does not exist." } }) }),
+  );
+  await open(page, twoMachines);
+  await page.locator('[data-id="nB/aaaa"]').click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Delete node" }).click();
+  await expect(page.locator('[data-id="nB/aaaa"]')).toHaveCount(0);
+  await expect(page.getByTestId("error-bar")).toHaveCount(0);
+});
+
+test("right-clicking a computer offers to add a node but never to delete it", async ({ page }) => {
+  await open(page, twoMachines);
+  await page.locator('[data-id="nB/computer"] .node-title, [data-id="nB/computer"]').first().click({ button: "right", position: { x: 10, y: 10 } });
+  await expect(page.getByRole("menuitem", { name: "Delete node" })).toHaveCount(0);
+  await page.getByRole("menuitem", { name: "Add node" }).click();
+  await expect(page.getByRole("menu", { name: "Add to this computer" }).getByRole("menuitem", { name: "Load" })).toBeVisible();
+});
+
+test("a model list that cannot be read shows why and lets the value be typed", async ({ page }) => {
+  const seen = writes(page);
+  await page.route("**/api/v1/m/nB/nodes/en/call/models", (route) =>
+    route.fulfill({ status: 400, json: { error: { code: "invalid", message: 'Cannot find the program "lms". Enter its full path in the "lms program" field.' } } }),
+  );
+  const node = await widgets(page, [
+    { name: "cli", widget: "text", label: "lms program", default: "lms", local: true, help: "Enter the full path to lms." },
+    { name: "model", widget: "select", options: { call: "models" } },
+  ]);
+  await node.getByText("How to set this").click();
+  await expect(node.getByText("Enter the full path to lms.")).toBeVisible();
+
+  const select = node.getByRole("combobox", { name: "model" });
+  await select.press("Space");
+  await page.keyboard.press("Escape");
+  await expect(node.getByRole("alert")).toContainText('Cannot find the program "lms"');
+  await node.getByRole("button", { name: "Type it instead" }).click();
+  const box = node.getByRole("textbox", { name: "model" });
+  await box.fill("qwen3-8b");
+  await box.press("Enter");
+  const patches = () => seen.filter((r) => r.method() === "PATCH");
+  await expect.poll(() => patches().length).toBe(1);
+  expect(patches()[0].postDataJSON()).toEqual({ fields: { model: "qwen3-8b" } });
+  await node.getByRole("button", { name: "Choose from list" }).click();
+  await expect(node.getByRole("combobox", { name: "model" })).toHaveValue("qwen3-8b");
+});
+
+test("right-clicking a wire deletes it, and a host wire explains why it stays", async ({ page }) => {
+  const seen = writes(page);
+  await echoPatch(page, "**/api/v1/m/nA/nodes/ag", hosted("nA", "ag", "test.agent", 700, 0));
+  await open(page, plugins({ model: [wire] }));
+  await page.locator(".react-flow__edge.wire-llm").click({ button: "right", force: true });
+  await page.getByRole("menuitem", { name: "Delete wire" }).click();
+  await expect.poll(() => seen.length).toBe(1);
+  expect(seen[0].postDataJSON()).toEqual({ inputs: { model: [] } });
+  await expect(page.locator(".react-flow__edge.wire-llm")).toHaveCount(0);
+
+  await page.locator(".react-flow__edge.wire-host").first().click({ button: "right", force: true });
+  const menu = page.getByRole("menu", { name: "Wire" });
+  await expect(menu).toContainText("which computer runs the node");
+  await expect(menu.getByRole("menuitem", { name: "Delete wire" })).toHaveCount(0);
+  await expect(menu.getByRole("menuitem", { name: "Delete node" })).toBeVisible();
+});
+
+test("deleting two wires of one port removes both", async ({ page }) => {
+  const seen = writes(page);
+  const second = { machine: "nA", node: "en2", port: "llm" };
+  await echoPatch(page, "**/api/v1/m/nA/nodes/ag", hosted("nA", "ag", "test.agent", 700, 0));
+  const events = plugins({ model: [wire, second] });
+  (events[1].data as { nodes: unknown[] }).nodes.push({ ...hosted("nA", "en2", "test.engine", 340, 0) });
+  (events[1].data as { types: unknown[] }).types.push(engineType);
+  await open(page, events);
+  await expect(page.locator(".react-flow__edge.wire-llm")).toHaveCount(2);
+  await page.locator(".react-flow__edge.wire-llm").nth(0).click({ force: true });
+  await page.locator(".react-flow__edge.wire-llm").nth(1).click({ force: true, modifiers: ["ControlOrMeta"] });
+  await page.keyboard.press("Delete");
+  await expect.poll(() => seen.length).toBe(1);
+  expect(seen[0].postDataJSON()).toEqual({ inputs: { model: [] } });
+});

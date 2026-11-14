@@ -1,5 +1,5 @@
 name: strata
-version: 0.2.0
+version: 0.3.0
 nodes:
   - type: strata.engine
     title: Strata
@@ -10,14 +10,20 @@ nodes:
       - {name: status, type: status}
     fields:
       - {name: enabled, widget: toggle, label: Enabled, default: false}
+      - name: cli
+        widget: text
+        label: strata program
+        default: strata
+        local: true
+        help: 'Keep "strata" if it runs in a terminal. Otherwise enter its full path; "where strata" (Windows) or "which strata" (macOS/Linux) prints it. Then turn Enabled off and on.'
       - {name: model, widget: select, label: Model, options: {call: models}}
     process:
       # `strata serve` runs an installed model's run config and never downloads; `strata launch` can fetch a recommended model.
-      start: strata serve --profile {field.model} --host 127.0.0.1 --port 8080
+      start: "{field.cli} serve --profile {field.model} --host 127.0.0.1 --port 8080"
       health: http://127.0.0.1:8080/v1/models
       # Loading a large model can take minutes before health passes.
       startTimeout: 30m
-      models: {command: "strata models list --output json", list: models, value: source_config}
+      models: {command: "{field.cli} models list --output json", list: models, value: source_config}
       status:
         url: http://127.0.0.1:8080/v1/telemetry
         rows:

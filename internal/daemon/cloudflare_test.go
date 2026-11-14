@@ -80,6 +80,10 @@ func TestCloudflarePeersWorkWithoutTailscale(t *testing.T) {
 	eventually(t, "B sees A online", func() bool { return stateOf(b.machines(), "cfa") == "online" })
 	ch := a.events()
 	waitEvent(t, ch, "B snapshot", func(e event.Event) bool { return e.Type == "snapshot" && e.Machine == "cfb" })
+	// The first snapshot is cached; subscribing may then replace B's stream with one
+	// carrying load readings. A write during that swap reaches A only inside the new
+	// snapshot, so wait for the live stream before writing.
+	waitEvent(t, ch, "live stream from B", func(e event.Event) bool { return e.Type == "metrics" && e.Machine == "cfb" })
 	body := `{"type":"load","title":"Load","inputs":{"host":[{"machine":"cfb","node":"computer","port":"host"}]}}`
 	if status, raw := a.do("POST", "/api/v1/m/cfb/nodes", body); status != 201 {
 		t.Fatalf("write through Cloudflare: %d %s", status, raw)

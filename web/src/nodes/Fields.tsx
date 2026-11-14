@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { callNode, type FieldDef } from "../api";
+import { ApiError, callNode, type FieldDef } from "../api";
 import { statusOffer, type NodeData } from "../graph";
-import { text } from "../i18n";
+import { fieldHelp, fieldLabel, text } from "../i18n";
 import { Path } from "./Path";
 import { Box } from "./Box";
 import { ActionsContext } from "./Title";
@@ -22,7 +22,7 @@ function keep(e: KeyboardEvent) {
 }
 
 function Toggle({ field, value, disabled, commit }: WidgetProps) {
-  return <input type="checkbox" className="nodrag" aria-label={field.label ?? field.name} checked={value === true} disabled={disabled} onChange={(e) => commit(e.target.checked)} onKeyDown={keep} />;
+  return <input type="checkbox" className="nodrag" aria-label={fieldLabel(field)} checked={value === true} disabled={disabled} onChange={(e) => commit(e.target.checked)} onKeyDown={keep} />;
 }
 
 function Select(props: WidgetProps) {
@@ -30,6 +30,9 @@ function Select(props: WidgetProps) {
   const action = (field.options as { call?: unknown } | null)?.call;
   const [remote, setRemote] = useState<unknown>([]);
   const [state, setState] = useState("");
+  const [failure, setFailure] = useState("");
+  // When the list cannot be read, the person may type the value instead.
+  const [manual, setManual] = useState(false);
   const busy = useRef(false);
   const initiallySet = useRef(value != null && value !== "");
   const load = useCallback(async () => {
@@ -41,8 +44,10 @@ function Select(props: WidgetProps) {
       if (!Array.isArray(result) || result.some((o) => typeof o !== "string" && !(o && typeof o.value === "string" && typeof o.label === "string"))) throw new Error();
       setRemote(result);
       setState("");
-    } catch {
+      setFailure("");
+    } catch (reason) {
       setState(text.optionsFailed);
+      setFailure(reason instanceof ApiError && reason.message ? reason.message : text.optionsFailed);
     } finally {
       busy.current = false;
     }
@@ -53,8 +58,18 @@ function Select(props: WidgetProps) {
   const options: { value: string; label: string }[] = Array.isArray(list) ? list.flatMap((o) => typeof o === "string" ? [{ value: o, label: o }] : o && typeof o.value === "string" && typeof o.label === "string" ? [o] : []) : [];
   const current = typeof value === "string" ? value : "";
   if (current && !options.some((o) => o.value === current)) options.unshift({ value: current, label: current });
+  const fallback = typeof action === "string" && (manual || failure) && (
+    <>
+      {failure && !manual && <p className="field-error" role="alert">{failure}</p>}
+      <button type="button" className="nodrag link-button" disabled={disabled} onKeyDown={keep} onClick={() => setManual(!manual)}>
+        {manual ? text.chooseFromList : text.typeInstead}
+      </button>
+    </>
+  );
+  if (manual) return <><Box {...props} />{fallback}</>;
   return (
-    <select className="nodrag" aria-label={field.label ?? field.name} value={current} disabled={disabled} onPointerDown={() => void load()} onChange={(e) => commit(e.target.value === "" ? null : e.target.value)} onKeyDown={(e) => {
+    <>
+    <select className="nodrag" aria-label={fieldLabel(field)} value={current} disabled={disabled} onPointerDown={() => void load()} onChange={(e) => commit(e.target.value === "" ? null : e.target.value)} onKeyDown={(e) => {
       if (["Enter", " ", "ArrowDown", "ArrowUp", "F4"].includes(e.key)) void load();
       keep(e);
     }}>
@@ -66,6 +81,8 @@ function Select(props: WidgetProps) {
         </option>
       ))}
     </select>
+    {fallback}
+    </>
   );
 }
 
@@ -107,6 +124,11 @@ export function Fields({ data }: { data: NodeData }) {
   const { setField } = useContext(ActionsContext);
   const fields = data.type?.fields ?? [];
   if (fields.length === 0) return null;
+  const enabledField = fields.find((f) => f.name === "enabled" && f.widget === "toggle");
+  const modelField = fields.find((f) => f.name === "model");
+  const enabledValue = enabledField ? (data.node.fields.enabled ?? enabledField.default) === true : true;
+  const modelValue = modelField ? data.node.fields.model ?? modelField.default : undefined;
+  const showEnableHint = Boolean(enabledField && modelField && !enabledValue && typeof modelValue === "string" && modelValue !== "" && modelValue !== "default");
   return (
     <div className="fields">
       {fields.map((field) => {
@@ -114,7 +136,7 @@ export function Fields({ data }: { data: NodeData }) {
         const Widget = field.secret && !display ? Box : widgets[field.widget] ?? Box;
         return (
           <div className="field" key={field.name}>
-            <span>{field.label ?? field.name}</span>
+            <span>{fieldLabel(field)}</span>
             <Widget
               data={data}
               field={field}
@@ -123,12 +145,29 @@ export function Fields({ data }: { data: NodeData }) {
               disabled={data.offline}
               commit={(value) => setField(data.machine.id, data.node.id, field.name, value)}
             />
+            {field.help && (
+              <details className="field-help nodrag" onKeyDown={keep}>
+                <summary>{text.howToSet}</summary>
+                <p>{fieldHelp(field)}</p>
+              </details>
+            )}
             {field.secret && data.node.secretSet?.includes(field.name) && field.widget !== "number" && field.widget !== "toggle" && (
               <button type="button" className="nodrag" disabled={data.offline} onKeyDown={keep} onClick={() => setField(data.machine.id, data.node.id, field.name, "")}>{text.secretClear}</button>
             )}
           </div>
         );
       })}
+      {showEnableHint && (
+        <button
+          type="button"
+          className="nodrag quick-action"
+          disabled={data.offline}
+          onKeyDown={keep}
+          onClick={() => setField(data.machine.id, data.node.id, "enabled", true)}
+        >
+          {text.enableEngine}
+        </button>
+      )}
     </div>
   );
 }

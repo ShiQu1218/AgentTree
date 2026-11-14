@@ -9,12 +9,12 @@ A node canvas that wires your computers together. Every computer runs the same s
 ## Requirements
 
 - Windows x64, or Linux x64 or arm64 (including Raspberry Pi)
-- [Tailscale](https://tailscale.com/download) installed and signed in, with every computer on the same Tailscale account
-- Optional: computers that Tailscale does not reach can connect [through Cloudflare](docs/cloudflare.md) instead
+- [Tailscale](https://tailscale.com/download) (recommended for zero-config peer discovery across devices on the same account; optional if using local-only mode or Cloudflare)
+- Optional: computers that Tailscale does not reach can connect [through Cloudflare](docs/cloudflare.md) instead (configurable directly in the **Connection** dialog)
 
 ## Install
 
-Run one command on each computer. No administrator rights are needed.
+Run one command on each computer (or launch `agenttree` directly — double-clicking installs, starts the background daemon, and opens the canvas automatically). No administrator rights are needed.
 
 Windows (PowerShell):
 
@@ -34,9 +34,12 @@ On Linux the program runs as a systemd user service, so it stops when you sign o
 
 ## Use
 
-- `agenttree open` opens the canvas in your browser.
+- Launch **AgentTree** from your Start Menu / Desktop / application menu, or run `agenttree` or `agenttree open` — it auto-starts the daemon if needed and opens the canvas in your browser.
+- If Tailscale isn't signed in yet during first startup, the waiting page lets you continue immediately in local mode without blocking.
 - Each computer appears as a node within a few seconds of being installed.
-- Drag from the dot on a computer onto empty canvas and choose **Load** to watch that computer's CPU, memory and GPU.
+- Click **Add node** (or click/drag any output dot) on a computer node to add nodes like **Load** or **Workspace**, or click **Quick AI Agent** when an agent plugin is installed to wire Workspace, available LLM engines, Agent, and Terminal automatically.
+- To install, configure or write plugins (or to brief an agent doing it), see [docs/plugins.md](docs/plugins.md).
+- Use **Enable & load model** on engines with a selected model, **Open terminal** on agents, and top-right **Connection** to view your Machine ID or configure Cloudflare tunnels graphically.
 - Drag a node to move it, double-click its name to rename it, and select it and press Delete to remove it.
 - A computer that is switched off stays on the canvas, greyed out, with its last known nodes.
 

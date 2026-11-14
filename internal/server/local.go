@@ -77,9 +77,36 @@ func (s *server) listNodes(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, s.publicNodes(s.o.Store.List()))
 }
 
+// mayRunPrograms grants the trust needed to set a Local field: the same as installing a plugin.
+func (s *server) mayRunPrograms(r *http.Request) bool {
+	return auth.IsLoopback(r) || s.o.Access != nil && s.o.Access.Settings().AllowRemotePluginInstall
+}
+
+// refuseLocalFields answers 403 when r may not set a Local field of typeName that fields sets.
+func (s *server) refuseLocalFields(w http.ResponseWriter, r *http.Request, typeName string, fields map[string]any) bool {
+	if len(fields) == 0 || s.mayRunPrograms(r) {
+		return false
+	}
+	for _, typ := range s.o.Types.List() {
+		if typ.Name != typeName {
+			continue
+		}
+		for _, f := range typ.Fields {
+			if _, set := fields[f.Name]; f.Local && set {
+				auth.Error(w, http.StatusForbidden, "local_only", "Set program paths on that computer's own canvas, or allow remote plugin install there.")
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (s *server) createNode(w http.ResponseWriter, r *http.Request) {
 	var n graph.Node
 	if !decode(w, r, &n) {
+		return
+	}
+	if s.refuseLocalFields(w, r, n.Type, n.Fields) {
 		return
 	}
 	created, err := s.o.Store.Create(n)
@@ -93,6 +120,9 @@ func (s *server) createNode(w http.ResponseWriter, r *http.Request) {
 func (s *server) patchNode(w http.ResponseWriter, r *http.Request) {
 	var p store.Patch
 	if !decode(w, r, &p) {
+		return
+	}
+	if current, ok := s.o.Store.Get(r.PathValue("id")); ok && s.refuseLocalFields(w, r, current.Type, p.Fields) {
 		return
 	}
 	updated, err := s.o.Store.Update(r.PathValue("id"), p)

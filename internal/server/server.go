@@ -106,6 +106,9 @@ func New(o Options) http.Handler {
 	// Settings have no /m/ route: only this machine's authenticated loopback canvas may change them.
 	mux.HandleFunc("GET /api/v1/local/screen/settings", s.screenSettings)
 	mux.HandleFunc("PATCH /api/v1/local/screen/settings", s.screenSettings)
+	mux.HandleFunc("POST /api/v1/local/browse", s.localBrowse)
+	mux.HandleFunc("GET /api/v1/local/cloudflare", s.cloudflareSettings)
+	mux.HandleFunc("PUT /api/v1/local/cloudflare", s.cloudflareSettings)
 	mux.HandleFunc("GET /api/v1/local/sessions/{id}/ws", s.sessionWS)
 	s.canvasRoutes(mux)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {

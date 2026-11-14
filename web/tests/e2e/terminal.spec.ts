@@ -25,6 +25,8 @@ test("terminal sends keys and resize, reconnects with fresh replay, and shows ex
   await open(page);
   const terminal = page.getByTestId("node-terminal");
   await expect(terminal.locator(".xterm-accessibility-tree")).toContainText("FIRST台灣Ａ");
+  // A bare "monospace" can resolve to a CJK font and spread the letters apart.
+  expect(await terminal.locator(".xterm-rows").evaluate((el) => getComputedStyle(el).fontFamily)).toMatch(/^Consolas,/);
   await terminal.getByRole("textbox", { name: "Terminal", exact: true }).focus();
   await page.keyboard.type("hello");
   await page.keyboard.press("ArrowLeft");

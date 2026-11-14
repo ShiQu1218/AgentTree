@@ -53,10 +53,12 @@ func register(path string) error {
 	if err := systemctl("enable", "--now", unitName); err != nil {
 		return serviceHelp(err, path)
 	}
+	_ = createDesktopEntry(path)
 	return nil
 }
 
 func unregister() error {
+	_ = removeDesktopEntry()
 	unit, err := unitPath()
 	if err != nil {
 		return err
@@ -69,6 +71,50 @@ func unregister() error {
 		return fmt.Errorf("remove %s: %w", unit, err)
 	}
 	return systemctl("daemon-reload")
+}
+
+func desktopPath() (string, error) {
+	data := os.Getenv("XDG_DATA_HOME")
+	if data == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		data = filepath.Join(home, ".local", "share")
+	}
+	return filepath.Join(data, "applications", "agenttree.desktop"), nil
+}
+
+func desktopFile(exe string) string {
+	// Desktop Entry spec: inside quotes " ` $ \ need a backslash, and the string-value
+	// unescape runs first, so each of those backslashes is itself doubled on disk.
+	quoted := exe
+	if strings.ContainsAny(quoted, " \t\"`$\\") {
+		quoted = `"` + strings.NewReplacer(`\`, `\\\\`, `"`, `\\"`, "`", "\\\\`", `$`, `\\$`).Replace(quoted) + `"`
+	}
+	return "[Desktop Entry]\nType=Application\nName=AgentTree\nComment=Wire your computers, engines and agents together\nExec=" + quoted + " open\nTerminal=false\nCategories=Utility;Development;\n"
+}
+
+func createDesktopEntry(exe string) error {
+	p, err := desktopPath()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(p, []byte(desktopFile(exe)), 0o644)
+}
+
+func removeDesktopEntry() error {
+	p, err := desktopPath()
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // StartDetached starts "<exe> run" in its own session and returns at once.

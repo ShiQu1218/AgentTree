@@ -3,7 +3,9 @@ package plugin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -441,5 +443,27 @@ func TestProcessEmptyFieldNotStarted(t *testing.T) {
 	waitProcess(t, p, r, resolve.StateError, "Choose model before starting.")
 	if _, err := os.Stat(pidFile); !os.IsNotExist(err) {
 		t.Fatalf("engine started with an empty field: %v", err)
+	}
+}
+
+func TestExplainMissingNamesTheProgramField(t *testing.T) {
+	notFound := fmt.Errorf("find program %q: %w", "lms", exec.ErrNotFound)
+	withField := &processRuntime{
+		spec: processSpec{commands: map[string][]string{"start": {"{field.cli}", "server", "start"}}},
+		typ:  graph.Type{Fields: []graph.Field{{Name: "cli", Label: "lms program"}}},
+	}
+	if got := withField.explainMissing(notFound, "lms").Error(); !strings.Contains(got, `Cannot find the program "lms"`) || !strings.Contains(got, `"lms program" field`) {
+		t.Fatalf("with field: %s", got)
+	}
+	fixed := &processRuntime{spec: processSpec{commands: map[string][]string{"start": {"engine"}}}}
+	if got := fixed.explainMissing(notFound, "engine").Error(); !strings.Contains(got, "add its folder to PATH") {
+		t.Fatalf("fixed program: %s", got)
+	}
+	if missingPath := fmt.Errorf("start: %w", fs.ErrNotExist); !strings.Contains(fixed.explainMissing(missingPath, `C:\x.exe`).Error(), "Cannot find") {
+		t.Fatal("a missing full path must be explained too")
+	}
+	other := errors.New("permission denied")
+	if fixed.explainMissing(other, "engine") != other {
+		t.Fatal("other errors must pass through")
 	}
 }

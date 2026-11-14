@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
+	"os/exec"
 	"reflect"
 	"sort"
 	"strings"
@@ -288,7 +290,7 @@ func (p *processRuntime) apply(ctx context.Context, n *processNode, r resolve.Re
 			writer := &nodeLogWriter{logs: p.logs, id: r.Node.ID}
 			n.process, err = proctree.Start(context.Background(), proctree.Spec{Command: start, Dir: p.dir, Stdout: writer, Stderr: writer, KeepTree: true})
 			if err != nil {
-				return err
+				return p.explainMissing(err, start[0])
 			}
 			n.owned = true
 			n.stop = stop
@@ -460,11 +462,37 @@ func (p *processRuntime) command(ctx context.Context, id string, args []string, 
 	}
 	child, err := proctree.Start(ctx, proctree.Spec{Command: args, Dir: p.dir, Stdout: stdout, Stderr: writer})
 	if err != nil {
-		return nil, err
+		return nil, p.explainMissing(err, args[0])
 	}
 	err = child.Wait()
 	writer.flush()
 	return output.Bytes(), err
+}
+
+// explainMissing turns "program not found" into what to do about it, naming the
+// field that sets the program when the manifest has one.
+func (p *processRuntime) explainMissing(err error, program string) error {
+	if !errors.Is(err, exec.ErrNotFound) && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	for _, args := range p.spec.commands {
+		name, ok := strings.CutPrefix(args[0], "{field.")
+		if !ok {
+			continue
+		}
+		name = strings.TrimSuffix(name, "}")
+		for _, f := range p.typ.Fields {
+			if f.Name != name {
+				continue
+			}
+			label := f.Label
+			if label == "" {
+				label = f.Name
+			}
+			return fmt.Errorf("Cannot find the program %q. Enter its full path in the %q field.", program, label)
+		}
+	}
+	return fmt.Errorf("Cannot find the program %q. Install it, or add its folder to PATH and restart AgentTree.", program)
 }
 
 func (p *processRuntime) Call(ctx context.Context, node graph.Node, name string, _ json.RawMessage) (json.RawMessage, error) {

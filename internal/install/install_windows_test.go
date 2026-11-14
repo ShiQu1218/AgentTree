@@ -36,3 +36,27 @@ func TestRunKeyRoundTrip(t *testing.T) {
 		t.Fatalf("removing a missing value must not fail: %v", err)
 	}
 }
+
+func TestAddAndRemovePathEntry(t *testing.T) {
+	dir := `C:\Users\someone\AppData\Local\AgentTree`
+	next, changed := addPathEntry("", dir)
+	if !changed || next != dir {
+		t.Fatalf("add empty: got (%q, %v)", next, changed)
+	}
+	next, changed = addPathEntry(`C:\Windows\System32;`+dir+`\`, dir)
+	if changed {
+		t.Fatalf("duplicate path should not change: %q", next)
+	}
+	next, changed = addPathEntry(`C:\Windows\System32;C:\Go\bin`, dir)
+	if !changed || next != `C:\Windows\System32;C:\Go\bin;`+dir {
+		t.Fatalf("append: got (%q, %v)", next, changed)
+	}
+	removed, changed := removePathEntry(next, dir)
+	if !changed || removed != `C:\Windows\System32;C:\Go\bin` {
+		t.Fatalf("remove: got (%q, %v)", removed, changed)
+	}
+	_, changed = removePathEntry(`C:\Windows\System32`, dir)
+	if changed {
+		t.Fatal("removing absent entry reported changed")
+	}
+}

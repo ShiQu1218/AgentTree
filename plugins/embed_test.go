@@ -19,11 +19,11 @@ func TestInstallAndLoad(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if m.Name != name || m.Version != map[string]string{"lmstudio": "0.1.0", "strata": "0.2.0"}[name] || len(m.Nodes) != 1 {
+		if m.Name != name || m.Version != map[string]string{"lmstudio": "0.2.0", "strata": "0.3.0"}[name] || len(m.Nodes) != 1 {
 			t.Fatalf("manifest: %+v", m)
 		}
 		typ := m.Nodes[0].Type
-		if p, ok := typ.Input("host"); !ok || p.Type != "host" || len(typ.Fields) != map[string]int{"lmstudio": 3, "strata": 2}[name] {
+		if p, ok := typ.Input("host"); !ok || p.Type != "host" || len(typ.Fields) != map[string]int{"lmstudio": 4, "strata": 3}[name] {
 			t.Fatalf("type: %+v", typ)
 		}
 		for _, port := range []string{"llm", "status"} {
@@ -40,7 +40,7 @@ func TestInstallVersionRules(t *testing.T) {
 		update                bool
 	}{
 		{"older", "0.0.9", "", true},
-		{"same", "0.1.0", "", false},
+		{"same", "0.2.0", "", false},
 		{"newer", "0.10.0", "", false},
 		{"git source", "0.0.9", "{}", false},
 		{"invalid source marker", "0.0.9", "invalid", false},
@@ -56,7 +56,7 @@ func TestInstallVersionRules(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			local := strings.Replace(string(raw), "version: 0.1.0", "version: "+tc.version, 1) + "\n# Local edit\n"
+			local := strings.Replace(string(raw), "version: 0.2.0", "version: "+tc.version, 1) + "\n# Local edit\n"
 			if err := os.WriteFile(path, []byte(local), 0600); err != nil {
 				t.Fatal(err)
 			}

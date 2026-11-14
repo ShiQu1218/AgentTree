@@ -104,6 +104,44 @@ func Load(dir string) (*Config, error) {
 	return &c, nil
 }
 
+// Save validates cfg and writes cloudflare.json atomically with 0600 permissions.
+func Save(dir string, cfg Config) error {
+	cfg.Peers = slices.Clone(cfg.Peers)
+	if err := cfg.normalize(); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("create data folder: %w", err)
+	}
+	raw, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(dir, FileName)
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp, 0o600); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+// Remove deletes cloudflare.json if it exists.
+func Remove(dir string) error {
+	err := os.Remove(filepath.Join(dir, FileName))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
 // normalize validates the configuration and fills in defaults.
 func (c *Config) normalize() error {
 	c.TeamDomain = strings.ToLower(c.TeamDomain)

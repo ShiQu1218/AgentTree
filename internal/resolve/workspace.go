@@ -14,15 +14,20 @@ import (
 )
 
 type workspaceRuntime struct{ Self string }
-type folderEntry struct {
+
+type FolderEntry struct {
 	Name string `json:"name"`
 	Dir  bool   `json:"dir"`
 }
-type folderListing struct {
+
+type FolderListing struct {
 	Path    string        `json:"path"`
 	Parent  *string       `json:"parent"`
-	Entries []folderEntry `json:"entries"`
+	Entries []FolderEntry `json:"entries"`
 }
+
+type folderEntry = FolderEntry
+type folderListing = FolderListing
 
 func (w *workspaceRuntime) Resolve(_ context.Context, r Request) (Result, error) {
 	path, _ := r.Node.Fields["path"].(string)
@@ -51,45 +56,54 @@ func (w *workspaceRuntime) Call(ctx context.Context, _ graph.Node, name string, 
 	if err := json.Unmarshal(args, &input); err != nil {
 		return nil, err
 	}
-	folder := folderListing{Entries: []folderEntry{}}
-	if (input.Path == "" || input.Path == "/") && runtime.GOOS == "windows" {
+	folder, err := BrowseFolder(ctx, input.Path)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(folder)
+}
+
+// BrowseFolder lists subdirectories under rawPath, returning filesystem roots on Windows when empty or "/".
+func BrowseFolder(ctx context.Context, rawPath string) (FolderListing, error) {
+	folder := FolderListing{Entries: []FolderEntry{}}
+	if (rawPath == "" || rawPath == "/") && runtime.GOOS == "windows" {
 		folder.Path = "/"
 		for drive := 'A'; drive <= 'Z'; drive++ {
 			name := fmt.Sprintf("%c:", drive)
 			if info, err := os.Stat(name + `\`); err == nil && info.IsDir() {
-				folder.Entries = append(folder.Entries, folderEntry{name, true})
+				folder.Entries = append(folder.Entries, FolderEntry{name, true})
 			}
 		}
-	} else {
-		if input.Path == "" {
-			input.Path = string(filepath.Separator)
+		return folder, nil
+	}
+	if rawPath == "" {
+		rawPath = string(filepath.Separator)
+	}
+	path, err := filepath.Abs(rawPath)
+	if err != nil {
+		return FolderListing{}, err
+	}
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return FolderListing{}, fmt.Errorf("Cannot browse folder: %w", err)
+	}
+	folder.Path = path
+	parent := filepath.Dir(path)
+	if parent == path && runtime.GOOS == "windows" {
+		parent = "/"
+	}
+	folder.Parent = &parent
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return FolderListing{}, err
 		}
-		path, err := filepath.Abs(input.Path)
-		if err != nil {
-			return nil, err
+		if strings.HasPrefix(entry.Name(), ".") || hidden(filepath.Join(path, entry.Name())) {
+			continue
 		}
-		entries, err := os.ReadDir(path)
-		if err != nil {
-			return nil, fmt.Errorf("Cannot browse folder: %w", err)
-		}
-		folder.Path = path
-		parent := filepath.Dir(path)
-		if parent == path && runtime.GOOS == "windows" {
-			parent = "/"
-		}
-		folder.Parent = &parent
-		for _, entry := range entries {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			if strings.HasPrefix(entry.Name(), ".") || hidden(filepath.Join(path, entry.Name())) {
-				continue
-			}
-			info, err := entry.Info()
-			if err == nil && info.IsDir() {
-				folder.Entries = append(folder.Entries, folderEntry{entry.Name(), true})
-			}
+		info, err := entry.Info()
+		if err == nil && info.IsDir() {
+			folder.Entries = append(folder.Entries, FolderEntry{entry.Name(), true})
 		}
 	}
-	return json.Marshal(folder)
+	return folder, nil
 }

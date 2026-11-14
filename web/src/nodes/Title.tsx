@@ -8,6 +8,9 @@ export interface Actions {
   /** Stores one field; null returns it to its default. */
   setField: (machine: string, node: string, name: string, value: unknown) => void;
   addFromOutput: (from: Ref, screen: Position) => void;
+  canQuickSetupAgent?: (machine: string) => boolean;
+  quickSetupAgent?: (machine: string) => void;
+  openAgentTerminal?: (machine: string, agentNode: string) => void;
 }
 
 export const ActionsContext = createContext<Actions>({ rename: () => {}, setField: () => {}, addFromOutput: () => {} });
