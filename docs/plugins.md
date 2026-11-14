@@ -151,7 +151,8 @@ process:
   stop:   "{field.cli} stop"                                  # optional
   health: http://127.0.0.1:1234/v1/models                     # required, polled until it answers
   models: "{field.cli} list --json"                           # optional: JSON list for options {call: models}
-  # or:   {command: "{field.cli} list --json", list: data.models}   # dotted path to the list
+  # or:   {command: "{field.cli} list --json", list: data.models, value: id}   # dotted list path; value = key used as each option's value
+  startTimeout: 30m                                           # optional: how long health may fail after start (1s–1h, default 120s)
   load:   "{field.cli} load {field.model} --ctx {field.context}"    # optional, after health passes
   status:                                                     # optional, needs a status output
     url: http://127.0.0.1:1234/v1/stats
@@ -170,7 +171,11 @@ process:
 - If the health URL already answers, AgentTree uses that server and does not
   start or stop it.
 - `models` must print a JSON list of strings or of objects with `id`, `name`
-  or `path`.
+  or `path` (or the key named by `value`).
+- The engine refuses to start while a `{field.*}` used by `start` or `load` is
+  empty, reporting `Choose <label> before starting.`
+- If health still fails after `startTimeout`, the engine is stopped. Raise it
+  for large models that load slowly.
 - Changing a field that appears in `start`, `stop` or `health` restarts the server.
 - A missing program reports `Cannot find the program "x". Enter its full path in the "<label>" field.`
   when `start` begins with `{field.<name>}`. Always do this for programs that

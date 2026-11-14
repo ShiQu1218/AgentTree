@@ -51,7 +51,7 @@ func (k *Processes) Runtime(_ Manifest, n NodeSpec, dir string) (resolve.Runtime
 		}
 	}
 	life, cancel := context.WithCancel(k.ctx)
-	rt := &processRuntime{spec: spec, typ: n.Type, dir: dir, logs: k.logs, emit: k.emit, nodes: map[string]*processNode{}, healthTimeout: 120 * time.Second, life: life, cancel: cancel, closedDone: make(chan struct{})}
+	rt := &processRuntime{spec: spec, typ: n.Type, dir: dir, logs: k.logs, emit: k.emit, nodes: map[string]*processNode{}, healthTimeout: spec.startTimeout, life: life, cancel: cancel, closedDone: make(chan struct{})}
 	k.runtimes[rt] = true
 	go func() { <-life.Done(); rt.close() }()
 	return rt, nil
@@ -263,6 +263,11 @@ func (p *processRuntime) apply(ctx context.Context, n *processNode, r resolve.Re
 		p.stop(n, r.Node.ID)
 		p.publish(n, r.Node.ID, generation, resolve.Result{Status: resolve.Status{State: resolve.StateOK, Message: "Off"}})
 		return nil
+	}
+	for _, name := range []string{"start", "load"} {
+		if err := requireFields(p.spec.commands[name], r); err != nil {
+			return err
+		}
 	}
 	start, err := ExpandCommand(p.spec.commands["start"], r)
 	if err != nil {
@@ -556,6 +561,18 @@ func (p *processRuntime) Call(ctx context.Context, node graph.Node, name string,
 			return nil, errors.New("Models must be strings or objects with id, name or path")
 		}
 		value := ""
+		if p.spec.modelValue != "" {
+			var v any = object
+			for _, key := range strings.Split(p.spec.modelValue, ".") {
+				o, _ := v.(map[string]any)
+				v = o[key]
+			}
+			if value, _ = v.(string); value == "" {
+				return nil, fmt.Errorf("Model object needs a string at %q", p.spec.modelValue)
+			}
+			result = append(result, value)
+			continue
+		}
 		for _, key := range []string{"id", "name", "path"} {
 			if s, ok := object[key].(string); ok && s != "" {
 				value = s

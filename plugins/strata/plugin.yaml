@@ -1,5 +1,5 @@
 name: strata
-version: 0.2.0
+version: 0.3.0
 nodes:
   - type: strata.engine
     title: Strata
@@ -16,20 +16,21 @@ nodes:
         default: strata
         local: true
         help: 'Keep "strata" if it runs in a terminal. Otherwise enter its full path; "where strata" (Windows) or "which strata" (macOS/Linux) prints it. Then turn Enabled off and on.'
-      - {name: model, widget: select, label: Model (saved preset), options: {call: models}}
-      - {name: context, widget: number, label: Context, default: 65536}
+      - {name: model, widget: select, label: Model, options: {call: models}}
     process:
-      start: "{field.cli} launch --preset {field.model} --context {field.context} --access local --port 8080 --no-api-key --no-tui --yes"
-      stop: "{field.cli} launch --stop --preset {field.model}"
+      # `strata serve` runs an installed model's run config and never downloads; `strata launch` can fetch a recommended model.
+      start: "{field.cli} serve --profile {field.model} --host 127.0.0.1 --port 8080"
       health: http://127.0.0.1:8080/v1/models
-      models: {command: "{field.cli} launch --list-presets --output json", list: presets}
+      # Loading a large model can take minutes before health passes.
+      startTimeout: 30m
+      models: {command: "{field.cli} models list --output json", list: models, value: source_config}
       status:
         url: http://127.0.0.1:8080/v1/telemetry
         rows:
           Model: model.id
-          State: instance.state
+          Loaded: model.loaded
           Speed: rates.answer_tok_s
           Queue: work.queued
-      # shortcut: the selected value is a launch preset; resolve its API model ID when offers support response-derived values.
+      # shortcut: the field holds a run config path; Strata answers any model name, so agents get a fixed one.
       offer:
-        llm: {apiBase: {$tunnel: "http://127.0.0.1:8080/v1"}, apiRoot: {$tunnel: "http://127.0.0.1:8080"}, model: "{field.model}"}
+        llm: {apiBase: {$tunnel: "http://127.0.0.1:8080/v1"}, apiRoot: {$tunnel: "http://127.0.0.1:8080"}, model: strata}

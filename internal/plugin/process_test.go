@@ -351,16 +351,19 @@ func TestProcessModelsList(t *testing.T) {
 	binary := fakeEngine(t)
 	for _, tc := range []struct {
 		name, body, list, want, failure string
+		value                           string
 	}{
-		{"string form", `["plain",{"id":"id"},{"name":"name"},{"path":"path"}]`, "", `["plain","id","name","path"]`, ""},
-		{"object form", `{"presets":[{"name":"Office"}]}`, "presets", `["Office"]`, ""},
-		{"nested", `{"result":{"presets":["one",{"id":"two"}]}}`, "result.presets", `["one","two"]`, ""},
-		{"empty", `{"presets":[]}`, "presets", `[]`, ""},
-		{"missing", `{"result":{}}`, "result.presets", "", "result.presets"},
-		{"non-array", `{"presets":{}}`, "presets", "", "JSON list"},
-		{"null", `{"presets":null}`, "presets", "", "JSON list"},
-		{"array traversal", `{"result":[{"presets":[]}]}`, "result.presets", "", "result.presets"},
-		{"bad item", `{"presets":[1]}`, "presets", "", "strings or objects"},
+		{name: "value path", body: `{"models":[{"id":"a","run":{"config":"C:\\a.json"}}]}`, list: "models", value: "run.config", want: `["C:\\a.json"]`},
+		{name: "missing value", body: `{"models":[{"id":"a"}]}`, list: "models", value: "source_config", failure: `"source_config"`},
+		{"string form", `["plain",{"id":"id"},{"name":"name"},{"path":"path"}]`, "", `["plain","id","name","path"]`, "", ""},
+		{"object form", `{"presets":[{"name":"Office"}]}`, "presets", `["Office"]`, "", ""},
+		{"nested", `{"result":{"presets":["one",{"id":"two"}]}}`, "result.presets", `["one","two"]`, "", ""},
+		{"empty", `{"presets":[]}`, "presets", `[]`, "", ""},
+		{"missing", `{"result":{}}`, "result.presets", "", "result.presets", ""},
+		{"non-array", `{"presets":{}}`, "presets", "", "JSON list", ""},
+		{"null", `{"presets":null}`, "presets", "", "JSON list", ""},
+		{"array traversal", `{"result":[{"presets":[]}]}`, "result.presets", "", "result.presets", ""},
+		{"bad item", `{"presets":[1]}`, "presets", "", "strings or objects", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, p, r, _, _, _, _ := processFixture(t, binary)
@@ -372,6 +375,9 @@ func TestProcessModelsList(t *testing.T) {
 			var models any = command
 			if tc.list != "" {
 				models = map[string]any{"command": command, "list": tc.list}
+			}
+			if tc.value != "" {
+				models.(map[string]any)["value"] = tc.value
 			}
 			spec, err := parseProcess(map[string]any{"start": "unused", "health": "http://127.0.0.1/", "models": models}, p.typ)
 			if err != nil {
@@ -401,10 +407,42 @@ func TestProcessModelsValidation(t *testing.T) {
 		map[string]any{"command": "tool", "list": true},
 		map[string]any{"command": "tool", "list": "presets", "typo": "x"},
 		map[string]any{"command": "tool {field.missing}", "list": "presets"},
+		map[string]any{"command": "tool", "list": "presets", "value": ""},
+		map[string]any{"command": "tool", "list": "presets", "value": 1},
+		map[string]any{"command": "tool", "list": "presets", "value": "a..b"},
 	} {
 		if _, err := parseProcess(map[string]any{"start": "tool", "health": "http://127.0.0.1/", "models": models}, graph.Type{}); err == nil {
 			t.Fatalf("accepted invalid models: %#v", models)
 		}
+	}
+}
+
+func TestProcessStartTimeout(t *testing.T) {
+	for value, want := range map[string]time.Duration{"": 120 * time.Second, "30m": 30 * time.Minute, "1h": time.Hour} {
+		raw := map[string]any{"start": "tool", "health": "http://127.0.0.1/"}
+		if value != "" {
+			raw["startTimeout"] = value
+		}
+		spec, err := parseProcess(raw, graph.Type{})
+		if err != nil || spec.startTimeout != want {
+			t.Fatalf("%q: got %s, %v; want %s", value, spec.startTimeout, err, want)
+		}
+	}
+	for _, value := range []string{"0s", "500ms", "2h", "soon", "-1m"} {
+		if _, err := parseProcess(map[string]any{"start": "tool", "health": "http://127.0.0.1/", "startTimeout": value}, graph.Type{}); err == nil {
+			t.Fatalf("accepted startTimeout %q", value)
+		}
+	}
+}
+
+func TestProcessEmptyFieldNotStarted(t *testing.T) {
+	binary := fakeEngine(t)
+	_, p, r, _, pidFile, _, _ := processFixture(t, binary)
+	p.spec.commands["start"] = append(p.spec.commands["start"], "--model", "{field.model}")
+	r.Node.Fields["model"] = ""
+	waitProcess(t, p, r, resolve.StateError, "Choose model before starting.")
+	if _, err := os.Stat(pidFile); !os.IsNotExist(err) {
+		t.Fatalf("engine started with an empty field: %v", err)
 	}
 }
 

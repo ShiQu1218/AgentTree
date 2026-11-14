@@ -6,22 +6,32 @@ import (
 	"net"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/ShiQu1218/AgentTree/internal/graph"
 	"gopkg.in/yaml.v3"
 )
 
 type processSpec struct {
-	Start     string         `yaml:"start"`
-	Stop      string         `yaml:"stop"`
-	Health    string         `yaml:"health"`
-	Models    any            `yaml:"models"`
-	Load      string         `yaml:"load"`
-	Status    *processStatus `yaml:"status"`
-	Offer     map[string]any `yaml:"offer"`
-	commands  map[string][]string
-	modelList string
+	Start  string         `yaml:"start"`
+	Stop   string         `yaml:"stop"`
+	Health string         `yaml:"health"`
+	Models any            `yaml:"models"`
+	Load   string         `yaml:"load"`
+	Status *processStatus `yaml:"status"`
+	Offer  map[string]any `yaml:"offer"`
+	// StartTimeout bounds how long health may fail after start, for engines that load large models before listening.
+	StartTimeout string `yaml:"startTimeout"`
+	commands     map[string][]string
+	modelList    string
+	modelValue   string
+	startTimeout time.Duration
 }
+
+const (
+	defaultStartTimeout = 120 * time.Second
+	maxStartTimeout     = time.Hour
+)
 
 type processStatus struct {
 	URL string `yaml:"url"`
@@ -50,7 +60,7 @@ func parseProcess(raw map[string]any, typ graph.Type) (processSpec, error) {
 		modelsCommand = models
 	case map[string]any:
 		for key := range models {
-			if key != "command" && key != "list" {
+			if key != "command" && key != "list" && key != "value" {
 				return spec, fmt.Errorf("process.models: unknown key %q", key)
 			}
 		}
@@ -59,13 +69,29 @@ func parseProcess(raw map[string]any, typ graph.Type) (processSpec, error) {
 		if strings.TrimSpace(modelsCommand) == "" || spec.modelList == "" {
 			return spec, fmt.Errorf("process.models requires nonempty command and list strings")
 		}
-		for _, key := range strings.Split(spec.modelList, ".") {
-			if key == "" {
-				return spec, fmt.Errorf("process.models.list must be a dotted key path without empty keys")
+		if raw, ok := models["value"]; ok {
+			if spec.modelValue, _ = raw.(string); spec.modelValue == "" {
+				return spec, fmt.Errorf("process.models.value must be a nonempty string")
+			}
+		}
+		for name, path := range map[string]string{"list": spec.modelList, "value": spec.modelValue} {
+			if path == "" {
+				continue
+			}
+			for _, key := range strings.Split(path, ".") {
+				if key == "" {
+					return spec, fmt.Errorf("process.models.%s must be a dotted key path without empty keys", name)
+				}
 			}
 		}
 	default:
 		return spec, fmt.Errorf("process.models must be a command string or an object with command and list")
+	}
+	spec.startTimeout = defaultStartTimeout
+	if spec.StartTimeout != "" {
+		if spec.startTimeout, err = time.ParseDuration(spec.StartTimeout); err != nil || spec.startTimeout < time.Second || spec.startTimeout > maxStartTimeout {
+			return spec, fmt.Errorf("process.startTimeout must be a duration from 1s to %s, such as 30m", maxStartTimeout)
+		}
 	}
 	for _, f := range typ.Fields {
 		if f.Name == "enabled" && f.Widget != graph.WidgetToggle {

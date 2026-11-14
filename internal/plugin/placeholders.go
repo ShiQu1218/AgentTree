@@ -173,6 +173,29 @@ func expandPlaceholders(value string, r resolve.Request, optional bool) (string,
 	return result, empty, expansionErr
 }
 
+// requireFields refuses a command whose {field.name} placeholders are empty, so an
+// unset choice is never passed to an engine, which may treat "" as "pick for me".
+func requireFields(command []string, r resolve.Request) error {
+	for _, arg := range command {
+		for _, match := range placeholder.FindAllStringSubmatch(arg, -1) {
+			parts := strings.Split(match[1], ".")
+			if len(parts) != 2 || parts[0] != "field" {
+				continue
+			}
+			if value, err := ExpandPlaceholders(match[0], r); err != nil || strings.TrimSpace(value) == "" {
+				label := parts[1]
+				for _, f := range r.Type.Fields {
+					if f.Name == parts[1] && f.Label != "" {
+						label = f.Label
+					}
+				}
+				return fmt.Errorf("Choose %s before starting.", label)
+			}
+		}
+	}
+	return nil
+}
+
 // ExpandCommand operates on already split arguments, never a shell command.
 func ExpandCommand(command []string, r resolve.Request) ([]string, error) {
 	args := make([]string, len(command))
