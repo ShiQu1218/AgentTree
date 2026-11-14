@@ -5,7 +5,18 @@ on:
 permissions:
   contents: write
 jobs:
+  ffmpeg-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: python -m unittest discover -s scripts -p "test_*.py"
+      - run: python scripts/prepare-ffmpeg.py
+      - run: go test -tags ffmpeg_bundle ./internal/ffmpeg
   release:
+    needs: ffmpeg-windows
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -26,12 +37,14 @@ jobs:
         env:
           VERSION: ${{ github.ref_name }}
         run: |
+          python3 scripts/prepare-ffmpeg.py
           mkdir -p out
           build() {
             GOOS="$1" GOARCH="$2" CGO_ENABLED=0 go build -trimpath \
               -ldflags "-s -w -X main.version=${VERSION}" -o "out/$3" ./cmd/agenttree
           }
-          build windows amd64 agenttree-windows-amd64.exe
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -tags ffmpeg_bundle -trimpath \
+            -ldflags "-s -w -X main.version=${VERSION}" -o out/agenttree-windows-amd64.exe ./cmd/agenttree
           build linux amd64 agenttree-linux-amd64
           build linux arm64 agenttree-linux-arm64
           cp scripts/install.ps1 scripts/install.sh out/

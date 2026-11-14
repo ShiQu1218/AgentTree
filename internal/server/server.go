@@ -103,6 +103,9 @@ func New(o Options) http.Handler {
 	mux.HandleFunc("POST /api/v1/local/nodes/{id}/call/{action}", s.callNode)
 	mux.HandleFunc("GET /api/v1/local/events", s.localEvents)
 	mux.HandleFunc("GET /api/v1/local/screen/ws", s.screenWS)
+	mux.HandleFunc("GET /api/v1/local/screen/stream/ws", s.screenStreamWS)
+	mux.HandleFunc("GET /api/v1/local/screen/video/ws", s.screenVideoWS)
+	mux.HandleFunc("GET /api/v1/local/screen/control/ws", s.screenControlWS)
 	// Settings have no /m/ route: only this machine's authenticated loopback canvas may change them.
 	mux.HandleFunc("GET /api/v1/local/screen/settings", s.screenSettings)
 	mux.HandleFunc("PATCH /api/v1/local/screen/settings", s.screenSettings)
@@ -172,7 +175,7 @@ func (s *server) web(w http.ResponseWriter, r *http.Request) {
 	h.Set("X-Frame-Options", "DENY")
 	h.Set("Referrer-Policy", "no-referrer")
 	// The graph library positions nodes with inline styles.
-	h.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self'; frame-ancestors 'none'")
+	h.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; frame-src 'self'; frame-ancestors 'none'")
 	if name == "index.html" {
 		h.Set("Cache-Control", "no-cache")
 		raw, err := fs.ReadFile(s.o.Web, name)

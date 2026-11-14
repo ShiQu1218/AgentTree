@@ -46,7 +46,26 @@ func (s *server) canvasRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /api/v1/m/{machine}/access/settings", s.accessSettings)
 	mux.HandleFunc("GET /api/v1/events", s.canvasEvents)
 	mux.HandleFunc("GET /api/v1/m/{machine}/plugins", s.onMachine(s.listPlugins))
-	mux.HandleFunc("GET /api/v1/m/{machine}/screen/ws", s.onMachine(s.screenWS))
+	mux.HandleFunc("GET /api/v1/m/{machine}/screen/ws", func(w http.ResponseWriter, r *http.Request) {
+		if auth.CheckOrigin(w, r) {
+			s.onMachine(s.screenWS)(w, r)
+		}
+	})
+	mux.HandleFunc("GET /api/v1/m/{machine}/screen/stream/ws", func(w http.ResponseWriter, r *http.Request) {
+		if auth.CheckOrigin(w, r) {
+			s.onMachine(s.screenStreamWS)(w, r)
+		}
+	})
+	mux.HandleFunc("GET /api/v1/m/{machine}/screen/video/ws", func(w http.ResponseWriter, r *http.Request) {
+		if auth.CheckOrigin(w, r) {
+			s.onMachine(s.screenVideoWS)(w, r)
+		}
+	})
+	mux.HandleFunc("GET /api/v1/m/{machine}/screen/control/ws", func(w http.ResponseWriter, r *http.Request) {
+		if auth.CheckOrigin(w, r) {
+			s.onMachine(s.screenControlWS)(w, r)
+		}
+	})
 	mux.HandleFunc("GET /api/v1/m/{machine}/plugins/{plugin}/ui/{path...}", s.onMachine(s.pluginUI))
 	mux.HandleFunc("POST /api/v1/m/{machine}/plugins", s.onMachine(s.installPlugin))
 	mux.HandleFunc("DELETE /api/v1/m/{machine}/plugins/{name}", s.onMachine(s.uninstallPlugin))
@@ -117,6 +136,12 @@ func (s *server) onMachine(local http.HandlerFunc) http.HandlerFunc {
 				}
 				if r.Pattern == "GET /api/v1/m/{machine}/screen/ws" {
 					out.URL.Path = "/api/v1/local/screen/ws"
+				} else if r.Pattern == "GET /api/v1/m/{machine}/screen/stream/ws" {
+					out.URL.Path = "/api/v1/local/screen/stream/ws"
+				} else if r.Pattern == "GET /api/v1/m/{machine}/screen/video/ws" {
+					out.URL.Path = "/api/v1/local/screen/video/ws"
+				} else if r.Pattern == "GET /api/v1/m/{machine}/screen/control/ws" {
+					out.URL.Path = "/api/v1/local/screen/control/ws"
 				} else if strings.HasSuffix(r.Pattern, "/sessions/{id}/ws") {
 					out.URL.Path = "/api/v1/local/sessions"
 				} else if name != "" {

@@ -246,6 +246,7 @@ func Run(ctx context.Context, o Options) error {
 	if err != nil {
 		return err
 	}
+	screens.EnableNative()
 	screens.AccessOffer, _ = json.Marshal(map[string]any{"machine": d.id.Machine, "name": d.id.Name, "mcpUrl": map[string]string{"$tunnel": "http://127.0.0.1:" + d.loopPort + "/api/v1/local/mcp"}})
 	if err := screens.Register(registry, engine, d.id.Machine); err != nil {
 		return err

@@ -16,6 +16,8 @@
 
 在每台電腦執行一行指令，不需要系統管理員權限（或直接雙擊下載的執行檔 `agenttree.exe` / `agenttree` 即可自動安裝並啟動）。
 
+Windows 正式發行版已內附遠端 GPU 視訊所需的 FFmpeg，不需要另行安裝或設定 PATH；被控端仍需相容 NVIDIA 驅動。詳見[遠端桌面操作](docs/remote-desktop.md)。
+
 Windows（PowerShell）：
 
 ```powershell

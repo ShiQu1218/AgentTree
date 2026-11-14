@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/ShiQu1218/AgentTree/internal/ffmpeg"
 )
 
 // Target returns the permanent path where AgentTree is installed for this user.
@@ -73,6 +75,9 @@ func fileSHA256(path string) ([32]byte, error) {
 // Install copies exe to its permanent place, registers start at sign-in and
 // starts the daemon. It replaces a copy that is already installed and running.
 func Install(exe string) (installed string, err error) {
+	if err := ffmpeg.Prepare(); err != nil {
+		return "", err
+	}
 	installed, err = target()
 	if err != nil {
 		return "", err

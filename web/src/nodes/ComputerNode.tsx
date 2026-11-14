@@ -83,18 +83,49 @@ function AccessSetting({ data }: { data: NodeData }) {
 }
 
 function ScreenSetting() {
-  const [allowed, setAllowed] = useState<boolean>();
+  const [settings, setSettings] = useState<{ allowScreenView: boolean; allowScreenControl: boolean; allowClipboard: boolean }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
-  useEffect(() => { let active = true; void screenSettings().then((s) => { if (active) setAllowed(s.allowScreenView); }).catch(() => {}); return () => { active = false; }; }, []);
-  if (allowed === undefined) return null;
+  useEffect(() => {
+    let active = true;
+    void screenSettings()
+      .then((s) => {
+        if (active) {
+          setSettings({
+            allowScreenView: Boolean(s.allowScreenView),
+            allowScreenControl: Boolean(s.allowScreenControl),
+            allowClipboard: Boolean(s.allowClipboard),
+          });
+        }
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
+  if (!settings) return null;
+  const update = (patch: Partial<typeof settings>) => {
+    const prev = settings;
+    const optimistic = { ...settings, ...patch };
+    setSettings(optimistic);
+    setBusy(true);
+    setError(false);
+    void screenSettings(patch)
+      .then((s) => {
+        setSettings({
+          allowScreenView: s.allowScreenView !== undefined ? Boolean(s.allowScreenView) : optimistic.allowScreenView,
+          allowScreenControl: s.allowScreenControl !== undefined ? Boolean(s.allowScreenControl) : optimistic.allowScreenControl,
+          allowClipboard: s.allowClipboard !== undefined ? Boolean(s.allowClipboard) : optimistic.allowClipboard,
+        });
+      })
+      .catch(() => {
+        setSettings(prev);
+        setError(true);
+      })
+      .finally(() => setBusy(false));
+  };
   return <div className="screen-setting nodrag" onKeyDown={(e) => e.stopPropagation()}>
-    <label title={text.screenWarning}><input type="checkbox" checked={allowed} disabled={busy} onChange={(e) => {
-      const next = e.target.checked;
-      setAllowed(next);
-      setBusy(true); setError(false);
-      void screenSettings(next).then((s) => setAllowed(s.allowScreenView)).catch(() => { setAllowed(allowed); setError(true); }).finally(() => setBusy(false));
-    }} />{text.allowScreenView}</label>
+    <label title={text.screenWarning}><input type="checkbox" checked={settings.allowScreenView} disabled={busy} onChange={(e) => update({ allowScreenView: e.target.checked })} />{text.allowScreenView}</label>
+    <label><input type="checkbox" checked={settings.allowScreenControl} disabled={busy} onChange={(e) => update({ allowScreenControl: e.target.checked })} />{text.allowScreenControl}</label>
+    <label><input type="checkbox" checked={settings.allowClipboard} disabled={busy} onChange={(e) => update({ allowClipboard: e.target.checked })} />{text.allowClipboard}</label>
     <p className="sub">{text.screenWarning}</p>
     {error && <p role="alert">{text.requestFailed}</p>}
   </div>;
