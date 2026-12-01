@@ -1,10 +1,14 @@
 import { describe, expect, test } from "vitest";
 import {
+  computeCursorOverlayRect,
   computeRenderedImageRect,
   createFrameDecoderQueue,
+  CursorShapeStore,
+  cursorCss,
   isAllowedKeyCode,
   mapPointerToFrame,
   MAX_CLIPBOARD_TEXT_BYTES,
+  MAX_CURSOR_SHAPES,
   MAX_INPUT_TEXT_BYTES,
   normalizeWheelDelta,
   parseControlMessage,
@@ -274,5 +278,93 @@ describe("RemoteInputSession control, stuck-key prevention, and clipboard ack-be
       revision: 3,
     });
     expect(parseControlMessage('{"type":"ack","id":"cb-1"}')).toEqual({ type: "ack", id: "cb-1" });
+  });
+});
+
+describe("remote cursor messages", () => {
+  // Smallest valid PNG header bytes; the validator only checks the signature, the browser decodes the rest.
+  const png = btoa("\x89PNG\r\n\x1a\n" + "payload");
+  const shape = { type: "cursor-shape", id: 3, png, hotX: 1, hotY: 2, width: 32, height: 32 };
+  const parse = (v: unknown) => parseControlMessage(JSON.stringify(v));
+
+  test("accepts a well-formed shape and position", () => {
+    expect(parse(shape)).toEqual(shape);
+    expect(parse({ type: "cursor", id: 3, x: 0.25, y: 1, visible: true })).toEqual({
+      type: "cursor",
+      id: 3,
+      x: 0.25,
+      y: 1,
+      visible: true,
+    });
+    expect(parse({ type: "cursor", id: 0, x: 0, y: 0, visible: false })).not.toBeNull();
+  });
+
+  test("rejects bad base64, non-PNG data, and oversized or inconsistent shapes", () => {
+    expect(parse({ ...shape, png: "not base64!" })).toBeNull();
+    expect(parse({ ...shape, png: "abc" })).toBeNull();
+    expect(parse({ ...shape, png: btoa("GIF89a-not-a-png") })).toBeNull();
+    expect(parse({ ...shape, png: "" })).toBeNull();
+    expect(parse({ ...shape, png: "A".repeat(200 * 1024) })).toBeNull();
+    expect(parse({ ...shape, width: 257 })).toBeNull();
+    expect(parse({ ...shape, height: 0 })).toBeNull();
+    expect(parse({ ...shape, hotX: 32 })).toBeNull();
+    expect(parse({ ...shape, hotY: -1 })).toBeNull();
+    expect(parse({ ...shape, hotX: 1.5 })).toBeNull();
+    expect(parse({ ...shape, id: 0 })).toBeNull();
+    expect(parse({ ...shape, id: "3" })).toBeNull();
+  });
+
+  test("rejects out-of-range or mistyped positions", () => {
+    expect(parse({ type: "cursor", id: 1, x: 1.1, y: 0, visible: true })).toBeNull();
+    expect(parse({ type: "cursor", id: 1, x: 0, y: -0.1, visible: true })).toBeNull();
+    expect(parse({ type: "cursor", id: 1, x: "0", y: 0, visible: true })).toBeNull();
+    expect(parse({ type: "cursor", id: 1, x: 0, y: 0, visible: 1 })).toBeNull();
+    expect(parse({ type: "cursor", id: -1, x: 0, y: 0, visible: true })).toBeNull();
+    expect(parse({ type: "cursor", id: 1, x: null, y: 0, visible: true })).toBeNull();
+  });
+
+  test("builds a CSS cursor with the hotspot and a fallback", () => {
+    expect(cursorCss(shape)).toBe(`url(data:image/png;base64,${png}) 1 2, default`);
+  });
+
+  test("shape store keeps a bounded number of shapes, dropping the oldest", () => {
+    const store = new CursorShapeStore();
+    for (let id = 1; id <= MAX_CURSOR_SHAPES + 1; id++) store.add({ ...shape, id });
+    expect(store.get(1)).toBeUndefined();
+    expect(store.get(2)).toBeDefined();
+    expect(store.get(MAX_CURSOR_SHAPES + 1)).toBeDefined();
+    store.clear();
+    expect(store.get(2)).toBeUndefined();
+  });
+});
+
+describe("remote cursor overlay placement", () => {
+  const shape = { hotX: 4, hotY: 6, width: 32, height: 32 };
+
+  test("maps the hotspot through the rendered image rect, offset by the hotspot", () => {
+    // 1920x1080 frame drawn at half size inside the overlay's coordinate space.
+    const rendered = { left: 10, top: 20, width: 960, height: 540 };
+    const rect = computeCursorOverlayRect(rendered, { width: 1920, height: 1080 }, { x: 0.5, y: 0.5 }, shape);
+    expect(rect).toEqual({ left: 10 + 480 - 2, top: 20 + 270 - 3, width: 16, height: 16 });
+  });
+
+  test("a letterboxed image rect places the cursor inside the active area only", () => {
+    const rendered = computeRenderedImageRect({ left: 0, top: 0, width: 480, height: 300 }, { width: 1920, height: 1080 }, "fit")!;
+    const rect = computeCursorOverlayRect(rendered, { width: 1920, height: 1080 }, { x: 0, y: 0 }, { hotX: 0, hotY: 0, width: 8, height: 8 })!;
+    expect(rect.left).toBe(0);
+    expect(rect.top).toBe(15);
+    expect(rect.width).toBe(2);
+  });
+
+  test("original size keeps the cursor at native size", () => {
+    const rendered = { left: 0, top: 0, width: 1920, height: 1080 };
+    const rect = computeCursorOverlayRect(rendered, { width: 1920, height: 1080 }, { x: 1, y: 1 }, shape)!;
+    expect(rect).toEqual({ left: 1916, top: 1074, width: 32, height: 32 });
+  });
+
+  test("returns null for an unusable rendered rect or position", () => {
+    expect(computeCursorOverlayRect({ left: 0, top: 0, width: 0, height: 10 }, { width: 10, height: 10 }, { x: 0, y: 0 }, shape)).toBeNull();
+    expect(computeCursorOverlayRect({ left: 0, top: 0, width: 10, height: 10 }, { width: 0, height: 10 }, { x: 0, y: 0 }, shape)).toBeNull();
+    expect(computeCursorOverlayRect({ left: 0, top: 0, width: 10, height: 10 }, { width: 10, height: 10 }, { x: NaN, y: 0 }, shape)).toBeNull();
   });
 });

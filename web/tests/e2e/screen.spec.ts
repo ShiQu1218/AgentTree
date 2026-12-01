@@ -215,6 +215,23 @@ test("remote desktop stream metadata+frame pairing, input events, IME, and focus
   controlWs!.send(JSON.stringify({ type: "control", state: "granted" }));
   await expect(page.getByText("Controlling", { exact: true })).toBeVisible();
   await expect.poll(() => image.evaluate((el) => getComputedStyle(el).cursor)).toBe("none");
+
+  // The host sends the cursor separately: while controlling, the browser draws the remote shape itself and the
+  // overlay stays hidden.
+  const cursorPng = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 32;
+    canvas.height = 32;
+    canvas.getContext("2d")!.fillRect(0, 0, 32, 32);
+    return canvas.toDataURL("image/png").split(",")[1];
+  });
+  controlWs!.send(JSON.stringify({ type: "cursor-shape", id: 7, png: cursorPng, hotX: 1, hotY: 2, width: 32, height: 32 }));
+  controlWs!.send(JSON.stringify({ type: "cursor", id: 7, x: 0.5, y: 0.5, visible: true }));
+  await expect.poll(() => image.evaluate((el) => getComputedStyle(el).cursor)).toContain("url(");
+  await expect(page.locator(".screen-remote-cursor")).toBeHidden();
+  controlWs!.send(JSON.stringify({ type: "cursor", id: 7, x: 0.5, y: 0.5, visible: false }));
+  await expect.poll(() => image.evaluate((el) => getComputedStyle(el).cursor)).toBe("none");
+  controlWs!.send(JSON.stringify({ type: "cursor", id: 7, x: 0.5, y: 0.5, visible: true }));
   await expect.poll(() => received.filter((m) => m.type === "pointer").length).toBe(2);
   const firstClick = received.filter((m) => m.type === "pointer");
   expect(firstClick[0]).toMatchObject({ type: "pointer", kind: "down", button: 0, width: 1600, height: 400 });
@@ -254,6 +271,20 @@ test("remote desktop stream metadata+frame pairing, input events, IME, and focus
     .toBe(true);
   await expect.poll(() => received.some((m) => m.type === "release")).toBe(true);
   await expect(page.getByText("Read-only", { exact: true })).toBeVisible();
+
+  // View-only: the overlay shows the remote cursor at the reported position, offset by its hotspot and scaled
+  // with the image (the frame is width-limited, so the scale is image width / 1600).
+  const overlay = page.locator(".screen-remote-cursor");
+  await expect(overlay).toBeVisible();
+  await expect.poll(async () => {
+    const o = await overlay.boundingBox();
+    const i = await image.boundingBox();
+    if (!o || !i) return null;
+    const scale = i.width / 1600; // the 4:1 frame is width-limited inside the display
+    return [o.x + 1 * scale - (i.x + i.width / 2), o.width - 32 * scale];
+  }).toEqual([expect.closeTo(0, 0), expect.closeTo(0, 0)]);
+  controlWs!.send(JSON.stringify({ type: "cursor", id: 7, x: 0.5, y: 0.5, visible: false }));
+  await expect(overlay).toBeHidden();
 
   // Re-acquire control, test drag across boundary clamping pointerup to 0..1, original size toggle, and server busy/disconnect
   controlWs!.send(JSON.stringify({ type: "control", state: "granted" }));

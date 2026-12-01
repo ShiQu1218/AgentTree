@@ -13,6 +13,8 @@ func CaptureFrames(context.Context) <-chan Frame {
 	return ch
 }
 
+func CaptureFramesWithCursor(ctx context.Context) <-chan Frame { return CaptureFrames(ctx) }
+
 func Capture(context.Context) <-chan []byte {
 	ch := make(chan []byte)
 	close(ch)
