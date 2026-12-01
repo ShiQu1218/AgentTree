@@ -355,6 +355,8 @@ func TestProcessModelsList(t *testing.T) {
 	}{
 		{name: "value path", body: `{"models":[{"id":"a","run":{"config":"C:\\a.json"}}]}`, list: "models", value: "run.config", want: `["C:\\a.json"]`},
 		{name: "missing value", body: `{"models":[{"id":"a"}]}`, list: "models", value: "source_config", failure: `"source_config"`},
+		// LM Studio's "lms ls --json" shape: a top-level array whose load key is modelKey, not path.
+		{name: "top-level value", body: `[{"modelKey":"lfm3","path":"AtomicChat/LFM3-GGUF/LFM3-Q6_K.gguf"}]`, value: "modelKey", want: `["lfm3"]`},
 		{"string form", `["plain",{"id":"id"},{"name":"name"},{"path":"path"}]`, "", `["plain","id","name","path"]`, "", ""},
 		{"object form", `{"presets":[{"name":"Office"}]}`, "presets", `["Office"]`, "", ""},
 		{"nested", `{"result":{"presets":["one",{"id":"two"}]}}`, "result.presets", `["one","two"]`, "", ""},
@@ -373,11 +375,15 @@ func TestProcessModelsList(t *testing.T) {
 			}
 			command := fmt.Sprintf(`"%s" json "%s"`, binary, file)
 			var models any = command
-			if tc.list != "" {
-				models = map[string]any{"command": command, "list": tc.list}
-			}
-			if tc.value != "" {
-				models.(map[string]any)["value"] = tc.value
+			if tc.list != "" || tc.value != "" {
+				object := map[string]any{"command": command}
+				if tc.list != "" {
+					object["list"] = tc.list
+				}
+				if tc.value != "" {
+					object["value"] = tc.value
+				}
+				models = object
 			}
 			spec, err := parseProcess(map[string]any{"start": "unused", "health": "http://127.0.0.1/", "models": models}, p.typ)
 			if err != nil {
