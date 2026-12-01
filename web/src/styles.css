@@ -606,3 +606,5 @@ button:disabled { cursor: default; }
 .add-computer p { margin: 0; }
 .add-computer code { flex: 1; min-width: 0; overflow-wrap: anywhere; padding: 3px 6px; background: var(--track); border-radius: 4px; }
 .add-computer > button { justify-self: end; }
+/* Below the canvas hint area, so it never covers an error bar. */
+.bar.undo { top: auto; bottom: 56px; }

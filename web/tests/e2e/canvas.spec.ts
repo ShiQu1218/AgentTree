@@ -335,6 +335,40 @@ test("deleting a load node sends one delete and never offers it for a computer",
   expect(seen[0].method()).toBe("DELETE");
 });
 
+test("Undo brings a deleted node back with its settings", async ({ page }) => {
+  const seen = writes(page);
+  await page.route("**/api/v1/m/nB/nodes/aaaa", (route) => route.fulfill({ status: 204 }));
+  await page.route("**/api/v1/m/nB/nodes", (route) => route.fulfill({ status: 201, json: { ...load("nB", 220), id: "bbbb" } }));
+  await open(page, twoMachines);
+  await page.locator('[data-id="nB/aaaa"]').click();
+  await page.keyboard.press("Delete");
+  const bar = page.getByTestId("undo-bar");
+  await expect(bar).toContainText("Node deleted.");
+  await bar.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect.poll(() => seen.length).toBe(2);
+  expect(seen[1].method()).toBe("POST");
+  const { id: _id, ...original } = load("nB", 220);
+  expect(seen[1].postDataJSON()).toEqual(original);
+  await expect(bar).toHaveCount(0);
+});
+
+test("Ctrl+Z undoes a delete and rewires the nodes that used it", async ({ page }) => {
+  const seen = writes(page);
+  await page.route("**/api/v1/m/nB/nodes/en", (route) => route.fulfill({ status: 204 }));
+  await page.route("**/api/v1/m/nB/nodes", (route) => route.fulfill({ status: 201, json: { ...hosted("nB", "e2", "test.engine", 340, 260) } }));
+  await page.route("**/api/v1/m/nA/nodes/ag", (route) => route.fulfill({ json: hosted("nA", "ag", "test.agent", 700, 0, route.request().postDataJSON().inputs) }));
+  await open(page, plugins({ model: [wire] }));
+  // The header, not the middle: a click there would land in one of the engine's fields.
+  await page.locator('[data-id="nB/en"] header').click();
+  await page.keyboard.press("Delete");
+  await expect(page.getByTestId("undo-bar")).toBeVisible();
+  await page.keyboard.press("Control+z");
+  await expect.poll(() => seen.length).toBe(4);
+  // Deleting first unwires the agent on the other computer; undo wires it to the new copy.
+  expect(seen.map((r) => `${r.method()} ${new URL(r.url()).pathname}`)).toEqual(["PATCH /api/v1/m/nA/nodes/ag", "DELETE /api/v1/m/nB/nodes/en", "POST /api/v1/m/nB/nodes", "PATCH /api/v1/m/nA/nodes/ag"]);
+  expect(seen[3].postDataJSON()).toEqual({ inputs: { model: [{ ...wire, node: "e2" }] } });
+});
+
 test("dragging from a computer to empty canvas adds a load node on that computer", async ({ page }) => {
   const seen = writes(page);
   await page.route("**/api/v1/m/nB/nodes", (route) =>
