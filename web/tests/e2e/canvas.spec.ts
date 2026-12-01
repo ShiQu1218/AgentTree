@@ -497,6 +497,19 @@ test("ports do not overlap on hosted nodes with inputs", async ({ page }) => {
   await expectNoOverlappingPorts(page, ["nA/ag", "nB/en"]);
 });
 
+test("Tab skips host wires and reaches a removable wire by its nodes' names", async ({ page }) => {
+  await open(page, plugins({ model: [wire] }));
+  await expect(page.locator('[data-id="nA/ag"]')).toBeVisible();
+  const focused: string[] = [];
+  for (let i = 0; i < 4; i++) {
+    await page.keyboard.press("Tab");
+    focused.push(await page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName ?? ""));
+  }
+  // The engine-to-agent wire comes first; the host wires of the three nodes are skipped.
+  expect(focused[0]).toBe("Engine → Agent: model");
+  expect(focused.filter((label) => label.includes("host"))).toEqual([]);
+});
+
 test("computers sharing a name are told apart by DNS name", async ({ page }) => {
   await open(page, [
     { type: "machines", data: [machine("nA", { self: true, name: "alpha" }), machine("nB", { name: "alpha" })] },
