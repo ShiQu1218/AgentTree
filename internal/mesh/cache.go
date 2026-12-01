@@ -54,9 +54,15 @@ func (m *Mesh) saveCache() {
 	m.dirty = false
 	m.lastSaved = time.Now()
 	doc := cacheDocument{Peers: []cachedPeer{}}
+	now := time.Now().UTC().Format(time.RFC3339)
 	for _, p := range m.peers {
 		if p.hasSnapshot {
-			doc.Peers = append(doc.Peers, cachedPeer{Machine: p.machine, Nodes: sortedNodes(p.nodes), Types: p.types})
+			machine := p.machine
+			if machine.State != server.StateOffline {
+				// Loaded as offline after a restart; it was last seen no earlier than now.
+				machine.LastSeen = now
+			}
+			doc.Peers = append(doc.Peers, cachedPeer{Machine: machine, Nodes: sortedNodes(p.nodes), Types: p.types})
 		}
 	}
 	sort.Slice(doc.Peers, func(i, j int) bool { return doc.Peers[i].Machine.ID < doc.Peers[j].Machine.ID })

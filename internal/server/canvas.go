@@ -27,6 +27,8 @@ type Machine struct {
 	Self     bool   `json:"self"`
 	Version  string `json:"version"`
 	Protocol int    `json:"protocol"`
+	// LastSeen is when an offline peer was last online, in RFC 3339; empty when unknown.
+	LastSeen string `json:"lastSeen,omitempty"`
 }
 
 // Peers is the other daemons of the same Tailscale user; nil means none are known.

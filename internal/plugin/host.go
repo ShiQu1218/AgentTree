@@ -163,9 +163,10 @@ func (h *Host) unregister(plugin, name string) {
 	}
 }
 
-// stopRuntimesLocked stops every process, backend and terminal of a plugin, so none keeps
-// its folder open; on Windows a running program's folder cannot be renamed.
-func (h *Host) stopRuntimesLocked(name string) {
+// stopCodeLocked stops a plugin's processes and backend, which run its own code from its
+// folder; on Windows a running program's folder cannot be renamed. Agent terminals run an
+// external command in the user's workspace, so an update keeps them, like a reload does.
+func (h *Host) stopCodeLocked(name string) {
 	dir := filepath.Join(h.dir, name)
 	if processes, ok := h.kinds["process"].(*Processes); ok {
 		processes.remove(dir)
@@ -173,8 +174,13 @@ func (h *Host) stopRuntimesLocked(name string) {
 	if backends, ok := h.kinds["backend"].(*Backends); ok {
 		backends.remove(dir)
 	}
+}
+
+// stopRuntimesLocked also ends the plugin's terminals, for a plugin that goes away.
+func (h *Host) stopRuntimesLocked(name string) {
+	h.stopCodeLocked(name)
 	if ptys, ok := h.kinds["pty"].(*PTYs); ok {
-		ptys.retain(dir, nil)
+		ptys.retain(filepath.Join(h.dir, name), nil)
 	}
 }
 
