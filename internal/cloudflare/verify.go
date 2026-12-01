@@ -25,6 +25,8 @@ const (
 	keysTTL = time.Hour
 	// An unknown key ID triggers at most one download per interval.
 	keysRetry = time.Minute
+	// Without any keys yet, every request fails, so a failed first download is retried sooner.
+	coldRetry = time.Second
 	clockSkew = time.Minute
 )
 
@@ -38,6 +40,8 @@ type verifier struct {
 	keys    map[string]*rsa.PublicKey
 	fetched time.Time // last successful download
 	tried   time.Time // last download attempt
+	// inFlight is closed when the running download ends; nil when none runs.
+	inFlight chan struct{}
 }
 
 // A nil transport means the default one.
@@ -145,21 +149,42 @@ func (v *verifier) key(kid string) (*rsa.PublicKey, error) {
 	v.mu.Lock()
 	now := v.now()
 	key := v.keys[kid]
-	refresh := (key == nil || now.Sub(v.fetched) > keysTTL) && now.Sub(v.tried) > keysRetry
+	stale := key == nil || now.Sub(v.fetched) > keysTTL
+	if key == nil && v.inFlight != nil {
+		// A download is running and may bring this key; wait for it rather than refuse.
+		wait := v.inFlight
+		v.mu.Unlock()
+		<-wait
+		v.mu.Lock()
+		key = v.keys[kid]
+		v.mu.Unlock()
+		if key == nil {
+			return nil, errors.New("unknown signing key")
+		}
+		return key, nil
+	}
+	retry := keysRetry
+	if len(v.keys) == 0 {
+		retry = coldRetry
+	}
+	refresh := stale && v.inFlight == nil && now.Sub(v.tried) > retry
 	if refresh {
-		v.tried = now // also keeps other requests from downloading at the same time
+		v.tried = now
+		v.inFlight = make(chan struct{})
 	}
 	v.mu.Unlock()
 	if refresh {
 		// Downloaded without the lock, so requests with a known key are not held up.
 		keys, err := v.fetch()
-		switch {
-		case err == nil:
-			v.mu.Lock()
+		v.mu.Lock()
+		if err == nil {
 			// Replacing the set drops keys Access has retired.
 			v.keys, v.fetched, key = keys, now, keys[kid]
-			v.mu.Unlock()
-		case key == nil:
+		}
+		close(v.inFlight)
+		v.inFlight = nil
+		v.mu.Unlock()
+		if err != nil && key == nil {
 			return nil, fmt.Errorf("download signing keys: %w", err)
 		}
 		// shortcut: a failed refresh keeps the previous keys, upgrade to expiring them if Access ever revokes a key early

@@ -54,6 +54,10 @@ type ControlServerMessage struct {
 	ID               string  `json:"id,omitempty"`
 	Code             string  `json:"code,omitempty"`
 	Message          string  `json:"message,omitempty"`
+	// Cursor carries "cursor" and "cursor-shape" payloads; MarshalJSON flattens it (their "id" is an integer).
+	Cursor *CursorMessage `json:"-"`
+	// Displays is sent with hello so clients can offer a monitor selector.
+	Displays []Display `json:"displays,omitempty"`
 }
 
 func intPtr(v int) *int          { return &v }
@@ -102,16 +106,19 @@ func (m *Manager) SetLimits(maxPending, maxEventsPerSec int) {
 	m.mu.Unlock()
 }
 
-// SetDesktopSize records the current physical desktop dimensions used to validate pointer/wheel events.
-func (m *Manager) SetDesktopSize(width, height int) {
+// SetDesktopSize records the current physical primary-monitor dimensions used to validate pointer/wheel events.
+func (m *Manager) SetDesktopSize(width, height int) { m.SetDisplaySize(0, width, height) }
+
+// SetDisplaySize records the physical size of one monitor used to validate pointer/wheel events aimed at it.
+func (m *Manager) SetDisplaySize(display, width, height int) {
 	m.controlMu.Lock()
 	defer m.controlMu.Unlock()
 	m.mu.Lock()
-	changed := m.width > 0 && m.height > 0 && (m.width != width || m.height != height)
-	m.width = width
-	m.height = height
+	prev := m.sizes[display]
+	changed := prev.width > 0 && prev.height > 0 && (prev.width != width || prev.height != height)
+	m.sizes[display] = displaySize{width, height}
 	var releaseLease *controllerLease
-	if changed && m.controller != nil {
+	if changed && m.controller != nil && m.controller.display == display {
 		releaseLease = m.controller.lease
 	}
 	m.mu.Unlock()
@@ -120,14 +127,21 @@ func (m *Manager) SetDesktopSize(width, height int) {
 	}
 }
 
-func (m *Manager) currentSize() (int, int) {
+func (m *Manager) currentSize() (int, int) { return m.displaySize(0) }
+
+func (m *Manager) displaySize(display int) (int, int) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.width, m.height
+	return m.sizes[display].width, m.sizes[display].height
 }
 
 // OpenControl opens a new control WebSocket session and queues the initial hello message.
 func (m *Manager) OpenControl(ctx context.Context) (*ControlSession, error) {
+	return m.openControl(ctx, true)
+}
+
+// openControl opens a session; wantsCursor sessions receive cursor shape and position messages.
+func (m *Manager) openControl(ctx context.Context, wantsCursor bool) (*ControlSession, error) {
 	m.mu.Lock()
 	if !m.allowed || !m.supported || m.ctx.Err() != nil {
 		m.mu.Unlock()
@@ -139,9 +153,11 @@ func (m *Manager) OpenControl(ctx context.Context) (*ControlSession, error) {
 		closed:          make(chan struct{}),
 		maxEventsPerSec: m.maxEventsPerSec,
 		windowStart:     m.nowFunc(),
+		wantsCursor:     wantsCursor,
 	}
 	m.sessions[s] = struct{}{}
-	s.sendHello(m.controlAllowedLocked(), m.clipboardAllowedLocked())
+	s.sendHello(m.controlAllowedLocked(), m.clipboardAllowedLocked(), m.displaysLocked())
+	m.syncCursorPollerLocked()
 	m.mu.Unlock()
 
 	go func() {
@@ -157,8 +173,9 @@ func (m *Manager) OpenControl(ctx context.Context) (*ControlSession, error) {
 func (m *Manager) broadcastHelloLocked() {
 	controlAllowed := m.controlAllowedLocked()
 	clipboardAllowed := m.clipboardAllowedLocked()
+	displays := m.displaysLocked()
 	for s := range m.sessions {
-		s.sendHello(controlAllowed, clipboardAllowed)
+		s.sendHello(controlAllowed, clipboardAllowed, displays)
 	}
 }
 
@@ -234,6 +251,11 @@ type ControlSession struct {
 	once   sync.Once
 
 	lease *controllerLease
+	// display is the monitor this session's pointer input is relative to; guarded by Manager.mu.
+	display int
+
+	wantsCursor bool
+	cursor      sessionCursor // guarded by Manager.mu
 
 	rateMu          sync.Mutex
 	windowStart     time.Time
@@ -257,6 +279,7 @@ func (s *ControlSession) Close() {
 	defer s.m.controlMu.Unlock()
 	s.m.mu.Lock()
 	delete(s.m.sessions, s)
+	s.m.syncCursorPollerLocked()
 	var lease *controllerLease
 	if s.m.controller == s {
 		lease = s.lease
@@ -295,12 +318,13 @@ func (s *ControlSession) send(msg ControlServerMessage) {
 	}
 }
 
-func (s *ControlSession) sendHello(controlAllowed, clipboardAllowed bool) {
+func (s *ControlSession) sendHello(controlAllowed, clipboardAllowed bool, displays []Display) {
 	s.send(ControlServerMessage{
 		Type:             "hello",
 		Version:          intPtr(ProtocolVersion),
 		ControlAllowed:   boolPtr(controlAllowed),
 		ClipboardAllowed: boolPtr(clipboardAllowed),
+		Displays:         displays,
 	})
 }
 
@@ -408,6 +432,18 @@ func (s *ControlSession) HandleJSON(raw []byte) error {
 			return nil
 		}
 		s.handleHeartbeat(now)
+		return nil
+
+	case "display":
+		var msg struct {
+			Type  string `json:"type"`
+			Index *int   `json:"index"`
+		}
+		if !decodeStrictJSON(raw, &msg) || msg.Index == nil || *msg.Index < 0 {
+			s.sendError("invalid", "Display message requires a non-negative index.")
+			return nil
+		}
+		s.handleDisplay(*msg.Index)
 		return nil
 
 	case "pointer":
@@ -648,6 +684,38 @@ func (s *ControlSession) handleRelease() {
 	s.sendControl("released")
 }
 
+// handleDisplay retargets this session's pointer input at another monitor, releasing anything held on the old one.
+func (s *ControlSession) handleDisplay(index int) {
+	if !s.m.ValidDisplay(index) {
+		s.sendError("invalid_display", "Unknown display.")
+		return
+	}
+	s.m.controlMu.Lock()
+	defer s.m.controlMu.Unlock()
+	s.m.mu.Lock()
+	if s.display == index {
+		s.m.mu.Unlock()
+		return
+	}
+	var lease *controllerLease
+	if s.m.controller == s {
+		lease = s.lease
+	}
+	s.m.mu.Unlock()
+	if lease != nil {
+		_ = lease.releaseHeldInputs()
+	}
+	s.m.mu.Lock()
+	s.display = index
+	s.m.mu.Unlock()
+}
+
+func (s *ControlSession) currentDisplay() int {
+	s.m.mu.Lock()
+	defer s.m.mu.Unlock()
+	return s.display
+}
+
 func (s *ControlSession) handleHeartbeat(now time.Time) {
 	s.m.mu.Lock()
 	var lease *controllerLease
@@ -680,7 +748,8 @@ func (s *ControlSession) handleInput(in Input) error {
 		return nil
 	}
 	if in.Type == "pointer" || in.Type == "wheel" {
-		w, h := s.m.currentSize()
+		in.Display = s.currentDisplay()
+		w, h := s.m.displaySize(in.Display)
 		if w > 0 && h > 0 && (in.Width != w || in.Height != h) {
 			_ = lease.releaseHeldInputs()
 			s.sendError("stale_size", "Desktop dimensions changed; waiting for updated frame.")
@@ -699,21 +768,27 @@ func (s *ControlSession) handleInput(in Input) error {
 }
 
 func (s *ControlSession) handleClipboardEnable(enabled bool) {
-	lease, ok, clipboardAllowed := s.activeLease()
-	if !ok || lease.isRevoked() {
+	// Check and update under m.mu so a concurrent settings change cannot re-enable a revoked clipboard.
+	s.m.mu.Lock()
+	if s.m.controller != s || s.lease == nil || !s.m.controlAllowedLocked() || s.lease.isRevoked() {
+		s.m.mu.Unlock()
 		s.sendError("not_controller", "Acquire control before configuring clipboard.")
 		return
 	}
+	lease := s.lease
 	if !enabled {
 		lease.setClipboardEnabled(false)
+		s.m.mu.Unlock()
 		return
 	}
-	if !clipboardAllowed {
+	if !s.m.clipboardAllowedLocked() {
+		s.m.mu.Unlock()
 		s.sendError("clipboard_disabled", "Clipboard sharing is disabled on this computer.")
 		return
 	}
 	lease.clipboardAllowed.Store(true)
 	lease.setClipboardEnabled(true)
+	s.m.mu.Unlock()
 	_ = lease.enqueue(controlAction{kind: actionClipboardBaseline})
 }
 
@@ -924,7 +999,7 @@ func (l *controllerLease) enqueue(act controlAction) error {
 		if n := len(l.queue); n > 0 {
 			last := &l.queue[n-1]
 			if last.kind == actionInput && last.input.Type == "pointer" && last.input.Kind == "move" &&
-				last.input.Width == act.input.Width && last.input.Height == act.input.Height {
+				last.input.Width == act.input.Width && last.input.Height == act.input.Height && last.input.Display == act.input.Display {
 				last.input = act.input
 				l.queueMu.Unlock()
 				l.signalWake()
@@ -1004,7 +1079,7 @@ func (l *controllerLease) run() {
 
 func (l *controllerLease) executeAction(act controlAction) bool {
 	if act.kind == actionInput && (act.input.Type == "pointer" || act.input.Type == "wheel") {
-		w, h := l.m.currentSize()
+		w, h := l.m.displaySize(act.input.Display)
 		if w > 0 && h > 0 && (act.input.Width != w || act.input.Height != h) {
 			_ = l.releaseHeldInputs()
 			l.session.sendError("stale_size", "Desktop dimensions changed; waiting for updated frame.")

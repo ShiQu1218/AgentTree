@@ -11,7 +11,7 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/shirou/gopsutil/v4/process"
+	"github.com/ShiQu1218/AgentTree/internal/proc"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
@@ -225,37 +225,50 @@ func StartDetached(exe string) error {
 	return cmd.Process.Release()
 }
 
-// stopRunning ends every process started from the installed binary; Windows
-// will not replace or delete a program that is running.
+// stopRunning ends the daemons started from the installed binary; Windows will
+// not replace or delete a program that is running. Other commands of that binary,
+// such as the "agenttree update" waiting for this install, keep running.
 func stopRunning(installed string) {
-	procs, err := process.Processes()
-	if err != nil {
-		return
+	for _, p := range daemonProcesses(installed, strings.EqualFold) {
+		_ = p.Kill()
 	}
-	self := int32(os.Getpid())
-	for _, p := range procs {
-		if p.Pid == self {
-			continue
-		}
-		if exe, err := p.Exe(); err == nil && strings.EqualFold(filepath.Clean(exe), filepath.Clean(installed)) {
-			_ = p.Kill()
-		}
-	}
+	_ = os.Remove(installed + ".old") // left by an earlier replace; still locked while that program runs
 }
 
 // replace retries because a process that was just ended holds its file for a moment.
+// A program that is still running, such as the parent "agenttree update", cannot be
+// replaced but can be renamed aside.
 func replace(tmp, dst string) error {
 	deadline := time.Now().Add(replaceWait)
 	for {
 		err := os.Rename(tmp, dst)
-		if err == nil || time.Now().After(deadline) {
+		if err == nil {
+			return nil
+		}
+		old := dst + ".old"
+		_ = os.Remove(old)
+		if os.Rename(dst, old) == nil {
+			if err = os.Rename(tmp, dst); err == nil {
+				return nil
+			}
+			_ = os.Rename(old, dst)
+		}
+		if time.Now().After(deadline) {
 			return err
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
 }
 
+// selfExecutable is replaced in tests.
+var selfExecutable = os.Executable
+
 func removeBinary(installed string) error {
+	if self, err := selfExecutable(); err == nil {
+		if same, _ := sameFile(self, installed); same {
+			return removeRunningBinary(installed)
+		}
+	}
 	deadline := time.Now().Add(replaceWait)
 	for {
 		err := os.Remove(installed)
@@ -268,4 +281,29 @@ func removeBinary(installed string) error {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+}
+
+// removeRunningBinary deletes the program this process runs from. Windows refuses to
+// delete it while it runs, so move it out of the install folder and let a hidden
+// command delete it after this process exits.
+func removeRunningBinary(installed string) error {
+	name := fmt.Sprintf("agenttree-uninstalled-%d.exe", time.Now().UnixNano())
+	moved := filepath.Join(os.TempDir(), name)
+	if err := os.Rename(installed, moved); err != nil {
+		// %TEMP% may be on another drive; the install folder's parent is on the same one.
+		moved = filepath.Join(filepath.Dir(filepath.Dir(installed)), name)
+		if err := os.Rename(installed, moved); err != nil {
+			return err
+		}
+	}
+	_ = os.Remove(filepath.Dir(installed)) // only succeeds when empty
+	cmd := exec.Command("cmd.exe")
+	proc.HideWindow(cmd)
+	// cmd.exe parses its own command line, so pass it verbatim rather than Go-quoted.
+	cmd.SysProcAttr.CmdLine = `cmd.exe /C ping 127.0.0.1 -n 2 >nul & del /F /Q "` + moved + `"`
+	cmd.SysProcAttr.CreationFlags |= windows.CREATE_NO_WINDOW | windows.CREATE_NEW_PROCESS_GROUP
+	if err := cmd.Start(); err != nil {
+		return nil // the binary is already out of the install folder; only a temporary file remains
+	}
+	return cmd.Process.Release()
 }

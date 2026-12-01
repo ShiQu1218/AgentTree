@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/ShiQu1218/AgentTree/internal/auth"
@@ -86,6 +87,20 @@ func (s *server) screenWS(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// screenDisplay parses the optional display query parameter; absent means the primary monitor.
+func (s *server) screenDisplay(w http.ResponseWriter, r *http.Request) (int, bool) {
+	raw := r.URL.Query().Get("display")
+	if raw == "" {
+		return 0, true
+	}
+	index, err := strconv.Atoi(raw)
+	if err != nil || index < 0 || !s.o.Screen.ValidDisplay(index) {
+		auth.Error(w, 400, "invalid", "Unknown display.")
+		return 0, false
+	}
+	return index, true
+}
+
 func (s *server) screenStreamWS(w http.ResponseWriter, r *http.Request) {
 	if !auth.CheckOrigin(w, r) {
 		return
@@ -94,7 +109,11 @@ func (s *server) screenStreamWS(w http.ResponseWriter, r *http.Request) {
 		auth.Error(w, 503, "unavailable", "Screen view is not available.")
 		return
 	}
-	frames, stop, err := s.o.Screen.SubscribeFrames()
+	display, ok := s.screenDisplay(w, r)
+	if !ok {
+		return
+	}
+	frames, stop, err := s.o.Screen.SubscribeDisplayFrames(display)
 	if err != nil {
 		auth.Error(w, 403, "screen_unavailable", "Screen view is disabled or not supported on this system.")
 		return

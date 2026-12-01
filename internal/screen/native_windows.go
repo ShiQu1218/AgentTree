@@ -38,7 +38,6 @@ var (
 	procPeekMessageW                 = user.NewProc("PeekMessageW")
 	procTranslateMessage             = user.NewProc("TranslateMessage")
 	procDispatchMessageW             = user.NewProc("DispatchMessageW")
-	procGetSystemMetrics             = user.NewProc("GetSystemMetrics")
 	procSendInput                    = user.NewProc("SendInput")
 	procOpenClipboard                = user.NewProc("OpenClipboard")
 	procCloseClipboard               = user.NewProc("CloseClipboard")
@@ -111,11 +110,7 @@ func (win32Backend) pumpMessages(hwnd uintptr) {
 	}
 }
 
-func (win32Backend) screenSize() (int, int) {
-	w, _, _ := procGetSystemMetrics.Call(0)
-	h, _, _ := procGetSystemMetrics.Call(1)
-	return int(w), int(h)
-}
+func (win32Backend) displays() []Display { return ListDisplays() }
 
 func (win32Backend) sendInputs(inputs []winInput) error {
 	if len(inputs) == 0 {
@@ -239,7 +234,9 @@ func (win32Backend) globalLock(hMem uintptr) (unsafe.Pointer, error) {
 		}
 		return nil, errors.New("GlobalLock failed")
 	}
-	return unsafe.Pointer(r), nil
+	// r addresses global memory outside the Go heap. Reinterpreting the word avoids the
+	// uintptr-to-Pointer conversion that go vet cannot prove safe; the GC ignores the address.
+	return *(*unsafe.Pointer)(unsafe.Pointer(&r)), nil
 }
 
 func (win32Backend) globalUnlock(hMem uintptr) {

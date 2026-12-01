@@ -258,3 +258,76 @@ func TestUnreadInputDoesNotBlockClientsOrShutdown(t *testing.T) {
 		t.Fatal("unread input blocked session close")
 	}
 }
+
+func TestResizeRacesCloseAndExit(t *testing.T) {
+	for _, exit := range []bool{false, true} {
+		t.Run(strconv.FormatBool(exit), func(t *testing.T) {
+			m := New(context.Background())
+			defer m.Shutdown()
+			if err := m.Open("race", helperSpec(t)); err != nil {
+				t.Fatal(err)
+			}
+			c, err := m.Attach("race")
+			if err != nil {
+				t.Fatal(err)
+			}
+			await(t, c, "READY")
+			stop := make(chan struct{})
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				for i := 0; ; i++ {
+					select {
+					case <-stop:
+						return
+					default:
+					}
+					_ = c.Resize(80+i%20, 25)
+				}
+			}()
+			if exit {
+				c.Write([]byte("exit\r\n"))
+				m.mu.Lock()
+				term := m.sessions["race"]
+				m.mu.Unlock()
+				<-term.finished
+			} else if err := m.Close("race"); err != nil {
+				t.Fatal(err)
+			}
+			close(stop)
+			<-done
+			if err := c.Resize(90, 30); err == nil {
+				t.Fatal("resize succeeded after the console was released")
+			}
+		})
+	}
+}
+
+func TestOpenAdvancesGeneration(t *testing.T) {
+	m := New(context.Background())
+	defer m.Shutdown()
+	s := helperSpec(t)
+	if err := m.Open("gen", s); err != nil {
+		t.Fatal(err)
+	}
+	first, _ := m.Info("gen")
+	if err := m.Open("gen", s); err != nil {
+		t.Fatal(err)
+	}
+	if same, _ := m.Info("gen"); same.Generation != first.Generation {
+		t.Fatalf("idempotent open changed generation: %d -> %d", first.Generation, same.Generation)
+	}
+	c, _ := m.Attach("gen")
+	await(t, c, "READY")
+	c.Write([]byte("exit\r\n"))
+	m.mu.Lock()
+	term := m.sessions["gen"]
+	m.mu.Unlock()
+	<-term.finished
+	if err := m.Open("gen", s); err != nil {
+		t.Fatal(err)
+	}
+	if next, _ := m.Info("gen"); next.Generation <= first.Generation {
+		t.Fatalf("restart did not advance generation: %d -> %d", first.Generation, next.Generation)
+	}
+}

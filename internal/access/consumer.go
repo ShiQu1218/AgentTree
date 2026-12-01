@@ -119,6 +119,7 @@ func (c *Consumer) Resolve(ctx context.Context, r resolve.Request) (map[string]M
 	c.drain()
 	c.reconcile(ctx)
 	entries := map[string]MCPEntry{}
+	issued := []connection{}
 	for portName, inputs := range r.Inputs {
 		for _, in := range inputs {
 			port, ok := r.Type.Input(portName)
@@ -152,11 +153,18 @@ func (c *Consumer) Resolve(ctx context.Context, r resolve.Request) (map[string]M
 			if origin != c.origin {
 				return nil, errors.New("The access offer does not belong to this daemon's loopback listener.")
 			}
+			// The provider returns the same token while an old grant exists; wait until it is revoked.
+			for _, old := range c.connections[r.Node.ID] {
+				if old.Ref == in.Ref && old.Removed {
+					return nil, errors.New("The previous access grant is still being revoked. Try again shortly.")
+				}
+			}
 			token, err := c.request(ctx, in.Ref.Machine, http.MethodPost, "", map[string]any{"consumer": ConsumerRef{c.self, r.Node.ID}})
 			if err != nil {
 				return nil, err
 			}
 			conn := connection{Ref: in.Ref, Token: token}
+			issued = append(issued, conn)
 			// Record each grant immediately so a later failed input cannot leak it.
 			found := false
 			for _, old := range c.connections[r.Node.ID] {
@@ -176,7 +184,18 @@ func (c *Consumer) Resolve(ctx context.Context, r resolve.Request) (map[string]M
 			entries[name] = MCPEntry{Type: "http", URL: strings.TrimRight(offer.MCPURL, "/") + "/" + token}
 		}
 	}
+	// A disconnect during the requests above may have revoked a token just issued.
+	c.drain()
 	c.reconcile(ctx)
+	for _, conn := range issued {
+		active := false
+		for _, current := range c.connections[r.Node.ID] {
+			active = active || current == conn
+		}
+		if !active {
+			return nil, errors.New("The access wire changed. Wait for the agent configuration to update.")
+		}
+	}
 	return entries, nil
 }
 
