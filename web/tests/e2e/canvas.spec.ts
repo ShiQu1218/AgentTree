@@ -406,6 +406,11 @@ test("a canvas with only this computer explains how to add another", async ({ pa
   await expect(card).toContainText("same Tailscale account");
   await expect(card).toContainText("irm https://github.com/ShiQu1218/AgentTree/releases/latest/download/install.ps1 | iex");
   await expect(card).toContainText("curl -fsSL https://github.com/ShiQu1218/AgentTree/releases/latest/download/install.sh | sh");
+  // Adding a node means the person is building, so the card gets out of the way.
+  await emit(page, { type: "node", machine: "nA", data: { node: load("nA", 0) } });
+  await expect(card).toHaveCount(0);
+  await emit(page, { type: "node.deleted", machine: "nA", data: { id: "aaaa" } });
+  await expect(card).toBeVisible();
   // A second computer appearing is the goal, so the card goes away.
   await emit(page, { type: "machines", data: [machine("nA", { self: true, name: "alpha" }), machine("nB", { name: "beta" })] });
   await expect(card).toHaveCount(0);

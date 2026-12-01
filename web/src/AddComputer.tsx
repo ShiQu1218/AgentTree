@@ -15,12 +15,14 @@ function readDismissed(): boolean {
   try { return localStorage.getItem(DISMISSED_KEY) === "1"; } catch { return false; }
 }
 
-/** Shown while this computer is the only one on the canvas: how to add the next one. */
+/** Shown on a fresh canvas, this computer alone with no other nodes: how to add the next one. */
 export function AddComputer({ state }: { state: State }) {
   const [dismissed, setDismissed] = useState(readDismissed);
   const [copied, setCopied] = useState("");
   const machines = Object.values(state.machines);
-  if (dismissed || machines.length !== 1 || !machines[0].self) return null;
+  const nodeCount = Object.values(state.nodes).reduce((sum, nodes) => sum + Object.keys(nodes).length, 0);
+  // Once nodes are being added the person is busy building; the card would only cover them.
+  if (dismissed || machines.length !== 1 || !machines[0].self || nodeCount > 1) return null;
   const copy = async (command: string) => {
     try {
       await navigator.clipboard.writeText(command);
