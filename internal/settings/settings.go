@@ -11,6 +11,9 @@ import (
 
 var mu sync.Mutex
 
+// rename is swapped in tests to make the final step fail.
+var rename = os.Rename
+
 func Update(dir string, values map[string]json.RawMessage) error {
 	mu.Lock()
 	defer mu.Unlock()
@@ -39,7 +42,7 @@ func Update(dir string, values map[string]json.RawMessage) error {
 		_ = os.Remove(tmp)
 		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	if err := rename(tmp, path); err != nil {
 		_ = os.Remove(tmp)
 		return err
 	}
