@@ -101,7 +101,13 @@ function collectLLMRefs(state: State, preferredMachine: string): Ref[] {
   return [];
 }
 
-/** How long a deletion can be undone. */
+/** Something just removed, and how to put it back. */
+interface Undo {
+  message: string;
+  run: () => Promise<void>;
+}
+
+/** How long a removal can be undone. */
 const UNDO_MS = 10_000;
 
 /** A plain instruction for a known cause; otherwise Tailscale's own words. */
@@ -147,8 +153,11 @@ function Graph() {
   }, [menuQuery]);
   // Nodes this browser deleted, so a late reply to an earlier change cannot bring them back.
   const deletedNodes = useRef(new Set<string>());
-  // The last deletion, offered for undo for a short while.
-  const [undoable, setUndoable] = useState<Deleted[] | null>(null);
+  // The last removal, offered for undo for a short while.
+  const [undoable, setUndoable] = useState<Undo | null>(null);
+  // Undo runs after later events; it reads the canvas as it is then, not as it was.
+  const latest = useRef(state);
+  useLayoutEffect(() => { latest.current = state; }, [state]);
   const menuElement = useRef<HTMLDivElement>(null);
 
   // Keep the menu inside the window when it opens near an edge.
@@ -198,6 +207,9 @@ function Graph() {
   /** Deletes nodes and drops them from the canvas at once, instead of waiting for the event stream. */
   const removeNodes = useCallback(
     (deleted: FlowNode[]) => {
+      // React Flow removes a node's wires just before the node; their undo would only
+      // race this one, which brings the wires back itself.
+      setUndoable(null);
       const removals = deleted.map(({ data }) => {
         const machine = data.machine.id;
         const id = data.node.id;
@@ -217,7 +229,15 @@ function Graph() {
       });
       void Promise.all(removals).then((done) => {
         const restorable = done.filter((d): d is Deleted => d !== null);
-        if (restorable.length > 0) setUndoable(restorable);
+        if (restorable.length === 0) return;
+        setUndoable({
+          message: restorable.length === 1 ? text.nodeDeleted : text.nodesDeleted,
+          run: async () => {
+            const complete = await restoreDeleted(restorable, latest.current);
+            if (!complete) setError(text.undoIncomplete);
+            else if (restorable.some((d) => d.node.secretSet?.length)) setError(text.undoSecrets);
+          },
+        });
       });
     },
     [fail, state],
@@ -226,12 +246,8 @@ function Graph() {
   const undoDelete = useCallback(() => {
     if (!undoable) return;
     setUndoable(null);
-    void (async () => {
-      const complete = await restoreDeleted(undoable, state);
-      if (!complete) setError(text.undoIncomplete);
-      else if (undoable.some((d) => d.node.secretSet?.length)) setError(text.undoSecrets);
-    })().catch(fail);
-  }, [fail, state, undoable]);
+    undoable.run().catch(fail);
+  }, [fail, undoable]);
 
   // Its own effect: undoDelete changes with every state update, which must not restart the timer.
   useEffect(() => {
@@ -471,17 +487,35 @@ function Graph() {
     [actions, removeNodes],
   );
 
+  /** Removes wires. offerUndo is false when the wire is being moved rather than removed. */
   const onEdgesDelete = useCallback(
-    (deleted: FlowEdge[]) => {
+    (deleted: FlowEdge[], offerUndo = true) => {
       // One change per input port, so deleting several wires of a port keeps none of them.
-      const byPort = new Map<string, { machine: string; node: string; port: string; refs: Ref[] }>();
+      const byPort = new Map<string, { machine: string; node: string; port: string; before: Ref[]; refs: Ref[] }>();
       for (const { data } of deleted) {
         if (!data) continue;
         const key = `${nodeKey(data.machine, data.node)}:${data.port}`;
-        const entry = byPort.get(key) ?? { machine: data.machine, node: data.node, port: data.port, refs: state.nodes[data.machine]?.[data.node]?.inputs[data.port] ?? [] };
+        const before = state.nodes[data.machine]?.[data.node]?.inputs[data.port] ?? [];
+        const entry = byPort.get(key) ?? { machine: data.machine, node: data.node, port: data.port, before, refs: before };
         byPort.set(key, { ...entry, refs: entry.refs.filter((r) => !sameRef(r, data.ref)) });
       }
-      for (const { machine, node, port, refs } of byPort.values()) patch(machine, node, { inputs: { [port]: refs } });
+      const changes = [...byPort.values()];
+      for (const { machine, node, port, refs } of changes) patch(machine, node, { inputs: { [port]: refs } });
+      if (!offerUndo || changes.length === 0) return;
+      setUndoable({
+        message: deleted.length === 1 ? text.wireRemoved : text.wiresRemoved,
+        run: async () => {
+          // Put back the removed wires and keep any added since.
+          for (const { machine, node, port, before } of changes) {
+            const current = latest.current.nodes[machine]?.[node];
+            const now = current?.inputs[port] ?? [];
+            // A single input holds one wire: the removed one replaces whatever took its place.
+            const def = inputPort(current && typesOf(latest.current, machine)[current.type], port);
+            const many = def ? def.many === true : true;
+            patch(machine, node, { inputs: { [port]: many ? [...now, ...before.filter((r) => !now.some((n) => sameRef(n, r)))] : before } });
+          }
+        },
+      });
     },
     [state.nodes, patch],
   );
@@ -648,7 +682,7 @@ function Graph() {
     (old: FlowEdge, connection: Connection) => {
       if (!old.data || !connection.sourceHandle || !connection.targetHandle) return;
       if (connection.target !== old.target || connection.targetHandle !== old.targetHandle) {
-        onEdgesDelete([old]);
+        onEdgesDelete([old], false);
         onConnect(connection);
         return;
       }
@@ -721,7 +755,7 @@ function Graph() {
       )}
       {undoable && (
         <p className="bar undo" role="status" data-testid="undo-bar">
-          {undoable.length === 1 ? text.nodeDeleted : text.nodesDeleted}
+          {undoable.message}
           <button type="button" onClick={undoDelete}>{text.undo}</button>
         </p>
       )}

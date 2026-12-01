@@ -1585,6 +1585,57 @@ test("a model list that cannot be read shows why and lets the value be typed", a
   await expect(node.getByRole("combobox", { name: "model" })).toHaveValue("qwen3-8b");
 });
 
+test("deleting a node with wires offers only the node's undo", async ({ page }) => {
+  await page.route("**/api/v1/m/nB/nodes/en", (route) => route.fulfill({ status: 204 }));
+  await page.route("**/api/v1/m/nA/nodes/ag", (route) => route.fulfill({ json: hosted("nA", "ag", "test.agent", 700, 0, route.request().postDataJSON().inputs) }));
+  await open(page, plugins({ model: [wire] }));
+  const texts: string[] = [];
+  await page.exposeFunction("recordUndo", (t: string) => { texts.push(t); });
+  await page.evaluate(() => new MutationObserver(() => {
+    const bar = document.querySelector("[data-testid=undo-bar]");
+    if (bar) (window as unknown as { recordUndo: (t: string) => void }).recordUndo(bar.textContent ?? "");
+  }).observe(document.body, { childList: true, subtree: true, characterData: true }));
+  await page.locator('[data-id="nB/en"] header').click();
+  await page.keyboard.press("Delete");
+  await expect(page.getByTestId("undo-bar")).toContainText("Node deleted.");
+  expect(texts.filter((t) => t.includes("Wire removed"))).toEqual([]);
+});
+
+test("a removed wire comes back with Undo", async ({ page }) => {
+  const seen = writes(page);
+  await page.route("**/api/v1/m/nA/nodes/ag", (route) => route.fulfill({ json: hosted("nA", "ag", "test.agent", 700, 0, route.request().postDataJSON().inputs) }));
+  await open(page, plugins({ model: [wire] }));
+  await page.locator(".react-flow__edge.wire-llm").click({ button: "right", force: true });
+  await page.getByRole("menuitem", { name: "Delete wire" }).click();
+  await expect(page.locator(".react-flow__edge.wire-llm")).toHaveCount(0);
+  const bar = page.getByTestId("undo-bar");
+  await expect(bar).toHaveText(/Wire removed\./);
+  await bar.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect.poll(() => seen.length).toBe(2);
+  expect(seen.map((r) => r.postDataJSON())).toEqual([{ inputs: { model: [] } }, { inputs: { model: [wire] } }]);
+  await expect(page.locator(".react-flow__edge.wire-llm")).toHaveCount(1);
+  await expect(bar).toHaveCount(0);
+});
+
+test("undoing a wire removal replaces what took its place on a single input", async ({ page }) => {
+  const seen = writes(page);
+  await page.route("**/api/v1/m/nA/nodes/ag", (route) => route.fulfill({ json: hosted("nA", "ag", "test.agent", 700, 0, route.request().postDataJSON().inputs) }));
+  await open(page, plugins({ model: [wire] }));
+  await page.locator(".react-flow__edge.wire-llm").click({ button: "right", force: true });
+  await page.getByRole("menuitem", { name: "Delete wire" }).click();
+  const bar = page.getByTestId("undo-bar");
+  await expect(bar).toHaveText(/Wire removed\./);
+  await expect(page.locator(".react-flow__edge.wire-llm")).toHaveCount(0);
+  // Meanwhile a wire from another engine fills the agent's one model input.
+  const other = { machine: "nB", node: "en2", port: "llm" };
+  await emit(page, { type: "node", machine: "nB", data: { node: hosted("nB", "en2", "test.engine", 340, 520) } });
+  await emit(page, { type: "node", machine: "nA", data: { node: hosted("nA", "ag", "test.agent", 700, 0, { model: [other] }) } });
+  await expect(page.locator(".react-flow__edge.wire-llm")).toHaveCount(1);
+  await bar.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect.poll(() => seen.length).toBe(2);
+  expect(seen[1].postDataJSON()).toEqual({ inputs: { model: [wire] } });
+});
+
 test("right-clicking a wire deletes it, and a host wire explains why it stays", async ({ page }) => {
   const seen = writes(page);
   await echoPatch(page, "**/api/v1/m/nA/nodes/ag", hosted("nA", "ag", "test.agent", 700, 0));
