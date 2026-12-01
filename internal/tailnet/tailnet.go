@@ -61,7 +61,7 @@ func parseStatus(raw []byte) (Status, error) {
 		return Status{}, fmt.Errorf("%w: parse status: %v", ErrUnavailable, err)
 	}
 	if doc.BackendState != "Running" || doc.Self == nil || doc.Self.ID == "" {
-		return Status{}, fmt.Errorf("%w: backend state %q", ErrUnavailable, doc.BackendState)
+		return Status{}, fmt.Errorf("%w: %w", ErrUnavailable, backendState(doc.BackendState))
 	}
 	st := Status{Self: doc.Self.machine()}
 	if st.Self.IP == "" {
