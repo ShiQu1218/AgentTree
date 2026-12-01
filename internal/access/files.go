@@ -101,7 +101,11 @@ func rooted(s Settings, path string) (*os.Root, string, error) {
 		roots = []string{filepath.VolumeName(full) + string(filepath.Separator)}
 	}
 	for _, base := range roots {
-		base = filepath.Clean(base)
+		// Resolve the folder like the path, or a link or 8.3 name in it never matches.
+		base, err = deepest(filepath.Clean(base))
+		if err != nil {
+			continue
+		}
 		checkBase, checkFull := base, full
 		if runtime.GOOS == "windows" {
 			checkBase, checkFull = strings.ToLower(base), strings.ToLower(full)
