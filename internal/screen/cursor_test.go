@@ -497,6 +497,28 @@ func TestCursorPositionIsRelativeToEachSessionsDisplay(t *testing.T) {
 	check("offscreen for second", onLeft, false, 0, 0)
 }
 
+func TestCursorPollEnumeratesDisplaysOutsideManagerLock(t *testing.T) {
+	b := newFakeCursorBackend()
+	m, _ := newCursorManager(t, b)
+	heldLock := false
+	m.SetDisplays(func() []Display {
+		if m.mu.TryLock() {
+			m.mu.Unlock()
+		} else {
+			heldLock = true
+		}
+		return []Display{{Index: 0, Width: 1000, Height: 1000, Primary: true}}
+	}, nil)
+	s, _ := m.OpenControl(context.Background())
+	defer s.Close()
+	b.set(CursorSample{Handle: 1, PX: 500, PY: 250, Visible: true})
+	heldLock = false // opening the session lists displays under the lock; only the poll matters
+	pollOnce(t, m, b)
+	if heldLock {
+		t.Fatal("pollCursor enumerated displays while holding m.mu")
+	}
+}
+
 func TestCursorOnDisplayEdges(t *testing.T) {
 	ds := []Display{{Index: 0, X: -100, Y: -50, Width: 100, Height: 50, Primary: true}}
 	if got := cursorOnDisplay(CursorSample{PX: -100, PY: -50, Visible: true}, 4, ds, 0); !got.Visible || got.X != 0 || got.Y != 0 || got.ID != 4 {

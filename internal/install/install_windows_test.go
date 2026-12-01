@@ -94,10 +94,13 @@ func startCopy(t *testing.T, path string) {
 	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
 }
 
-func TestReplaceRenamesRunningProgramAside(t *testing.T) {
+func TestReplaceRenamesRunningParentAside(t *testing.T) {
 	dir := t.TempDir()
 	dst := filepath.Join(dir, "agenttree.exe")
 	startCopy(t, dst)
+	restore := parentExecutable
+	parentExecutable = func() (string, error) { return dst, nil }
+	t.Cleanup(func() { parentExecutable = restore })
 	tmp := filepath.Join(dir, "new.tmp")
 	if err := os.WriteFile(tmp, []byte("new"), 0700); err != nil {
 		t.Fatal(err)
@@ -110,6 +113,25 @@ func TestReplaceRenamesRunningProgramAside(t *testing.T) {
 	}
 	if _, err := os.Stat(dst + ".old"); err != nil {
 		t.Fatalf("running program was not kept aside: %v", err)
+	}
+}
+
+func TestReplaceFailsWhileOtherProgramRuns(t *testing.T) {
+	dir := t.TempDir()
+	dst := filepath.Join(dir, "agenttree.exe")
+	startCopy(t, dst) // a daemon stopRunning did not find
+	restoreWait := replaceWait
+	replaceWait = 300 * time.Millisecond
+	t.Cleanup(func() { replaceWait = restoreWait })
+	tmp := filepath.Join(dir, "new.tmp")
+	if err := os.WriteFile(tmp, []byte("new"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := replace(tmp, dst); err == nil {
+		t.Fatal("replace reported success while another program still runs from dst")
+	}
+	if _, err := os.Stat(dst + ".old"); !os.IsNotExist(err) {
+		t.Fatalf("running program was renamed aside: %v", err)
 	}
 }
 
