@@ -244,3 +244,48 @@ func TestLoad(t *testing.T) {
 		}
 	}
 }
+
+// Save writes the client secret, so it must stay private, atomic and validated.
+func TestSaveAndRemove(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "data")
+	cfg := config(nil)
+	if err := Save(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Peers[0].Name != "" {
+		t.Fatal("Save changed the caller's peers")
+	}
+	path := filepath.Join(dir, FileName)
+	if info, err := os.Stat(path); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Fatalf("saved file: %v %v", info, err)
+	}
+	if _, err := os.Stat(path + ".tmp"); !os.IsNotExist(err) {
+		t.Fatalf("temp file left behind: %v", err)
+	}
+	loaded, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.ClientSecret != "secret-a" || loaded.Hostname != "a.example.com" || loaded.Peers[0].Name != "b.example.com" {
+		t.Fatalf("round trip: %+v", loaded)
+	}
+
+	invalid := config(nil)
+	invalid.Listen = "0.0.0.0:7718"
+	if err := Save(dir, invalid); err == nil {
+		t.Fatal("a public listener was saved")
+	}
+	if kept, err := Load(dir); err != nil || kept.Listen != DefaultListen {
+		t.Fatalf("a refused save changed the file: %+v %v", kept, err)
+	}
+
+	if err := Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := Load(dir); c != nil || err != nil {
+		t.Fatalf("after Remove: %v %v", c, err)
+	}
+	if err := Remove(dir); err != nil {
+		t.Fatalf("removing twice: %v", err)
+	}
+}
