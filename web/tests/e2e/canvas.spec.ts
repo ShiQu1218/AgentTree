@@ -634,6 +634,53 @@ test("dropping a wire on empty canvas offers the nodes that can take it, already
   expect(body.inputs).toEqual({ host: [{ machine: "nB", node: "computer", port: "host" }], model: [wire] });
 });
 
+test("dropping a wire on a node's body wires its first matching input", async ({ page }) => {
+  const seen = writes(page);
+  await echoPatch(page, "**/api/v1/m/nA/nodes/ag", hosted("nA", "ag", "test.agent", 700, 0, { model: [wire] }));
+  await open(page, plugins());
+  const body = await page.locator('[data-id="nA/ag"] header').boundingBox();
+  if (!body) throw new Error("no agent header");
+  await dragPort(page, "nB/en", "llm", { x: body.x + body.width / 2, y: body.y + body.height / 2 });
+  await expect.poll(() => seen.length).toBe(1);
+  expect(`${seen[0].method()} ${new URL(seen[0].url()).pathname}`).toBe("PATCH /api/v1/m/nA/nodes/ag");
+  expect(seen[0].postDataJSON()).toEqual({ inputs: { model: [wire] } });
+});
+
+test("dragging a wire's end off onto empty canvas removes it", async ({ page }) => {
+  const seen = writes(page);
+  await echoPatch(page, "**/api/v1/m/nA/nodes/ag", hosted("nA", "ag", "test.agent", 700, 0));
+  await open(page, plugins({ model: [wire] }));
+  const end = await page.locator(".react-flow__edge.wire-llm .react-flow__edgeupdater-target").boundingBox();
+  if (!end) throw new Error("no wire end");
+  await page.mouse.move(end.x + end.width / 2, end.y + end.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(emptySpot.x, emptySpot.y, { steps: 12 });
+  await page.mouse.up();
+  await expect.poll(() => seen.length).toBe(1);
+  expect(seen[0].postDataJSON()).toEqual({ inputs: { model: [] } });
+  await expect(page.locator(".react-flow__edge.wire-llm")).toHaveCount(0);
+  // A host wire has no draggable ends.
+  await expect(page.locator(".react-flow__edge.wire-host .react-flow__edgeupdater")).toHaveCount(0);
+});
+
+test("dragging from an input to empty canvas adds a node with a matching output and wires it in", async ({ page }) => {
+  const seen = writes(page);
+  const created = hosted("nA", "e2", "test.engine", 300, 0);
+  await page.route("**/api/v1/m/nA/nodes", (route) => route.fulfill({ status: 201, contentType: "application/json", body: JSON.stringify(created) }));
+  await echoPatch(page, "**/api/v1/m/nA/nodes/ag", hosted("nA", "ag", "test.agent", 700, 0, { model: [{ machine: "nA", node: "e2", port: "llm" }] }));
+  const events = plugins();
+  // This computer can host an engine too, so the new node and its wire stay on it.
+  (events[1] as { data: { types: unknown[] } }).data.types.push(engineType);
+  await open(page, events);
+  await dragPort(page, "nA/ag", "model", emptySpot);
+  await expect(page.getByRole("menuitem")).toHaveText(["Engine"]);
+  await page.getByRole("menuitem", { name: "Engine" }).click();
+  await expect.poll(() => seen.length).toBe(2);
+  expect(seen[0].postDataJSON()).toMatchObject({ type: "test.engine", inputs: { host: [{ machine: "nA", node: "computer", port: "host" }] } });
+  expect(`${seen[1].method()} ${new URL(seen[1].url()).pathname}`).toBe("PATCH /api/v1/m/nA/nodes/ag");
+  expect(seen[1].postDataJSON()).toEqual({ inputs: { model: [{ machine: "nA", node: "e2", port: "llm" }] } });
+});
+
 test("a node whose plugin is missing says so and keeps its place", async ({ page }) => {
   await open(page, plugins({}, builtins));
   const engine = page.locator('[data-id="nB/en"]');
@@ -1180,7 +1227,7 @@ test("right-clicking empty canvas offers node types per online computer and adds
     route.fulfill({ status: 201, contentType: "application/json", body: JSON.stringify({ ...load("nB", 400), id: "bbbb" }) }),
   );
   await open(page, twoMachines);
-  await expect(page.getByText("Right-click the canvas to add a node, or a wire or node to delete it.")).toBeVisible();
+  await expect(page.getByText(/^Right-click the canvas to add a node\./)).toBeVisible();
   await page.mouse.click(emptySpot.x, emptySpot.y, { button: "right" });
   const menu = page.getByRole("menu", { name: "Add a node" });
   await expect(menu.getByRole("group", { name: "alpha (This computer)" })).toBeVisible();
