@@ -409,6 +409,19 @@ test("renaming a node sends the new title", async ({ page }) => {
   await expect(page.locator('[data-id="nB/aaaa"]')).toContainText("GPU box");
 });
 
+test("the language switch changes the interface language and remembers it", async ({ page }) => {
+  await open(page, twoMachines);
+  await expect(page.getByRole("button", { name: "Plugins", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "中文", exact: true }).click();
+  await expect(page.getByRole("button", { name: "插件", exact: true })).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("lang", "zh-Hant");
+  await page.reload();
+  await expect(page.getByRole("button", { name: "插件", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "English", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Plugins", exact: true })).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+});
+
 test("a canvas with only this computer explains how to add another", async ({ page }) => {
   await open(page, [
     { type: "machines", data: [machine("nA", { self: true, name: "alpha" })] },
