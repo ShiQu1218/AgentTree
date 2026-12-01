@@ -169,6 +169,7 @@ body {
   stroke: var(--wire-host);
 }
 
+.react-flow__edge:focus-visible .react-flow__edge-path,
 .react-flow__edge.selected .react-flow__edge-path {
   stroke: var(--accent);
   stroke-width: 3;

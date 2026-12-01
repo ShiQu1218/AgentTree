@@ -32,7 +32,7 @@ func (c *cli) run(ctx context.Context, args ...string) ([]byte, error) {
 func (c *cli) Status(ctx context.Context) (Status, error) {
 	raw, err := c.run(ctx, "status", "--json")
 	if err != nil {
-		return Status{}, fmt.Errorf("%w: %v", ErrUnavailable, err)
+		return Status{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	return parseStatus(raw)
 }

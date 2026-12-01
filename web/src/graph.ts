@@ -4,7 +4,7 @@ import type { Edge, Node } from "@xyflow/react";
 import type { GraphNode, Machine, Metrics, NodeState, NodeType, PortDef, Ref, ServerEvent } from "./api";
 
 export interface State {
- tailnet?: { available: boolean; reason: string };
+ tailnet?: { available: boolean; reason: string; cause?: string };
   machines: Record<string, Machine>;
   nodes: Record<string, Record<string, GraphNode>>;
   /** Node types by machine, then by name. Each machine has its own plugins. */
@@ -129,7 +129,7 @@ export function reduce(state: State, event: ServerEvent): State {
   const { type, machine, data } = event;
   if (type === "tailnet") {
     if (!machine || !state.machines[machine]?.self || !isRecord(data) || typeof data.available !== "boolean") return state;
-    return {...state, tailnet: {available: data.available, reason: typeof data.reason === "string" ? data.reason : ""}};
+    return {...state, tailnet: {available: data.available, reason: typeof data.reason === "string" ? data.reason : "", cause: typeof data.cause === "string" ? data.cause : undefined}};
   }
   if (type === "machines") {
     if (!Array.isArray(data)) return state;
@@ -272,6 +272,9 @@ export function toFlow(state: State): { nodes: FlowNode[]; edges: FlowEdge[] } {
             interactionWidth: 24,
             // A host wire is where the node lives; it goes only when the node does.
             deletable: online && portType !== "host",
+            // Nothing can be done to a host wire, and each node has one: keep them out of the Tab order.
+            focusable: online && portType !== "host",
+            ariaLabel: `${state.nodes[ref.machine]?.[ref.node]?.title ?? ref.node} → ${node.title}: ${port}`,
             // Either end can be dragged to another port, or off onto the canvas to remove the wire.
             reconnectable: online && portType !== "host",
             data: { machine: machine.id, node: node.id, port, ref },
