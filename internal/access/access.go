@@ -43,6 +43,7 @@ type Manager struct {
 	cancels   map[string]context.CancelFunc
 	contexts  map[string]context.Context
 	handler   http.Handler
+	screen    ScreenTools
 }
 type tokenKey struct{}
 
@@ -106,17 +107,11 @@ func New(dir, self string) (*Manager, error) {
 			properties["timeout"] = map[string]any{"type": "integer", "minimum": 1, "maximum": 600}
 		}
 		mcp.AddTool(s, &mcp.Tool{Name: name, Description: "Run " + name + " on this computer under Allow access.", InputSchema: map[string]any{"type": "object", "properties": properties, "required": required, "additionalProperties": false}}, func(ctx context.Context, _ *mcp.CallToolRequest, args Args) (*mcp.CallToolResult, any, error) {
-			token, _ := ctx.Value(tokenKey{}).(string)
-			m.mu.Lock()
-			grantCtx, exists := m.contexts[token]
-			m.mu.Unlock()
-			if !exists {
-				return nil, nil, errors.New("Access grant was revoked.")
+			ctx, done, err := m.grantContext(ctx)
+			if err != nil {
+				return nil, nil, err
 			}
-			ctx, cancel := context.WithCancel(ctx)
-			stop := context.AfterFunc(grantCtx, cancel)
-			defer stop()
-			defer cancel()
+			defer done()
 			value, err := m.tool(ctx, name, args)
 			if err != nil {
 				return nil, nil, err
@@ -125,6 +120,7 @@ func New(dir, self string) (*Manager, error) {
 			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(raw)}}}, nil, nil
 		})
 	}
+	m.addScreenTools(s)
 	m.handler = mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	return m, nil
 }

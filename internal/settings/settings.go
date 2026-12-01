@@ -11,6 +11,9 @@ import (
 
 var mu sync.Mutex
 
+// rename is swapped in tests to make the final step fail.
+var rename = os.Rename
+
 func Update(dir string, values map[string]json.RawMessage) error {
 	mu.Lock()
 	defer mu.Unlock()
@@ -34,11 +37,37 @@ func Update(dir string, values map[string]json.RawMessage) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(path+".tmp", raw, 0600); err != nil {
+	tmp := path + ".tmp"
+	if err := writeSynced(tmp, raw); err != nil {
+		_ = os.Remove(tmp)
 		return err
 	}
-	if err := os.Chmod(path+".tmp", 0600); err != nil {
+	if err := rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
 		return err
 	}
-	return os.Rename(path+".tmp", path)
+	return nil
+}
+
+// writeSynced flushes to disk before the rename, so a power cut cannot leave an
+// empty settings.json: it holds the machine ID and the access settings.
+func writeSynced(path string, raw []byte) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	// A leftover file keeps its old mode, so set it again.
+	if err := f.Chmod(0o600); err != nil {
+		f.Close()
+		return err
+	}
+	if _, err := f.Write(raw); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
 }

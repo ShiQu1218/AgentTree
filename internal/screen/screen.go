@@ -65,11 +65,15 @@ type Manager struct {
 	latest             []byte
 	latestFrame        Frame
 	width, height      int
-	heartbeatTimeout   time.Duration
-	clipboardPoll      time.Duration
-	maxPendingEvents   int
-	maxEventsPerSec    int
-	nowFunc            func() time.Time
+	// shotWidth and shotHeight are the physical desktop size captured by the most recent Screenshot.
+	shotWidth, shotHeight int
+	// returnedWidth and returnedHeight are the exact pixel size of the image that Screenshot returned.
+	returnedWidth, returnedHeight int
+	heartbeatTimeout              time.Duration
+	clipboardPoll                 time.Duration
+	maxPendingEvents              int
+	maxEventsPerSec               int
+	nowFunc                       func() time.Time
 	// AccessOffer is set before Register; Computer keeps a single runtime for all its ports.
 	AccessOffer json.RawMessage
 }

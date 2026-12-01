@@ -70,3 +70,11 @@ test("workspace browser navigates Windows drives and commits the folder", async 
   await expect.poll(() => saved).toEqual({ path: "C:\\" });
   await expect(dialog).not.toBeVisible();
 });
+
+test("agent action failures without a server message still show an error", async ({ page }) => {
+  await page.route("**/nodes/agent/call/*", (route) => route.abort());
+  await open(page, [agent], [agentType]);
+  const face = page.getByTestId("node-agent");
+  await face.getByRole("button", { name: "Start", exact: true }).click();
+  await expect(face.getByRole("alert").filter({ hasText: "The change could not be saved." })).toBeVisible();
+});
