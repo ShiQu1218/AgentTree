@@ -61,6 +61,10 @@ function AccessSetting({ data }: { data: NodeData }) {
     {settings.allowAccess === "folders" && (
       <>
         <label>{text.allowedFolders}<textarea aria-label={text.allowedFolders} disabled={!editable || busy} value={folders} onChange={(e) => setFolders(e.target.value)} /></label>
+        {/* On and Off save when picked; only typed folders wait for this. */}
+        {editable && <button type="button" disabled={busy} onClick={() => {
+          save({ ...settings, folders: parseFolders(folders) }, { lock: true, syncFolders: true });
+        }}>{text.saveAccess}</button>}
         {editable && (
           <div className="path-widget">
             <button type="button" disabled={busy} onClick={() => setBrowsing(true)}>{text.addFolder}</button>
@@ -84,9 +88,6 @@ function AccessSetting({ data }: { data: NodeData }) {
       </>
     )}
     <p className="sub">{text.accessWarning}</p>
-    {editable && <button disabled={busy} onClick={() => {
-      save({ ...settings, folders: parseFolders(folders) }, { lock: true, syncFolders: true });
-    }}>{text.saveAccess}</button>}
     {error && <p role="alert">{text.requestFailed}</p>}
   </div>;
 }
