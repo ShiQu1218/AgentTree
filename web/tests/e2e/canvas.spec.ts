@@ -113,6 +113,19 @@ test("access settings are editable only on this computer", async ({ page }) => {
   await expect.poll(() => saved).toEqual({ allowAccess: "folders", folders: ["C:\\allowed"], allowRemotePluginInstall: true });
 });
 
+test("a refused access change shows the setting still in force", async ({ page }) => {
+  await page.route("**/api/v1/m/*/access/settings", (route) => route.fulfill({ json: { allowAccess: "on", folders: [], allowRemotePluginInstall: false } }));
+  await page.route("**/api/v1/local/access/settings", (route) => route.fulfill({ status: 403, json: { error: { message: "local only" } } }));
+  await open(page, twoMachines);
+  const local = page.locator('[data-id="nA/computer"]');
+  await local.locator("select").selectOption("off");
+  await expect(local.getByRole("alert")).toBeVisible();
+  // Showing "Off" here would hide that remote shells are still allowed.
+  await expect(local.locator("select")).toHaveValue("on");
+  await local.getByRole("checkbox", { name: "Allow remote plugin install", exact: true }).check();
+  await expect(local.getByRole("checkbox", { name: "Allow remote plugin install", exact: true })).not.toBeChecked();
+});
+
 test("plugin installation requires confirmation showing URL and commit", async ({ page }) => {
   const commit = "a".repeat(40);
   const seen = writes(page);
