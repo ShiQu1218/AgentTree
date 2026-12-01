@@ -70,3 +70,19 @@ test("workspace browser navigates Windows drives and commits the folder", async 
   await expect.poll(() => saved).toEqual({ path: "C:\\" });
   await expect(dialog).not.toBeVisible();
 });
+
+test("workspace browser recovers when the saved folder no longer exists", async ({ page }) => {
+  const workspaceType = { name: "workspace", title: "Workspace", inputs: [{ name: "host", type: "host" }], outputs: [{ name: "workspace", type: "workspace" }], fields: [{ name: "path", widget: "path", label: "Folder" }] };
+  const workspace = { ...agent, id: "workspace", type: "workspace", title: "Workspace", fields: { path: "/home/me/deleted" } };
+  await page.route("**/nodes/workspace/call/browse", async (route) => {
+    const path = route.request().postDataJSON().path;
+    if (path === "/home/me/deleted") await route.fulfill({ status: 422, json: { error: { message: "Cannot browse folder: no such file or directory" } } });
+    else await route.fulfill({ json: { path: "/", parent: null, entries: [{ name: "home", dir: true }] } });
+  });
+  await open(page, [workspace], [workspaceType]);
+  await page.getByRole("button", { name: "Browse", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Browse" });
+  await expect(dialog.getByRole("alert")).toHaveText("Could not browse folders.");
+  await dialog.getByRole("button", { name: "Browse from the top", exact: true }).click();
+  await expect(dialog.getByRole("button", { name: "home", exact: true })).toBeVisible();
+});

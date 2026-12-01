@@ -49,7 +49,11 @@ export function FolderBrowser({ initialPath, disabled, browse, onSelect, close }
       if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
     }}>
       <p className="mono">{folder?.path ?? path}</p>
-      {loading ? <p role="status">{text.loading}</p> : error ? <p role="alert">{text.browseFailed}</p> : folder && <>
+      {loading ? <p role="status">{text.loading}</p> : error ? <>
+        <p role="alert">{text.browseFailed}</p>
+        {/* The saved folder may be gone; without this only Cancel would work. */}
+        {path !== "" && <button type="button" onClick={() => setPath("")}>{text.browseFromTop}</button>}
+      </> : folder && <>
         <button type="button" disabled={!folder.parent || folder.parent === folder.path} onClick={() => setPath(folder.parent!)}>{text.parentFolder}</button>
         <div className="folder-list nowheel">{folder.entries.filter((entry) => entry.dir).map((entry) => <button type="button" key={entry.name} onClick={() => setPath(folder.path === "/" && /^[a-z]:$/i.test(entry.name) ? `${entry.name}\\` : `${folder.path.replace(/[\\/]$/, "")}${/^(?:[a-z]:\\|\\\\)/i.test(folder.path) ? "\\" : "/"}${entry.name}`)}>{entry.name}</button>)}</div>
       </>}
