@@ -168,10 +168,14 @@ func (m *Mesh) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			m.mu.Lock()
+			online := false
 			for _, p := range m.peers {
 				m.stopStream(p)
+				online = online || p.machine.State != server.StateOffline
 			}
-			if m.dirty {
+			// An online peer is saved with the shutdown time as its last-seen time,
+			// even when nothing else changed since the last save.
+			if m.dirty || online {
 				m.saveCache()
 			}
 			m.mu.Unlock()
@@ -268,7 +272,8 @@ func (m *Mesh) poll(ctx context.Context) {
 			delete(m.peers, id)
 			changed = true
 		case p.machine.State != server.StateOffline:
-			p.machine.State, changed = server.StateOffline, true
+			markOffline(p)
+			changed = true
 		}
 	}
 	// A failed Tailscale status says nothing about which peers still exist.
@@ -406,7 +411,7 @@ func (m *Mesh) stream(ctx context.Context, id, base string, remote, withMetrics 
 	p.stop = nil
 	if p.machine.State == server.StateOnline {
 		// The next poll probes the peer again and reconnects if it answers.
-		p.machine.State = server.StateOffline
+		markOffline(p)
 		m.dirty = true
 		m.cfg.Log("mesh: lost the event stream of %s (%s): %v", p.machine.Name, id, err)
 		m.emitMachines(true, false) // not a discovery result: grant consumers must not see it
@@ -601,6 +606,12 @@ func (m *Mesh) authMachinesLocked() []server.Machine {
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
 	return list
+}
+
+// markOffline records that a peer stopped answering, and when.
+func markOffline(p *peer) {
+	p.machine.State = server.StateOffline
+	p.machine.LastSeen = time.Now().UTC().Format(time.RFC3339)
 }
 
 // Machines lists the known peers, sorted by ID.

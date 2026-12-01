@@ -174,6 +174,12 @@ body {
   stroke-width: 3;
 }
 
+/* Host wires meet the header, level with the title. Centred, they landed on the
+   first port row of a short node, such as an offline computer. */
+.react-flow__handle.port-host {
+  top: 22px;
+}
+
 /* Ports other than host sit in labelled rows; their handles hang on the node's edge. */
 
 .react-flow__handle:not(.port-host) {
