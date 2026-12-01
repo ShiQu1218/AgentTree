@@ -344,6 +344,36 @@ func TestInstallUpdateAndUninstallStopBackend(t *testing.T) {
 	}
 }
 
+func TestUpdateKeepsAgentTerminalsAndUninstallStopsThem(t *testing.T) {
+	manifest := "name: test\nversion: %d\nnodes: [{type: test.agent, title: Agent, pty: {command: agent}}]\n"
+	url, _ := installRepo(t, fmt.Sprintf(manifest, 1))
+	ptys := NewPTYs(nil, nil, "self")
+	h := NewHost(resolve.NewRegistry(), t.TempDir(), map[string]Kind{"pty": ptys})
+	if _, err := h.install(context.Background(), url, "", false, true); err != nil {
+		t.Fatal(err)
+	}
+	key := filepath.Join(h.dir, "test") + "/test.agent"
+	first := ptys.runtimes[key]
+	if first == nil {
+		t.Fatal("pty runtime not created")
+	}
+	// A user's running agent session must survive a plugin update.
+	newer, _ := installRepo(t, fmt.Sprintf(manifest, 2))
+	if _, err := h.install(context.Background(), newer, "", true, true); err != nil {
+		t.Fatal(err)
+	}
+	second := ptys.runtimes[key]
+	if second == nil || second.ptyState != first.ptyState || first.closed {
+		t.Fatal("update closed the agent terminals")
+	}
+	if err := h.Uninstall("test"); err != nil {
+		t.Fatal(err)
+	}
+	if ptys.runtimes[key] != nil || !second.closed {
+		t.Fatal("uninstall kept the agent terminals")
+	}
+}
+
 func TestUninstallMissingPluginLeavesNoEntry(t *testing.T) {
 	h := NewHost(resolve.NewRegistry(), t.TempDir(), map[string]Kind{"backend": NewBackends(context.Background(), nil)})
 	if err := os.MkdirAll(h.dir, 0o700); err != nil {
