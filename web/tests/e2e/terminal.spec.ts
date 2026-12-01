@@ -69,6 +69,47 @@ test("terminal sends keys and resize, reconnects with fresh replay, and shows ex
   expect(sockets).toHaveLength(initialSockets + 1);
 });
 
+test("IME input after moving the cursor left sends the composed text", async ({ page }) => {
+  const received: Buffer[] = [];
+  await page.routeWebSocket("**/api/v1/m/nB/sessions/abc/ws", (ws) => {
+    ws.onMessage((message) => { if (Buffer.isBuffer(message)) received.push(message); });
+  });
+  await open(page);
+  const terminal = page.getByTestId("node-terminal");
+  await terminal.getByRole("textbox", { name: "Terminal", exact: true }).focus();
+  await page.keyboard.type("hello");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Input.imeSetComposition", { text: "中文", selectionStart: 2, selectionEnd: 2 });
+  await cdp.send("Input.insertText", { text: "中文" });
+  await expect.poll(() => Buffer.concat(received).toString()).toContain("hello\x1b[D\x1b[D中文");
+});
+
+test("mouse clicks map to the cell under the pointer when the canvas is zoomed", async ({ page }) => {
+  const received: (string | Buffer)[] = [];
+  await page.routeWebSocket("**/api/v1/m/nB/sessions/abc/ws", (ws) => {
+    ws.onMessage((message) => received.push(message));
+    ws.send(Buffer.from("READY\x1b[?1000h\x1b[?1006h"));
+  });
+  await open(page);
+  const terminal = page.getByTestId("node-terminal");
+  await expect(terminal.locator(".xterm-accessibility-tree")).toContainText("READY");
+  await page.getByRole("button", { name: "Zoom Out" }).click();
+  await page.getByRole("button", { name: "Zoom Out" }).click();
+  await page.waitForTimeout(500);
+  const resizes = () => received.filter((v): v is string => typeof v === "string").map((v) => JSON.parse(v)).filter((m) => m.type === "resize");
+  await expect.poll(() => resizes().length).toBeGreaterThan(0);
+  const { cols, rows } = resizes().at(-1);
+  const box = (await terminal.locator(".xterm-screen").boundingBox())!;
+  const mouseStart = received.length;
+  await page.mouse.click(box.x + box.width * 0.75, box.y + box.height * 0.75);
+  await expect.poll(() => Buffer.concat(received.slice(mouseStart).filter(Buffer.isBuffer)).toString()).toMatch(/\x1b\[<0;\d+;\d+M/);
+  const [, col, row] = Buffer.concat(received.slice(mouseStart).filter(Buffer.isBuffer)).toString().match(/\x1b\[<0;(\d+);(\d+)M/)!.map(Number);
+  expect(Math.abs(col - Math.ceil(cols * 0.75))).toBeLessThanOrEqual(1);
+  expect(Math.abs(row - Math.ceil(rows * 0.75))).toBeLessThanOrEqual(1);
+});
+
 test("an unwired or unstarted terminal shows its state without connecting", async ({ page }) => {
   let connected = false;
   await page.routeWebSocket("**/sessions/**/ws", () => { connected = true; });
