@@ -278,6 +278,8 @@ func (m *Manager) UpdateSettings(patch SettingsPatch) error {
 			m.revokeControllerLocked(true)
 		} else if !next.AllowClipboard {
 			m.disableClipboardLocked()
+		} else if m.controller != nil && m.controller.lease != nil {
+			m.controller.lease.clipboardAllowed.Store(m.clipboardAllowedLocked())
 		}
 		m.broadcastHelloLocked()
 	}
@@ -487,13 +489,11 @@ func (m *Manager) run(ctx context.Context, previous <-chan struct{}, done chan s
 			return
 		case frame, ok := <-frames:
 			if !ok {
+				// A capture that ends on its own must not cut off video or remote control.
 				m.mu.Lock()
 				if f.done == done {
-					if display == 0 {
-						m.stop()
-					} else {
-						// A secondary monitor that disappeared must not take the primary stream down.
-						stopFeed(f)
+					stopFeed(f)
+					if display != 0 {
 						// Tell clients the monitor list changed so they fall back instead of reconnecting to it forever.
 						m.broadcastHelloLocked()
 					}

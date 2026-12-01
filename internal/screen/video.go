@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -135,19 +136,31 @@ func (m *Manager) startVideo(ctx context.Context, o VideoOptions, display int, l
 	// Classify a bounded stderr buffer; never expose raw local paths or device details.
 	stderr := &videoStderr{}
 	cmd.Stderr = stderr
-	pipe, err := cmd.StdoutPipe()
+	pipe, done, err := startPiped(cmd)
 	if err != nil {
 		finish()
 		return nil, err
 	}
-	if err = cmd.Start(); err != nil {
-		pipe.Close()
-		finish()
-		return nil, err
-	}
-	done := make(chan struct{})
-	go func() { _ = cmd.Wait(); close(done) }()
 	closeSession := func() { cancel(); pipe.Close(); <-done; finish() }
 	var closeOnce sync.Once
 	return &VideoSession{ReadCloser: pipe, Width: w, Height: h, SourceWidth: sw, SourceHeight: sh, FPS: o.FPS, close: func() { closeOnce.Do(closeSession) }, failure: func() string { return videoFailure(stderr.String()) }}, nil
+}
+
+// startPiped starts cmd with stdout on an os.Pipe owned by the caller. Unlike
+// StdoutPipe, cmd.Wait never closes it, so reads cannot race the process exit.
+func startPiped(cmd *exec.Cmd) (io.ReadCloser, <-chan struct{}, error) {
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		return nil, nil, err
+	}
+	cmd.Stdout = pw
+	err = cmd.Start()
+	pw.Close() // the child holds its own copy
+	if err != nil {
+		pr.Close()
+		return nil, nil, err
+	}
+	done := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(done) }()
+	return pr, done, nil
 }

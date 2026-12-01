@@ -2,11 +2,13 @@ package plugin
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -269,5 +271,89 @@ func TestInstallCancellationBoundsTransportPipeWait(t *testing.T) {
 	entries, err := os.ReadDir(h.dir)
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("canceled install left folders: %v %v", entries, err)
+	}
+}
+
+func TestUpdateAndUninstallStopRunningBackend(t *testing.T) {
+	exe := filepath.Join(t.TempDir(), "echo-backend")
+	if runtime.GOOS == "windows" {
+		exe += ".exe"
+	}
+	build := exec.Command("go", "build", "-o", exe, "./testdata/echo-backend")
+	proc.HideWindow(build)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	f := newBackendFixture(t, []string{exe})
+	pid := func() int {
+		var out struct{ PID int }
+		_ = json.Unmarshal(f.state(f.nodes[0].ID).Outputs["echo"].Value, &out)
+		return out.PID
+	}
+	firstPID := pid()
+	old := f.k.plugins[f.dir]
+	commandJSON, _ := json.Marshal([]string{exe})
+	url, _ := installRepo(t, fmt.Sprintf("name: echo\nversion: 2\nbackend:\n  command: %s\nnodes:\n  - type: echo.node\n    title: Echo\n    outputs: [{name: echo, type: status}]\n  - type: echo.other\n    title: Other\n    outputs: [{name: echo, type: status}]\n", commandJSON))
+	// The running backend has the plugin folder as its working directory.
+	if _, err := f.host.install(context.Background(), url, "", true, true); err != nil {
+		t.Fatalf("update with a running backend: %v", err)
+	}
+	if old.ctx.Err() == nil {
+		t.Fatal("update left the previous backend running")
+	}
+	waitFor(t, "restarted backend", func() bool { return pid() != 0 && pid() != firstPID })
+	running := f.k.plugins[f.dir]
+	if err := f.host.Uninstall("echo"); err != nil {
+		t.Fatalf("uninstall with a running backend: %v", err)
+	}
+	if running.ctx.Err() == nil || f.k.plugins[f.dir] != nil {
+		t.Fatal("uninstall left the backend running")
+	}
+	if _, err := os.Stat(f.dir); !os.IsNotExist(err) {
+		t.Fatalf("plugin folder remains: %v", err)
+	}
+}
+
+func TestInstallUpdateAndUninstallStopBackend(t *testing.T) {
+	manifest := "name: test\nversion: %d\nbackend:\n  command: [\"node\", \"index.js\"]\nnodes: [{type: test.node, title: Test}]\n"
+	url, _ := installRepo(t, fmt.Sprintf(manifest, 1))
+	backends := NewBackends(context.Background(), nil)
+	h := NewHost(resolve.NewRegistry(), t.TempDir(), map[string]Kind{"backend": backends})
+	if _, err := h.install(context.Background(), url, "", false, true); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(h.dir, "test")
+	first := backends.plugins[dir]
+	if first == nil {
+		t.Fatal("backend not created")
+	}
+	// The same command must still restart, or the old code keeps running from the replaced folder.
+	newer, _ := installRepo(t, fmt.Sprintf(manifest, 2))
+	if _, err := h.install(context.Background(), newer, "", true, true); err != nil {
+		t.Fatal(err)
+	}
+	second := backends.plugins[dir]
+	if second == nil || second == first || first.ctx.Err() == nil {
+		t.Fatal("update kept the old backend running")
+	}
+	if err := h.Uninstall("test"); err != nil {
+		t.Fatal(err)
+	}
+	if backends.plugins[dir] != nil || second.ctx.Err() == nil {
+		t.Fatal("uninstall kept the backend running")
+	}
+}
+
+func TestUninstallMissingPluginLeavesNoEntry(t *testing.T) {
+	h := NewHost(resolve.NewRegistry(), t.TempDir(), map[string]Kind{"backend": NewBackends(context.Background(), nil)})
+	if err := os.MkdirAll(h.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// A second click on Uninstall must not bring the plugin back as a broken entry.
+	if err := h.Uninstall("gone"); err == nil {
+		t.Fatal("uninstalling a missing plugin succeeded")
+	}
+	if got := h.Plugins(); len(got) != 0 {
+		t.Fatalf("phantom plugin listed: %+v", got)
 	}
 }

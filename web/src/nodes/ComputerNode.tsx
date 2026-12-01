@@ -16,9 +16,13 @@ function AccessSetting({ data }: { data: NodeData }) {
   const [browsing, setBrowsing] = useState(false);
   const [error, setError] = useState(false);
   const saveSeq = useRef(0);
+  // What the daemon last confirmed, shown again when a change is refused.
+  const confirmed = useRef<AccessSettings>(undefined);
+  // Save replies can arrive out of order; only a newer save may replace what is confirmed.
+  const confirmedSeq = useRef(0);
   useEffect(() => {
     let active = true;
-    void accessSettings(data.machine.id).then((s) => { if (active) { setSettings(s); setFolders(s.folders.join("\n")); } }).catch(() => {});
+    void accessSettings(data.machine.id).then((s) => { if (active) { if (!confirmedSeq.current) confirmed.current = s; setSettings(s); setFolders(s.folders.join("\n")); } }).catch(() => {});
     return () => { active = false; };
   }, [data.machine.id]);
   if (!settings) return null;
@@ -29,11 +33,16 @@ function AccessSetting({ data }: { data: NodeData }) {
     setError(false);
     void accessSettings(data.machine.id, next)
       .then((saved) => {
+        if (seq > confirmedSeq.current) { confirmedSeq.current = seq; confirmed.current = saved; }
         if (seq !== saveSeq.current) return;
         setSettings(saved);
         if (syncFolders) setFolders(saved.folders.join("\n"));
       })
-      .catch(() => { if (seq === saveSeq.current) setError(true); })
+      .catch(() => {
+        if (seq !== saveSeq.current) return;
+        setError(true);
+        if (confirmed.current) setSettings(confirmed.current);
+      })
       .finally(() => { if (lock) setBusy(false); });
   };
   return <div className="screen-setting nodrag" onKeyDown={(e) => e.stopPropagation()}>

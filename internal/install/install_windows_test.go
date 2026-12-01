@@ -2,7 +2,11 @@ package install
 
 import (
 	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/windows/registry"
 )
@@ -58,5 +62,84 @@ func TestAddAndRemovePathEntry(t *testing.T) {
 	_, changed = removePathEntry(`C:\Windows\System32`, dir)
 	if changed {
 		t.Fatal("removing absent entry reported changed")
+	}
+}
+
+func TestHelperSleepingProgram(t *testing.T) {
+	if os.Getenv("AGENTTREE_INSTALL_SLEEP") != "1" {
+		return
+	}
+	time.Sleep(time.Minute)
+}
+
+// startCopy runs a copy of this test binary from path, so Windows locks it like a running program.
+func startCopy(t *testing.T, path string) {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0700); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(path, "-test.run=^TestHelperSleepingProgram$")
+	cmd.Env = append(os.Environ(), "AGENTTREE_INSTALL_SLEEP=1")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+}
+
+func TestReplaceRenamesRunningProgramAside(t *testing.T) {
+	dir := t.TempDir()
+	dst := filepath.Join(dir, "agenttree.exe")
+	startCopy(t, dst)
+	tmp := filepath.Join(dir, "new.tmp")
+	if err := os.WriteFile(tmp, []byte("new"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := replace(tmp, dst); err != nil {
+		t.Fatalf("replace a running program: %v", err)
+	}
+	if raw, err := os.ReadFile(dst); err != nil || string(raw) != "new" {
+		t.Fatalf("dst = %q, %v", raw, err)
+	}
+	if _, err := os.Stat(dst + ".old"); err != nil {
+		t.Fatalf("running program was not kept aside: %v", err)
+	}
+}
+
+func TestRemoveBinaryMovesRunningSelfOutOfInstallFolder(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "AgentTree")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	installed := filepath.Join(dir, "agenttree.exe")
+	before, _ := filepath.Glob(filepath.Join(os.TempDir(), "agenttree-uninstalled-*.exe"))
+	// Registered before startCopy, so it runs after the copy is killed and can be deleted.
+	t.Cleanup(func() {
+		after, _ := filepath.Glob(filepath.Join(os.TempDir(), "agenttree-uninstalled-*.exe"))
+		for _, path := range after {
+			if !slices.Contains(before, path) {
+				_ = os.Remove(path)
+			}
+		}
+	})
+	startCopy(t, installed)
+	selfExecutable = func() (string, error) { return installed, nil }
+	defer func() { selfExecutable = os.Executable }()
+	if err := removeBinary(installed); err != nil {
+		t.Fatalf("remove the running program: %v", err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("install folder remains: %v", err)
+	}
+	after, _ := filepath.Glob(filepath.Join(os.TempDir(), "agenttree-uninstalled-*.exe"))
+	if len(after) != len(before)+1 {
+		t.Fatalf("moved program not found: %v", after)
 	}
 }

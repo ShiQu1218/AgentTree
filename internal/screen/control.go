@@ -768,21 +768,27 @@ func (s *ControlSession) handleInput(in Input) error {
 }
 
 func (s *ControlSession) handleClipboardEnable(enabled bool) {
-	lease, ok, clipboardAllowed := s.activeLease()
-	if !ok || lease.isRevoked() {
+	// Check and update under m.mu so a concurrent settings change cannot re-enable a revoked clipboard.
+	s.m.mu.Lock()
+	if s.m.controller != s || s.lease == nil || !s.m.controlAllowedLocked() || s.lease.isRevoked() {
+		s.m.mu.Unlock()
 		s.sendError("not_controller", "Acquire control before configuring clipboard.")
 		return
 	}
+	lease := s.lease
 	if !enabled {
 		lease.setClipboardEnabled(false)
+		s.m.mu.Unlock()
 		return
 	}
-	if !clipboardAllowed {
+	if !s.m.clipboardAllowedLocked() {
+		s.m.mu.Unlock()
 		s.sendError("clipboard_disabled", "Clipboard sharing is disabled on this computer.")
 		return
 	}
 	lease.clipboardAllowed.Store(true)
 	lease.setClipboardEnabled(true)
+	s.m.mu.Unlock()
 	_ = lease.enqueue(controlAction{kind: actionClipboardBaseline})
 }
 

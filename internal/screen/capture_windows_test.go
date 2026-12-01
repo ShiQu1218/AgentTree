@@ -325,3 +325,31 @@ func TestCaptureSessionWithoutCursorLeavesPixelsUntouched(t *testing.T) {
 		t.Fatalf("cursor-less capture touched the cursor: drawn=%v deleted=%v", api.drawnCursor, api.deletedObjects)
 	}
 }
+
+func TestCaptureLoopRetriesTransientErrors(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	calls := 0
+	capture := func() (Frame, error) {
+		calls++
+		if calls <= 3 {
+			return Frame{}, errors.New("desktop locked")
+		}
+		return Frame{JPEG: []byte("ok"), Width: 1, Height: 1}, nil
+	}
+	frames := make(chan Frame)
+	done := make(chan struct{})
+	go func() { defer close(done); captureLoop(ctx, frames, capture, time.Millisecond, time.Millisecond) }()
+	select {
+	case f := <-frames:
+		if string(f.JPEG) != "ok" {
+			t.Fatalf("frame = %q", f.JPEG)
+		}
+	case <-done:
+		t.Fatal("capture loop ended on a transient error")
+	case <-time.After(2 * time.Second):
+		t.Fatal("no frame after transient errors")
+	}
+	cancel()
+	<-done
+}
