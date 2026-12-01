@@ -128,6 +128,31 @@ test("a refused access change shows the setting still in force", async ({ page }
   await expect(local.getByRole("checkbox", { name: "Allow remote plugin install", exact: true })).not.toBeChecked();
 });
 
+test("a late reply to an older access change does not become the setting in force", async ({ page }) => {
+  await page.route("**/api/v1/m/*/access/settings", (route) => route.fulfill({ json: { allowAccess: "on", folders: [], allowRemotePluginInstall: false } }));
+  let puts = 0;
+  let firstDone = false;
+  await page.route("**/api/v1/local/access/settings", async (route) => {
+    const n = ++puts;
+    const body = route.request().postDataJSON();
+    if (n === 1) {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      await route.fulfill({ json: body });
+      firstDone = true;
+    } else if (n === 2) await route.fulfill({ json: body });
+    else await route.fulfill({ status: 403, json: { error: { message: "local only" } } });
+  });
+  await open(page, twoMachines);
+  const local = page.locator('[data-id="nA/computer"]');
+  await local.locator("select").selectOption("off");
+  await local.locator("select").selectOption("folders");
+  await expect.poll(() => firstDone).toBe(true);
+  await local.getByRole("checkbox", { name: "Allow remote plugin install", exact: true }).click();
+  await expect(local.getByRole("alert")).toBeVisible();
+  // The newer save confirmed "folders"; the older reply arriving last must not win.
+  await expect(local.locator("select")).toHaveValue("folders");
+});
+
 test("plugin installation requires confirmation showing URL and commit", async ({ page }) => {
   const commit = "a".repeat(40);
   const seen = writes(page);
