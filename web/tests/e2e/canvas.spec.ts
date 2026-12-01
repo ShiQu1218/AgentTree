@@ -9,6 +9,7 @@ interface Machine {
   self: boolean;
   version: string;
   protocol: number;
+  lastSeen?: string;
 }
 
 function machine(id: string, over: Partial<Machine> = {}): Machine {
