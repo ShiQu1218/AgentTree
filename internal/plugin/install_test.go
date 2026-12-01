@@ -198,6 +198,9 @@ func TestInstallValidation(t *testing.T) {
 		}
 	}
 	t.Setenv("PATH", "")
+	savedPath := proc.SavedPath
+	proc.SavedPath = func() []string { return nil }
+	t.Cleanup(func() { proc.SavedPath = savedPath })
 	if _, err := h.Install(context.Background(), "https://example.com/x", ""); err == nil || !strings.Contains(err.Error(), "Install git to add plugins:") {
 		t.Fatalf("missing git: %v", err)
 	}
