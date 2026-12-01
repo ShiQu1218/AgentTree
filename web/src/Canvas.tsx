@@ -99,6 +99,17 @@ function collectLLMRefs(state: State, preferredMachine: string): Ref[] {
   return [];
 }
 
+/** A plain instruction for a known cause; otherwise Tailscale's own words. */
+function tailnetMessage(tailnet: { reason: string; cause?: string }): string {
+  const byCause: Record<string, string> = {
+    "not-installed": text.tailscaleNotInstalled,
+    stopped: text.tailscaleStopped,
+    "signed-out": text.tailscaleSignedOut,
+    starting: text.tailscaleStarting,
+  };
+  return (tailnet.cause && byCause[tailnet.cause]) || `${text.tailnetDown} ${tailnet.reason}`;
+}
+
 function sameRef(a: Ref, b: Ref): boolean {
   return a.machine === b.machine && a.node === b.node && a.port === b.port;
 }
@@ -650,7 +661,7 @@ function Graph() {
 
       {nodes.length === 0 ? <p className="empty">{text.connecting}</p> : <p className="canvas-hint">{text.canvasHint}</p>}
       {connected && <AddComputer state={state} />}
-      {connected && state.tailnet?.available === false && <p className="bar" role="status" data-testid="tailnet-bar">{text.tailnetDown} {state.tailnet.reason}</p>}
+      {connected && state.tailnet?.available === false && <p className="bar" role="status" data-testid="tailnet-bar">{tailnetMessage(state.tailnet)}</p>}
       {!connected && (
         <p className="bar" role="status">
           {expired ? text.tokenExpired : text.reconnecting}

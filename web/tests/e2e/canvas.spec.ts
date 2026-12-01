@@ -1156,6 +1156,9 @@ test("Tailscale availability has a recoverable banner", async ({ page }) => {
  await expect(page.getByTestId("tailnet-bar")).toContainText("signed out");
  await emit(page, {type: "tailnet", machine: "nA", data: {available: true, reason: ""}});
  await expect(page.getByTestId("tailnet-bar")).toHaveCount(0);
+ // A known cause gets a plain instruction instead of Tailscale's own words.
+ await emit(page, {type: "tailnet", machine: "nA", data: {available: false, reason: "tailscale unavailable: backend state \"Stopped\"", cause: "stopped"}});
+ await expect(page.getByTestId("tailnet-bar")).toHaveText("Tailscale is turned off, so your other computers are not shown. Open Tailscale and connect.");
 });
 
 

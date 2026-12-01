@@ -44,6 +44,8 @@ type Info struct {
 type TailnetStatus struct {
 	Available bool   `json:"available"`
 	Reason    string `json:"reason"`
+	// Cause is one of the tailnet.Cause values, for a message the canvas can translate.
+	Cause string `json:"cause,omitempty"`
 }
 
 type Options struct {
