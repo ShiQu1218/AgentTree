@@ -183,12 +183,20 @@ func (m *Manager) pollCursor(p *cursorPoller, b cursorBackend) {
 	if smp.Visible && smp.Handle != 0 {
 		id = p.shapeID(b, smp.Handle)
 	}
+	// Enumerate monitors outside m.mu: this runs 60 times a second and every
+	// control, frame and session call waits on that lock.
+	m.mu.Lock()
+	list := m.listDisplays
+	m.mu.Unlock()
+	var displays []Display
+	if list != nil {
+		displays = list()
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.cursor != p {
 		return // a newer polling run replaced this one
 	}
-	displays := m.displaysLocked()
 	if size := m.sizes[0]; len(displays) == 0 && size.width > 0 && size.height > 0 {
 		displays = []Display{{Width: size.width, Height: size.height, Primary: true}}
 	}
