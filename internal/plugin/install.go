@@ -54,7 +54,7 @@ func (h *Host) install(ctx context.Context, rawURL, commit string, replace, allo
 	if err := validateSource(rawURL, commit, allowFile); err != nil {
 		return Info{}, err
 	}
-	git, err := exec.LookPath("git")
+	git, err := proc.LookPath("git")
 	if err != nil {
 		return Info{}, fmt.Errorf("Install git to add plugins: https://git-scm.com/downloads")
 	}
