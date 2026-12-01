@@ -77,6 +77,8 @@ type Manager struct {
 	consumers      map[string]consumerEntry
 	// LocalMCP is wired by the daemon and still passes through its loopback auth middleware.
 	LocalMCP http.Handler
+	// ProviderKey, set by the daemon from LoadKey, makes provider IDs survive restarts.
+	ProviderKey []byte
 }
 
 func New(self string, st *store.Store, loopback string, forward func(string) (http.Handler, bool)) *Manager {
@@ -175,7 +177,7 @@ func (m *Manager) Publish(node string, outputs map[string]resolve.Output) map[st
 				}
 			}
 			if id == "" {
-				id = newID()
+				id = m.providerID(node, target)
 				ctx, cancel := context.WithCancel(context.Background())
 				m.providers[id] = provider{node, target, ctx, cancel}
 			}
