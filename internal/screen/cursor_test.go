@@ -26,7 +26,7 @@ func newFakeCursorBackend() *fakeCursorBackend {
 	return &fakeCursorBackend{
 		shapes:    map[uintptr]CursorShape{1: {PNG: []byte("arrow"), HotX: 1, HotY: 2, Width: 16, Height: 16}, 2: {PNG: []byte("beam"), HotX: 4, HotY: 8, Width: 8, Height: 16}},
 		converted: map[uintptr]int{},
-		smp:       CursorSample{Handle: 1, X: 0.5, Y: 0.25, Visible: true},
+		smp:       CursorSample{Handle: 1, PX: 500, PY: 250, Visible: true},
 	}
 }
 
@@ -76,6 +76,7 @@ func newCursorManager(t *testing.T, b cursorBackend) (*Manager, *fakeClock) {
 	}
 	clock := newFakeClock()
 	m.setCursorBackend(b, clock.ticker)
+	m.SetDisplays(func() []Display { return []Display{{Index: 0, Width: 1000, Height: 1000, Primary: true}} }, nil)
 	return m, clock
 }
 
@@ -148,19 +149,19 @@ func TestCursorSendsShapeOnceThenOnlyChanges(t *testing.T) {
 		t.Fatalf("unchanged cursor produced %v", types(got))
 	}
 
-	b.set(CursorSample{Handle: 1, X: 0.6, Y: 0.25, Visible: true})
+	b.set(CursorSample{Handle: 1, PX: 600, PY: 250, Visible: true})
 	pollOnce(t, m, b)
 	if got := drainCursor(s); !equalStrings(types(got), []string{"cursor"}) || got[0].Cursor.X != 0.6 {
 		t.Fatalf("move produced %+v", got)
 	}
 
-	b.set(CursorSample{Handle: 2, X: 0.6, Y: 0.25, Visible: true})
+	b.set(CursorSample{Handle: 2, PX: 600, PY: 250, Visible: true})
 	pollOnce(t, m, b)
 	if got := drainCursor(s); !equalStrings(types(got), []string{"cursor-shape", "cursor"}) || got[0].Cursor.ID != 2 {
 		t.Fatalf("shape change produced %+v", got)
 	}
 
-	b.set(CursorSample{Handle: 1, X: 0.6, Y: 0.25, Visible: true})
+	b.set(CursorSample{Handle: 1, PX: 600, PY: 250, Visible: true})
 	pollOnce(t, m, b)
 	if got := drainCursor(s); !equalStrings(types(got), []string{"cursor"}) || got[0].Cursor.ID != 1 {
 		t.Fatalf("returning to a known shape resent it: %+v", got)
@@ -178,13 +179,13 @@ func TestCursorHiddenSendsOnceAndIgnoresPosition(t *testing.T) {
 	pollOnce(t, m, b)
 	drainCursor(s)
 
-	b.set(CursorSample{Handle: 1, X: 0.1, Y: 0.1, Visible: false})
+	b.set(CursorSample{Handle: 1, PX: 100, PY: 100, Visible: false})
 	pollOnce(t, m, b)
 	got := drainCursor(s)
 	if len(got) != 1 || got[0].Cursor.Visible {
 		t.Fatalf("hide produced %+v", got)
 	}
-	b.set(CursorSample{Handle: 1, X: 0.9, Y: 0.9, Visible: false})
+	b.set(CursorSample{Handle: 1, PX: 900, PY: 900, Visible: false})
 	pollOnce(t, m, b)
 	if got := drainCursor(s); len(got) != 0 {
 		t.Fatalf("hidden cursor movement produced %v", types(got))
@@ -208,7 +209,7 @@ func TestCursorBroadcastsToEverySessionAndNewSessionGetsCurrentShape(t *testing.
 	if got := drainCursor(first); len(got) != 0 {
 		t.Fatalf("early session was resent %v", types(got))
 	}
-	b.set(CursorSample{Handle: 1, X: 0.7, Y: 0.7, Visible: true})
+	b.set(CursorSample{Handle: 1, PX: 700, PY: 700, Visible: true})
 	pollOnce(t, m, b)
 	if len(drainCursor(first)) != 1 || len(drainCursor(second)) != 1 {
 		t.Fatal("move did not reach both sessions")
@@ -220,7 +221,7 @@ func TestCursorFailedShapeSendsIDZeroAndIsNotRetried(t *testing.T) {
 	m, _ := newCursorManager(t, b)
 	s, _ := m.OpenControl(context.Background())
 	defer s.Close()
-	b.set(CursorSample{Handle: 99, X: 0.2, Y: 0.2, Visible: true})
+	b.set(CursorSample{Handle: 99, PX: 200, PY: 200, Visible: true})
 	pollOnce(t, m, b)
 	pollOnce(t, m, b)
 	got := drainCursor(s)
@@ -413,5 +414,82 @@ func TestEncodeCursorShapeIsDecodablePNG(t *testing.T) {
 	dec, err := png.Decode(bytes.NewReader(shape.PNG))
 	if err != nil || dec.Bounds().Dx() != 3 || dec.Bounds().Dy() != 5 || shape.Width != 3 || shape.Height != 5 || shape.HotX != 1 {
 		t.Fatalf("shape %+v decoded %v err %v", shape, dec.Bounds(), err)
+	}
+}
+
+func TestCursorPositionIsRelativeToEachSessionsDisplay(t *testing.T) {
+	b := newFakeCursorBackend()
+	m, _ := newCursorManager(t, b)
+	m.SetDisplays(func() []Display {
+		return []Display{
+			{Index: 0, Name: "primary", X: 0, Y: 0, Width: 1000, Height: 1000, Primary: true},
+			{Index: 1, Name: "left", X: -800, Y: 0, Width: 800, Height: 600},
+		}
+	}, nil)
+	onPrimary, _ := m.OpenControl(context.Background())
+	defer onPrimary.Close()
+	onLeft, _ := m.OpenControl(context.Background())
+	defer onLeft.Close()
+	if err := onLeft.HandleJSON([]byte(`{"type":"display","index":1}`)); err != nil {
+		t.Fatal(err)
+	}
+
+	last := func(s *ControlSession) *CursorMessage {
+		t.Helper()
+		var cur *CursorMessage
+		for _, msg := range drainCursor(s) {
+			if msg.Type == "cursor" {
+				cur = msg.Cursor
+			}
+		}
+		return cur
+	}
+	check := func(name string, s *ControlSession, visible bool, x, y float64) {
+		t.Helper()
+		got := last(s)
+		if got == nil || got.Visible != visible || got.X != x || got.Y != y {
+			t.Fatalf("%s: cursor = %+v, want visible=%v at (%v,%v)", name, got, visible, x, y)
+		}
+	}
+
+	b.set(CursorSample{Handle: 1, PX: 500, PY: 250, Visible: true})
+	pollOnce(t, m, b)
+	check("primary session, cursor on primary", onPrimary, true, 0.5, 0.25)
+	check("left session, cursor on primary", onLeft, false, 0, 0)
+
+	// The cursor crosses to the negative-origin monitor: its session now sees it, the primary session does not.
+	b.set(CursorSample{Handle: 1, PX: -400, PY: 300, Visible: true})
+	pollOnce(t, m, b)
+	check("primary session, cursor on left", onPrimary, false, 0, 0)
+	check("left session, cursor on left", onLeft, true, 0.5, 0.5)
+
+	// Switching the session's display re-targets the very next update without any cursor movement.
+	if err := onPrimary.HandleJSON([]byte(`{"type":"display","index":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	pollOnce(t, m, b)
+	check("primary session after switching to left", onPrimary, true, 0.5, 0.5)
+
+	// A cursor outside every monitor is hidden for everyone.
+	b.set(CursorSample{Handle: 1, PX: 5000, PY: 5000, Visible: true})
+	pollOnce(t, m, b)
+	check("offscreen for first", onPrimary, false, 0, 0)
+	check("offscreen for second", onLeft, false, 0, 0)
+}
+
+func TestCursorOnDisplayEdges(t *testing.T) {
+	ds := []Display{{Index: 0, X: -100, Y: -50, Width: 100, Height: 50, Primary: true}}
+	if got := cursorOnDisplay(CursorSample{PX: -100, PY: -50, Visible: true}, 4, ds, 0); !got.Visible || got.X != 0 || got.Y != 0 || got.ID != 4 {
+		t.Fatalf("top-left = %+v", got)
+	}
+	// The right and bottom edges belong to the neighbouring monitor.
+	if got := cursorOnDisplay(CursorSample{PX: 0, PY: -10, Visible: true}, 4, ds, 0); got.Visible {
+		t.Fatalf("right edge = %+v", got)
+	}
+	if got := cursorOnDisplay(CursorSample{PX: -50, PY: -25, Visible: false}, 4, ds, 0); got != (cursorPos{}) {
+		t.Fatalf("hidden = %+v", got)
+	}
+	if got := cursorOnDisplay(CursorSample{PX: -50, PY: -25, Visible: true}, 4, ds, 3); got.Visible {
+		t.Fatalf("unknown display = %+v", got)
 	}
 }

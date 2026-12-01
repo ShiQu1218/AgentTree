@@ -11,7 +11,6 @@ import (
 
 // cursorAPI is the slice of Win32 the cursor backend needs; captureAPI satisfies it, and tests fake it.
 type cursorAPI interface {
-	getSystemMetrics(index int) int
 	getDC(hwnd uintptr) uintptr
 	releaseDC(hwnd, dc uintptr)
 	deleteObject(obj uintptr)
@@ -42,19 +41,13 @@ func (b winCursorBackend) sample() (CursorSample, bool) {
 	if !b.api.getCursorInfo(&ci) {
 		return CursorSample{}, false
 	}
-	w, h := b.api.getSystemMetrics(0), b.api.getSystemMetrics(1)
-	if w <= 0 || h <= 0 {
-		return CursorSample{}, false
-	}
 	return CursorSample{
 		Handle:  ci.HCursor,
-		X:       clamp01(float64(ci.ScreenPos.X) / float64(w)),
-		Y:       clamp01(float64(ci.ScreenPos.Y) / float64(h)),
+		PX:      int(ci.ScreenPos.X),
+		PY:      int(ci.ScreenPos.Y),
 		Visible: ci.Flags&cursorShowing != 0 && ci.HCursor != 0,
 	}, true
 }
-
-func clamp01(v float64) float64 { return min(1, max(0, v)) }
 
 func (b winCursorBackend) shape(handle uintptr) (CursorShape, error) {
 	var ii iconInfo

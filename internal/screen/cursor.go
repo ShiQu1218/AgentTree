@@ -28,12 +28,23 @@ type CursorShape struct {
 	Width, Height int
 }
 
-// CursorSample is one reading of the host cursor. Handle identifies the shape; X and Y are normalized 0..1 on the
-// primary monitor, the same space as pointer input.
+// CursorSample is one reading of the host cursor. Handle identifies the shape; PX and PY are virtual-desktop physical
+// pixels, which each session maps onto the monitor it selected.
 type CursorSample struct {
 	Handle  uintptr
-	X, Y    float64
+	PX, PY  int
 	Visible bool
+}
+
+// cursorOnDisplay is the position a session viewing display sees: normalized 0..1 on that monitor, the same space as
+// pointer input. A cursor that is hidden, or on another monitor, is reported as hidden.
+func cursorOnDisplay(smp CursorSample, id int, displays []Display, display int) cursorPos {
+	d, ok := displayByIndex(displays, display)
+	if !ok || !smp.Visible || d.Width <= 0 || d.Height <= 0 ||
+		smp.PX < d.X || smp.PX >= d.X+d.Width || smp.PY < d.Y || smp.PY >= d.Y+d.Height {
+		return cursorPos{} // position is meaningless while hidden; keep hidden samples equal for dedupe
+	}
+	return cursorPos{ID: id, X: float64(smp.PX-d.X) / float64(d.Width), Y: float64(smp.PY-d.Y) / float64(d.Height), Visible: true}
 }
 
 // cursorBackend isolates the native cursor APIs so polling and dedupe logic can run against fakes.
@@ -172,19 +183,19 @@ func (m *Manager) pollCursor(p *cursorPoller, b cursorBackend) {
 	if smp.Visible && smp.Handle != 0 {
 		id = p.shapeID(b, smp.Handle)
 	}
-	cur := cursorPos{ID: id, X: smp.X, Y: smp.Y, Visible: smp.Visible}
-	if !smp.Visible {
-		cur = cursorPos{} // position is meaningless while hidden; keep hidden samples equal for dedupe
-	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.cursor != p {
 		return // a newer polling run replaced this one
 	}
+	displays := m.displaysLocked()
+	if size := m.sizes[0]; len(displays) == 0 && size.width > 0 && size.height > 0 {
+		displays = []Display{{Width: size.width, Height: size.height, Primary: true}}
+	}
 	shape, hasShape := p.shapes[id]
 	for s := range m.sessions {
 		if s.wantsCursor {
-			s.pushCursor(cur, shape, hasShape)
+			s.pushCursor(cursorOnDisplay(smp, id, displays, s.display), shape, hasShape)
 		}
 	}
 }

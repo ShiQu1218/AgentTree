@@ -8,9 +8,10 @@ export type VideoProfile = {
 export function validVideoProfile(p: VideoProfile): boolean {
     return [p.width, p.height, p.fps].every(Number.isInteger) && p.width >= 128 && p.height >= 128 && p.width <= 7680 && p.height <= 7680 && p.width * p.height <= 3840 * 2160 && p.fps >= 1 && p.fps <= 60;
 }
-export function HardwareVideo({ machine, profile, generation, videoRef, original, onReady, onClosed }: {
+export function HardwareVideo({ machine, profile, display, generation, videoRef, original, onReady, onClosed }: {
     machine: string;
     profile: VideoProfile;
+    display: number;
     generation: number;
     videoRef: RefObject<HTMLVideoElement | null>;
     original: boolean;
@@ -94,6 +95,8 @@ export function HardwareVideo({ machine, profile, generation, videoRef, original
             endpoint.protocol = location.protocol === "https:" ? "wss:" : "ws:";
             for (const [key, value] of Object.entries(profile))
                 endpoint.searchParams.set(key, String(value));
+            if (display)
+                endpoint.searchParams.set("display", String(display));
             socket = new WebSocket(endpoint);
             socket.binaryType = "arraybuffer";
             socket.onmessage = (event: MessageEvent<unknown>) => {
@@ -146,6 +149,6 @@ export function HardwareVideo({ machine, profile, generation, videoRef, original
             socket.onerror = () => fail(text.screenVideoFailed);
         }, 250);
         return () => { stopped = true; clearTimeout(timer); socket?.close(); video.cancelVideoFrameCallback(callbackId); video.removeEventListener("error", onVideoError); video.pause(); video.removeAttribute("src"); video.load(); URL.revokeObjectURL(url); queue.length = 0; };
-    }, [machine, profile.width, profile.height, profile.fps, generation, videoRef]);
+    }, [machine, profile.width, profile.height, profile.fps, display, generation, videoRef]);
     return <><video ref={videoRef} autoPlay muted playsInline aria-label={text.screenView} style={original && size ? { width: size.width, height: size.height } : undefined}/><span className="screen-video-stats" role="status">{stats || text.screenVideoStarting}</span></>;
 }

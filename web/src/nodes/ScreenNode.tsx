@@ -24,6 +24,7 @@ import {
   cursorCss,
   HEARTBEAT_INTERVAL_MS,
   isAllowedKeyCode,
+  loadDisplayChoice,
   isPointerButton,
   mapPointerToFrame,
   normalizeWheelDelta,
@@ -31,10 +32,13 @@ import {
   PROTOCOL_VERSION,
   RemoteInputSession,
   SPECIAL_KEY_CHORDS,
+  resolveDisplay,
+  saveDisplayChoice,
   validateClipboardText,
   validateTextInput,
   type ControlClientMessage,
   type ControlState,
+  type DisplayInfo,
   type FrameSize,
   type ScaleMode,
 } from "../screen";
@@ -75,6 +79,8 @@ function ScreenSession({ data }: { data: NodeData }) {
   const directAvailable=typeof VideoDecoder!=="undefined"&&window.isSecureContext;
   const [lowLatency,setLowLatency]=useState(directAvailable);
   const [frameSize, setFrameSize] = useState<FrameSize | null>(null);
+  const [displays, setDisplays] = useState<DisplayInfo[]>([]);
+  const [display, setDisplay] = useState(() => (machine ? loadDisplayChoice(machine) : 0));
   const [scaleMode, setScaleMode] = useState<ScaleMode>("fit");
   const [isFullscreen, setIsFullscreen] = useState(false);
 
@@ -249,6 +255,10 @@ function ScreenSession({ data }: { data: NodeData }) {
   };
 
   useEffect(() => {
+    if (machine) setDisplay(loadDisplayChoice(machine));
+  }, [machine]);
+
+  useEffect(() => {
     const onFullscreenChange = () => {
       setIsFullscreen(Boolean(faceRef.current && document.fullscreenElement === faceRef.current));
     };
@@ -318,6 +328,7 @@ function ScreenSession({ data }: { data: NodeData }) {
       protocolErrorRef.current = undefined;
       setProtocolError(undefined);
       setStatusError(undefined);
+      setDisplays([]);
       resetControlToReadOnly("readonly");
       return;
     }
@@ -379,6 +390,7 @@ function ScreenSession({ data }: { data: NodeData }) {
 
       const endpoint = new URL(`/api/v1/m/${encodeURIComponent(machine)}/screen/stream/ws`, location.href);
       endpoint.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+      if (display) endpoint.searchParams.set("display", String(display));
       streamSocket = new WebSocket(endpoint);
       streamSocket.binaryType = "blob";
       streamSocket.onmessage = (event: MessageEvent<unknown>) => {
@@ -438,6 +450,14 @@ function ScreenSession({ data }: { data: NodeData }) {
             }
             const allowCtrl = Boolean(msg.controlAllowed && !protocolErrorRef.current);
             const allowClip = Boolean(msg.clipboardAllowed && allowCtrl);
+            setDisplays(msg.displays);
+            const wanted = resolveDisplay(msg.displays, display);
+            if (wanted !== display) {
+              // The remembered monitor is gone (or the host lists none): fall back to the primary one.
+              setDisplay(wanted);
+              return;
+            }
+            if (wanted !== 0) sendControl({ type: "display", index: wanted });
             controlAllowedRef.current = allowCtrl;
             clipboardAllowedRef.current = allowClip;
             setControlAllowed(allowCtrl);
@@ -576,7 +596,7 @@ function ScreenSession({ data }: { data: NodeData }) {
       setFrameSize(null);
       setImage(undefined);
     };
-  }, [machine, isRemoteDesktop, hardware,lowLatency]);
+  }, [machine, isRemoteDesktop, hardware,lowLatency, display]);
 
   const getPointerCoords = (clientX: number, clientY: number, clamp: boolean) => {
     const imgEl = hardware ? (lowLatency?canvasRef.current:videoRef.current) : imageRef.current;
@@ -948,6 +968,14 @@ function ScreenSession({ data }: { data: NodeData }) {
     focusInteractiveSurface();
   };
 
+  const selectDisplay = (index: number) => {
+    if (!machine || index === display) return;
+    sendHeldRelease();
+    saveDisplayChoice(machine, index);
+    setStatusError(undefined);
+    setDisplay(index);
+  };
+
   const toggleFullscreen = () => {
     sendHeldRelease();
     const el = faceRef.current;
@@ -998,6 +1026,18 @@ function ScreenSession({ data }: { data: NodeData }) {
           <span className={`screen-badge ${controlState}`} role="status">
             {statusBadgeText}
           </span>
+          {isRemoteDesktop && displays.length > 1 && (
+            <label>
+              {text.screenDisplay}
+              <select value={display} onChange={(e) => selectDisplay(Number(e.target.value))}>
+                {displays.map((d) => (
+                  <option key={d.index} value={d.index}>
+                    {`${d.index + 1}: ${d.width}×${d.height}${d.primary ? ` (${text.screenDisplayPrimary})` : ""}`}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <button
             type="button"
             aria-pressed={controlState === "granted" || controlState === "acquiring"}
@@ -1164,7 +1204,7 @@ function ScreenSession({ data }: { data: NodeData }) {
             tabIndex={0}
           />
         )}
-        {machine && hardware && lowLatency ? <DirectVideo machine={machine} profile={videoProfile} generation={videoGeneration} canvasRef={canvasRef} original={scaleMode==="original"} onReady={(width,height)=>{frameRef.current={width,height};setFrameSize({width,height});setImage("hardware-video");setStatusError(undefined);}} onClosed={(message)=>{releaseControl();frameRef.current=null;setFrameSize(null);setImage(undefined);setStatusError(message);}}/> : machine && hardware ? <HardwareVideo machine={machine} profile={videoProfile} generation={videoGeneration} videoRef={videoRef} original={scaleMode==="original"} onReady={(width,height)=>{frameRef.current={width,height};setFrameSize({width,height});setImage("hardware-video");setStatusError(undefined);}} onClosed={(message)=>{releaseControl();frameRef.current=null;setFrameSize(null);setImage(undefined);setStatusError(message);}}/> : machine && image ? (
+        {machine && hardware && lowLatency ? <DirectVideo machine={machine} profile={videoProfile} display={display} generation={videoGeneration} canvasRef={canvasRef} original={scaleMode==="original"} onReady={(width,height)=>{frameRef.current={width,height};setFrameSize({width,height});setImage("hardware-video");setStatusError(undefined);}} onClosed={(message)=>{releaseControl();frameRef.current=null;setFrameSize(null);setImage(undefined);setStatusError(message);}}/> : machine && hardware ? <HardwareVideo machine={machine} profile={videoProfile} display={display} generation={videoGeneration} videoRef={videoRef} original={scaleMode==="original"} onReady={(width,height)=>{frameRef.current={width,height};setFrameSize({width,height});setImage("hardware-video");setStatusError(undefined);}} onClosed={(message)=>{releaseControl();frameRef.current=null;setFrameSize(null);setImage(undefined);setStatusError(message);}}/> : machine && image ? (
           <img
             ref={imageRef}
             src={image}

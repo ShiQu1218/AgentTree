@@ -19,12 +19,6 @@ type fakeCursorAPI struct {
 	deleted         []uintptr
 }
 
-func (f *fakeCursorAPI) getSystemMetrics(i int) int {
-	if i == 0 {
-		return f.w
-	}
-	return f.h
-}
 func (f *fakeCursorAPI) getDC(uintptr) uintptr  { return 1 }
 func (f *fakeCursorAPI) releaseDC(_, _ uintptr) {}
 func (f *fakeCursorAPI) deleteObject(o uintptr) { f.deleted = append(f.deleted, o) }
@@ -50,21 +44,21 @@ func (f *fakeCursorAPI) getDIBits(_, bmp uintptr, _, lines int, pixels *byte, in
 	return lines
 }
 
-func TestWinCursorSampleNormalizesAndReportsVisibility(t *testing.T) {
+func TestWinCursorSampleReportsVirtualDesktopPixelsAndVisibility(t *testing.T) {
 	api := &fakeCursorAPI{w: 1000, h: 500, ci: cursorInfo{Flags: cursorShowing, HCursor: 7, ScreenPos: point{X: 250, Y: 125}}}
 	b := winCursorBackend{api: api}
 	s, ok := b.sample()
-	if !ok || s.Handle != 7 || s.X != 0.25 || s.Y != 0.25 || !s.Visible {
+	if !ok || s.Handle != 7 || s.PX != 250 || s.PY != 125 || !s.Visible {
 		t.Fatalf("sample = %+v ok=%v", s, ok)
 	}
 	api.ci.Flags = 0
 	if s, _ := b.sample(); s.Visible {
 		t.Fatal("hidden cursor reported visible")
 	}
-	api.ci.ScreenPos = point{X: -50, Y: 9999}
+	api.ci.ScreenPos = point{X: -1700, Y: -20}
 	api.ci.Flags = cursorShowing
-	if s, _ := b.sample(); s.X != 0 || s.Y != 1 {
-		t.Fatalf("off-screen position not clamped: %+v", s)
+	if s, _ := b.sample(); s.PX != -1700 || s.PY != -20 {
+		t.Fatalf("negative-origin position not preserved: %+v", s)
 	}
 }
 

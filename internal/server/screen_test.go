@@ -415,3 +415,28 @@ func TestScreenControlWebSocketEndToEndWithFakeDesktop(t *testing.T) {
 		t.Fatal("desktop was not released after binary message disconnect")
 	}
 }
+
+func TestScreenStreamAndVideoRejectUnknownDisplay(t *testing.T) {
+	m := screenManager(t)
+	m.SetDisplays(func() []screen.Display { return []screen.Display{{Index: 0, Width: 1920, Height: 1080, Primary: true}} }, nil)
+	srv := screenServer(t, auth.Loopback, m)
+	for _, path := range []string{
+		"/api/v1/m/self/screen/stream/ws?display=1",
+		"/api/v1/m/self/screen/stream/ws?display=-1",
+		"/api/v1/m/self/screen/stream/ws?display=x",
+		"/api/v1/m/self/screen/video/ws?width=1280&height=720&fps=30&display=3",
+	} {
+		req, _ := http.NewRequest("GET", srv.URL+path, nil)
+		req.Host = "screen.test"
+		req.Header.Set("Authorization", "Bearer secret")
+		req.Header.Set("Origin", "http://screen.test")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != 400 {
+			t.Fatalf("%s: status %d, want 400", path, res.StatusCode)
+		}
+	}
+}

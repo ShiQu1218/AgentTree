@@ -491,6 +491,7 @@ button:disabled { cursor: default; }
 .screen-display.scale-original canvas { max-width: none; max-height: none; }
 .screen-display.scale-original video { max-width: none; max-height: none; }
 .screen-video-stats { position: absolute; bottom: 22px; left: 8px; background: #101419cc; color: white; font-size: 10px; pointer-events: none; }
+.screen-toolbar select { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; }
 .screen-toolbar input { width: 70px; color: inherit; background: var(--bg); border: 1px solid var(--border); }
 .screen-display.scale-original { overflow: auto; }
 .screen-display.scale-original img { object-fit: none; max-width: none; max-height: none; }
