@@ -272,6 +272,9 @@ export function toFlow(state: State): { nodes: FlowNode[]; edges: FlowEdge[] } {
             interactionWidth: 24,
             // A host wire is where the node lives; it goes only when the node does.
             deletable: online && portType !== "host",
+            // Nothing can be done to a host wire, and each node has one: keep them out of the Tab order.
+            focusable: online && portType !== "host",
+            ariaLabel: `${state.nodes[ref.machine]?.[ref.node]?.title ?? ref.node} → ${node.title}: ${port}`,
             // Either end can be dragged to another port, or off onto the canvas to remove the wire.
             reconnectable: online && portType !== "host",
             data: { machine: machine.id, node: node.id, port, ref },
