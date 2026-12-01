@@ -33,13 +33,19 @@ func VideoSize(w, h int, o VideoOptions) (int, int) {
 	scale := min(1.0, min(float64(o.Width)/float64(w), float64(o.Height)/float64(h)))
 	return max(2, int(float64(w)*scale)/2*2), max(2, int(float64(h)*scale)/2*2)
 }
-func videoArgs(sw, sh, w, h int, o VideoOptions, lowLatency bool) []string {
+
+// videoArgs builds the ffmpeg command line; output is the ddagrab (DXGI) output index to capture.
+func videoArgs(sw, sh, w, h, output int, o VideoOptions, lowLatency bool) []string {
 	filter := fmt.Sprintf("setpts=N/(%d*TB)", o.FPS)
 	// Native-size frames stay on the GPU. CPU scaling is the compatibility path for smaller streams.
 	if sw != w || sh != h {
 		filter = fmt.Sprintf("hwdownload,format=bgra,scale=%d:%d,format=nv12,", w, h) + filter
 	}
-	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-f", "lavfi", "-i", fmt.Sprintf("ddagrab=framerate=%d:draw_mouse=1:dup_frames=1", o.FPS), "-vf", filter, "-an", "-c:v", "h264_nvenc", "-preset", "p1", "-tune", "ull", "-profile:v", "main", "-level:v", "5.2", "-bf", "0", "-rc-lookahead", "0", "-b:v", "40M", "-maxrate", "60M", "-flush_packets", "1"}
+	source := fmt.Sprintf("ddagrab=framerate=%d:draw_mouse=1:dup_frames=1", o.FPS)
+	if output > 0 {
+		source = fmt.Sprintf("ddagrab=output_idx=%d:framerate=%d:draw_mouse=1:dup_frames=1", output, o.FPS)
+	}
+	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-f", "lavfi", "-i", source, "-vf", filter, "-an", "-c:v", "h264_nvenc", "-preset", "p1", "-tune", "ull", "-profile:v", "main", "-level:v", "5.2", "-bf", "0", "-rc-lookahead", "0", "-b:v", "40M", "-maxrate", "60M", "-flush_packets", "1"}
 	if lowLatency {
 		return append(args, "-zerolatency", "1", "-delay", "0", "-aud", "1", "-g", strconv.Itoa(max(1, o.FPS/4)), "-bufsize", strconv.Itoa(40_000_000/o.FPS), "-f", "h264", "pipe:1")
 	}
@@ -87,13 +93,13 @@ func videoFailure(message string) string {
 
 // StartVideo permits one hardware video session per host, bounding GPU/process use.
 // shortcut: NVENC and authenticated TCP transport; add other hardware encoders/WebRTC after measuring this path.
-func (m *Manager) StartVideo(ctx context.Context, o VideoOptions) (*VideoSession, error) {
-	return m.startVideo(ctx, o, false)
+func (m *Manager) StartVideo(ctx context.Context, o VideoOptions, display int) (*VideoSession, error) {
+	return m.startVideo(ctx, o, display, false)
 }
-func (m *Manager) StartAVC(ctx context.Context, o VideoOptions) (*VideoSession, error) {
-	return m.startVideo(ctx, o, true)
+func (m *Manager) StartAVC(ctx context.Context, o VideoOptions, display int) (*VideoSession, error) {
+	return m.startVideo(ctx, o, display, true)
 }
-func (m *Manager) startVideo(ctx context.Context, o VideoOptions, lowLatency bool) (*VideoSession, error) {
+func (m *Manager) startVideo(ctx context.Context, o VideoOptions, display int, lowLatency bool) (*VideoSession, error) {
 	if err := o.Validate(); err != nil {
 		return nil, err
 	}
@@ -111,19 +117,19 @@ func (m *Manager) startVideo(ctx context.Context, o VideoOptions, lowLatency boo
 	m.mu.Unlock()
 	var once sync.Once
 	finish := func() { once.Do(func() { cancel(); m.mu.Lock(); m.videoCancel = nil; m.mu.Unlock() }) }
-	sw, sh, err := videoDesktopSize()
+	sw, sh, output, err := videoDesktopSize(display)
 	if err != nil {
 		finish()
 		return nil, err
 	}
 	w, h := VideoSize(sw, sh, o)
-	m.SetDesktopSize(sw, sh)
+	m.SetDisplaySize(display, sw, sh)
 	path, err := ffmpegPath()
 	if err != nil {
 		finish()
 		return nil, fmt.Errorf("無法載入 FFmpeg。請重新安裝含 FFmpeg 的 AgentTree，或檢查快取資料夾存取權限：%w", err)
 	}
-	cmd := exec.CommandContext(ctx, path, videoArgs(sw, sh, w, h, o, lowLatency)...)
+	cmd := exec.CommandContext(ctx, path, videoArgs(sw, sh, w, h, output, o, lowLatency)...)
 	proc.HideWindow(cmd)
 	cmd.WaitDelay = 2 * time.Second
 	// Classify a bounded stderr buffer; never expose raw local paths or device details.

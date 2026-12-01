@@ -54,7 +54,7 @@ func (m *Manager) Screenshot(ctx context.Context, maxEdge int) (jpegData []byte,
 	m.mu.Lock()
 	supported, allowed := m.supported, m.allowed
 	captureFrames, capture := m.captureFrames, m.capture
-	fw, fh := m.width, m.height
+	fw, fh := m.sizes[0].width, m.sizes[0].height
 	m.mu.Unlock()
 	if err := toolAvailability(supported, allowed); err != nil {
 		return nil, 0, 0, err

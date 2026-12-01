@@ -1,15 +1,19 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import {
   computeRenderedImageRect,
   createFrameDecoderQueue,
   isAllowedKeyCode,
+  loadDisplayChoice,
   mapPointerToFrame,
   MAX_CLIPBOARD_TEXT_BYTES,
   MAX_INPUT_TEXT_BYTES,
   normalizeWheelDelta,
   parseControlMessage,
+  parseDisplays,
   parseStreamMessage,
   RemoteInputSession,
+  resolveDisplay,
+  saveDisplayChoice,
   validateClipboardText,
   validateTextInput,
   type DecodedFrame,
@@ -263,6 +267,7 @@ describe("RemoteInputSession control, stuck-key prevention, and clipboard ack-be
       version: 1,
       controlAllowed: true,
       clipboardAllowed: false,
+      displays: [],
     });
     expect(parseControlMessage('{"type":"control","state":"granted"}')).toEqual({
       type: "control",
@@ -274,5 +279,59 @@ describe("RemoteInputSession control, stuck-key prevention, and clipboard ack-be
       revision: 3,
     });
     expect(parseControlMessage('{"type":"ack","id":"cb-1"}')).toEqual({ type: "ack", id: "cb-1" });
+  });
+});
+
+describe("display selection", () => {
+  const display = (index: number, extra: Record<string, unknown> = {}) => ({
+    index, name: `\\.\DISPLAY${index + 1}`, x: index * 1920, y: 0, width: 1920, height: 1080, primary: index === 0, ...extra,
+  });
+
+  test("hello carries a validated display list and older hosts yield an empty list", () => {
+    const hello = (extra: object) => JSON.stringify({ type: "hello", version: 1, controlAllowed: true, clipboardAllowed: false, ...extra });
+    expect(parseControlMessage(hello({ displays: [display(0), display(1)] }))).toMatchObject({ displays: [display(0), display(1)] });
+    expect(parseControlMessage(hello({}))).toMatchObject({ displays: [] });
+  });
+
+  test("rejects the whole list when any entry is malformed or out of order", () => {
+    for (const displays of [
+      [display(1)],
+      [display(0), display(2)],
+      [display(0, { width: 0 })],
+      [display(0, { width: 1.5 })],
+      [display(0, { primary: "yes" })],
+      [display(0, { name: 5 })],
+      [display(0), null],
+      "displays",
+      { 0: display(0) },
+    ]) {
+      expect(parseDisplays(displays)).toEqual([]);
+    }
+    expect(parseDisplays(Array.from({ length: 17 }, (_, i) => display(i)))).toEqual([]);
+  });
+
+  test("keeps negative origins and falls back to the primary for a vanished monitor", () => {
+    const list = parseDisplays([display(0), display(1, { x: -1920 })]);
+    expect(list[1].x).toBe(-1920);
+    expect(resolveDisplay(list, 1)).toBe(1);
+    expect(resolveDisplay(list, 4)).toBe(0);
+    expect(resolveDisplay([], 1)).toBe(0);
+  });
+
+  test("remembers the choice per machine and survives unavailable storage", () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal("localStorage", { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) });
+    expect(loadDisplayChoice("alpha")).toBe(0);
+    saveDisplayChoice("alpha", 2);
+    expect(loadDisplayChoice("alpha")).toBe(2);
+    expect(loadDisplayChoice("beta")).toBe(0);
+    store.set("agenttree.screen.display.beta", "-3");
+    expect(loadDisplayChoice("beta")).toBe(0);
+    store.set("agenttree.screen.display.beta", "junk");
+    expect(loadDisplayChoice("beta")).toBe(0);
+    vi.stubGlobal("localStorage", { getItem: () => { throw new Error("blocked"); }, setItem: () => { throw new Error("blocked"); } });
+    expect(loadDisplayChoice("alpha")).toBe(0);
+    expect(() => saveDisplayChoice("alpha", 1)).not.toThrow();
+    vi.unstubAllGlobals();
   });
 });

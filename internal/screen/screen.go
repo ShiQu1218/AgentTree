@@ -44,6 +44,21 @@ type SettingsPatch struct {
 	AllowClipboard     *bool `json:"allowClipboard,omitempty"`
 }
 
+// DisplayFrameCapturer captures one monitor by its display index.
+type DisplayFrameCapturer func(context.Context, int) <-chan Frame
+
+// feed is one running capture of a single display shared by all of its viewers.
+type feed struct {
+	viewers      map[chan []byte]struct{}
+	frameViewers map[chan Frame]struct{}
+	cancel       context.CancelFunc
+	done         chan struct{}
+	latest       []byte
+	latestFrame  Frame
+}
+
+type displaySize struct{ width, height int }
+
 type Manager struct {
 	videoCancel        context.CancelFunc
 	controlMu          sync.Mutex
@@ -51,20 +66,18 @@ type Manager struct {
 	ctx                context.Context
 	capture            Capturer
 	captureFrames      FrameCapturer
+	captureDisplay     DisplayFrameCapturer
+	listDisplays       func() []Display
 	openDesktop        DesktopFactory
 	supported, allowed bool
 	settings           Settings
 	path               string
-	viewers            map[chan []byte]struct{}
-	frameViewers       map[chan Frame]struct{}
-	sessions           map[*ControlSession]struct{}
-	controller         *ControlSession
-	cancel             context.CancelFunc
-	done               chan struct{}
-	changed            func()
-	latest             []byte
-	latestFrame        Frame
-	width, height      int
+	feeds              map[int]*feed
+	// sizes holds the latest physical size seen for each display, used to validate pointer events.
+	sizes      map[int]displaySize
+	sessions   map[*ControlSession]struct{}
+	controller *ControlSession
+	changed    func()
 	// shotWidth and shotHeight are the physical desktop size captured by the most recent Screenshot.
 	shotWidth, shotHeight int
 	// returnedWidth and returnedHeight are the exact pixel size of the image that Screenshot returned.
@@ -86,8 +99,8 @@ func New(ctx context.Context, dir string, supported bool, capture Capturer) (*Ma
 		allowed:          true,
 		settings:         Settings{AllowScreenView: true},
 		path:             filepath.Join(dir, "screen-settings.json"),
-		viewers:          map[chan []byte]struct{}{},
-		frameViewers:     map[chan Frame]struct{}{},
+		feeds:            map[int]*feed{},
+		sizes:            map[int]displaySize{},
 		sessions:         map[*ControlSession]struct{}{},
 		heartbeatTimeout: DefaultHeartbeatTimeout,
 		clipboardPoll:    DefaultClipboardPollInterval,
@@ -138,11 +151,44 @@ func (m *Manager) SetNative(capture FrameCapturer, openDesktop DesktopFactory) {
 	m.openDesktop = openDesktop
 }
 
+// SetDisplays wires monitor enumeration and per-display capture; without it only display 0 can be captured.
+func (m *Manager) SetDisplays(list func() []Display, capture DisplayFrameCapturer) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.listDisplays = list
+	m.captureDisplay = capture
+}
+
 // EnableNative wires the platform's default CaptureFrames and NewDesktop implementations.
 func (m *Manager) EnableNative() {
 	m.SetNative(CaptureFrames, func() (DesktopSession, error) {
 		return NewDesktop()
 	})
+	m.SetDisplays(ListDisplays, CaptureDisplayFrames)
+}
+
+// Displays lists the connected monitors, primary first. It is re-enumerated on every call so a changed layout
+// is picked up by the next connection.
+func (m *Manager) Displays() []Display {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.displaysLocked()
+}
+
+func (m *Manager) displaysLocked() []Display {
+	if m.listDisplays == nil {
+		return nil
+	}
+	return m.listDisplays()
+}
+
+// ValidDisplay reports whether index names a monitor. The primary monitor (0) is always valid.
+func (m *Manager) ValidDisplay(index int) bool {
+	if index == 0 {
+		return true
+	}
+	_, ok := displayByIndex(m.Displays(), index)
+	return ok
 }
 
 func (m *Manager) Supported() bool {
@@ -237,27 +283,8 @@ func (m *Manager) stop() {
 	if m.videoCancel != nil {
 		m.videoCancel()
 	}
-	m.latest = nil
-	m.latestFrame = Frame{}
-	if m.cancel != nil {
-		m.cancel()
-		m.cancel = nil
-	}
-	for ch := range m.viewers {
-		select {
-		case <-ch:
-		default:
-		}
-		close(ch)
-		delete(m.viewers, ch)
-	}
-	for ch := range m.frameViewers {
-		select {
-		case <-ch:
-		default:
-		}
-		close(ch)
-		delete(m.frameViewers, ch)
+	for _, f := range m.feeds {
+		stopFeed(f)
 	}
 	m.revokeControllerLocked(false)
 	for s := range m.sessions {
@@ -266,25 +293,69 @@ func (m *Manager) stop() {
 	}
 }
 
-func (m *Manager) startCaptureLocked() {
-	if m.cancel != nil {
-		return
+// stopFeed cancels a capture and disconnects its viewers.
+func stopFeed(f *feed) {
+	f.latest = nil
+	f.latestFrame = Frame{}
+	if f.cancel != nil {
+		f.cancel()
+		f.cancel = nil
 	}
-	m.latest = nil
-	m.latestFrame = Frame{}
-	ctx, cancel := context.WithCancel(m.ctx)
-	m.cancel = cancel
-	previous := m.done
-	m.done = make(chan struct{})
-	go m.run(ctx, previous, m.done, m.captureFrames, m.capture)
+	for ch := range f.viewers {
+		select {
+		case <-ch:
+		default:
+		}
+		close(ch)
+		delete(f.viewers, ch)
+	}
+	for ch := range f.frameViewers {
+		select {
+		case <-ch:
+		default:
+		}
+		close(ch)
+		delete(f.frameViewers, ch)
+	}
 }
 
-func (m *Manager) stopCaptureIfIdleLocked() {
-	if len(m.viewers) == 0 && len(m.frameViewers) == 0 && m.cancel != nil {
-		m.cancel()
-		m.cancel = nil
-		m.latest = nil
-		m.latestFrame = Frame{}
+func (m *Manager) feedLocked(display int) *feed {
+	f := m.feeds[display]
+	if f == nil {
+		f = &feed{viewers: map[chan []byte]struct{}{}, frameViewers: map[chan Frame]struct{}{}}
+		m.feeds[display] = f
+	}
+	return f
+}
+
+func (m *Manager) startCaptureLocked(display int) {
+	f := m.feedLocked(display)
+	if f.cancel != nil {
+		return
+	}
+	f.latest = nil
+	f.latestFrame = Frame{}
+	ctx, cancel := context.WithCancel(m.ctx)
+	f.cancel = cancel
+	previous := f.done
+	f.done = make(chan struct{})
+	captureFrames, capture := m.captureFrames, m.capture
+	if display != 0 {
+		captureFrames, capture = nil, nil
+		if m.captureDisplay != nil {
+			captureDisplay := m.captureDisplay
+			captureFrames = func(ctx context.Context) <-chan Frame { return captureDisplay(ctx, display) }
+		}
+	}
+	go m.run(ctx, previous, f.done, f, display, captureFrames, capture)
+}
+
+func (m *Manager) stopCaptureIfIdleLocked(f *feed) {
+	if len(f.viewers) == 0 && len(f.frameViewers) == 0 && f.cancel != nil {
+		f.cancel()
+		f.cancel = nil
+		f.latest = nil
+		f.latestFrame = Frame{}
 	}
 }
 
@@ -295,46 +366,58 @@ func (m *Manager) Subscribe() (<-chan []byte, func(), error) {
 	if !m.allowed || !m.supported || m.ctx.Err() != nil {
 		return nil, nil, ErrUnavailable
 	}
+	f := m.feedLocked(0)
 	ch := make(chan []byte, 1)
-	m.viewers[ch] = struct{}{}
-	if m.cancel != nil && m.latest != nil {
-		ch <- m.latest
+	f.viewers[ch] = struct{}{}
+	if f.cancel != nil && f.latest != nil {
+		ch <- f.latest
 	}
-	m.startCaptureLocked()
+	m.startCaptureLocked(0)
 	return ch, func() {
 		m.mu.Lock()
 		defer m.mu.Unlock()
-		if _, ok := m.viewers[ch]; !ok {
+		if _, ok := f.viewers[ch]; !ok {
 			return
 		}
-		delete(m.viewers, ch)
+		delete(f.viewers, ch)
 		close(ch)
-		m.stopCaptureIfIdleLocked()
+		m.stopCaptureIfIdleLocked(f)
 	}, nil
 }
 
-// SubscribeFrames keeps a single latest Frame (JPEG + physical dimensions) for each stream viewer.
+// SubscribeFrames keeps a single latest Frame (JPEG + physical dimensions) for each primary-monitor stream viewer.
 func (m *Manager) SubscribeFrames() (<-chan Frame, func(), error) {
+	return m.SubscribeDisplayFrames(0)
+}
+
+// SubscribeDisplayFrames is SubscribeFrames for the monitor at index display.
+func (m *Manager) SubscribeDisplayFrames(display int) (<-chan Frame, func(), error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if !m.allowed || !m.supported || m.ctx.Err() != nil {
 		return nil, nil, ErrUnavailable
 	}
-	ch := make(chan Frame, 1)
-	m.frameViewers[ch] = struct{}{}
-	if m.cancel != nil && len(m.latestFrame.JPEG) > 0 {
-		ch <- m.latestFrame
+	if display != 0 {
+		if _, ok := displayByIndex(m.displaysLocked(), display); !ok {
+			return nil, nil, ErrUnknownDisplay
+		}
 	}
-	m.startCaptureLocked()
+	f := m.feedLocked(display)
+	ch := make(chan Frame, 1)
+	f.frameViewers[ch] = struct{}{}
+	if f.cancel != nil && len(f.latestFrame.JPEG) > 0 {
+		ch <- f.latestFrame
+	}
+	m.startCaptureLocked(display)
 	return ch, func() {
 		m.mu.Lock()
 		defer m.mu.Unlock()
-		if _, ok := m.frameViewers[ch]; !ok {
+		if _, ok := f.frameViewers[ch]; !ok {
 			return
 		}
-		delete(m.frameViewers, ch)
+		delete(f.frameViewers, ch)
 		close(ch)
-		m.stopCaptureIfIdleLocked()
+		m.stopCaptureIfIdleLocked(f)
 	}, nil
 }
 
@@ -367,7 +450,7 @@ func wrapByteCapturer(ctx context.Context, capture Capturer, fallbackW, fallback
 	return out
 }
 
-func (m *Manager) run(ctx context.Context, previous <-chan struct{}, done chan struct{}, captureFrames FrameCapturer, capture Capturer) {
+func (m *Manager) run(ctx context.Context, previous <-chan struct{}, done chan struct{}, f *feed, display int, captureFrames FrameCapturer, capture Capturer) {
 	defer close(done)
 	if previous != nil {
 		<-previous
@@ -380,7 +463,7 @@ func (m *Manager) run(ctx context.Context, previous <-chan struct{}, done chan s
 		frames = captureFrames(ctx)
 	} else {
 		m.mu.Lock()
-		fw, fh := m.width, m.height
+		fw, fh := m.sizes[display].width, m.sizes[display].height
 		m.mu.Unlock()
 		frames = wrapByteCapturer(ctx, capture, fw, fh)
 	}
@@ -395,8 +478,13 @@ func (m *Manager) run(ctx context.Context, previous <-chan struct{}, done chan s
 		case frame, ok := <-frames:
 			if !ok {
 				m.mu.Lock()
-				if m.done == done {
-					m.stop()
+				if f.done == done {
+					if display == 0 {
+						m.stop()
+					} else {
+						// A secondary monitor that disappeared must not take the primary stream down.
+						stopFeed(f)
+					}
 				}
 				m.mu.Unlock()
 				return
@@ -412,22 +500,26 @@ func (m *Manager) run(ctx context.Context, previous <-chan struct{}, done chan s
 			last = Frame{JPEG: cloned, Width: w, Height: h}
 			var releaseLease *controllerLease
 			m.mu.Lock()
-			if m.done == done {
-				if m.width > 0 && m.height > 0 && (m.width != w || m.height != h) && m.controller != nil {
-					releaseLease = m.controller.lease
+			if f.done == done {
+				prev := m.sizes[display]
+				if prev.width > 0 && prev.height > 0 && (prev.width != w || prev.height != h) {
+					if m.controller != nil && m.controller.display == display {
+						releaseLease = m.controller.lease
+					}
+					// The monitor changed resolution or layout; tell clients to refresh their display list.
+					m.broadcastHelloLocked()
 				}
-				m.width = w
-				m.height = h
-				m.latest = cloned
-				m.latestFrame = last
-				for ch := range m.viewers {
+				m.sizes[display] = displaySize{w, h}
+				f.latest = cloned
+				f.latestFrame = last
+				for ch := range f.viewers {
 					select {
 					case <-ch:
 					default:
 					}
 					ch <- cloned
 				}
-				for ch := range m.frameViewers {
+				for ch := range f.frameViewers {
 					select {
 					case <-ch:
 					default:

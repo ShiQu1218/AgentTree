@@ -24,8 +24,19 @@ export interface RectLike {
   height: number;
 }
 
+export interface DisplayInfo {
+  index: number;
+  name: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  primary: boolean;
+}
+
 export type ControlClientMessage =
   | { type: "acquire" }
+  | { type: "display"; index: number }
   | { type: "release" }
   | { type: "heartbeat" }
   | { type: "pointer"; kind: "move"; x: number; y: number; width: number; height: number }
@@ -43,7 +54,7 @@ export type StreamServerMessage =
   | { type: "error"; code: string; message: string };
 
 export type ControlServerMessage =
-  | { type: "hello"; version: number; controlAllowed: boolean; clipboardAllowed: boolean }
+  | { type: "hello"; version: number; controlAllowed: boolean; clipboardAllowed: boolean; displays: DisplayInfo[] }
   | { type: "control"; state: "granted" | "busy" | "released" }
   | { type: "clipboard"; text: string; revision?: number }
   | { type: "ack"; id: string }
@@ -271,6 +282,62 @@ export function parseStreamMessage(raw: string): StreamServerMessage | null {
   }
 }
 
+const MAX_DISPLAYS = 16;
+
+/**
+ * Strictly validates the hello `displays` list: a missing field means an older host (no list), but a present
+ * field must be a well-formed array with indices 0..n-1 in order, or the whole list is dropped.
+ */
+export function parseDisplays(value: unknown): DisplayInfo[] {
+  if (!Array.isArray(value) || value.length > MAX_DISPLAYS) return [];
+  const out: DisplayInfo[] = [];
+  for (let i = 0; i < value.length; i++) {
+    const d = value[i];
+    if (!d || typeof d !== "object" || Array.isArray(d)) return [];
+    const o = d as Record<string, unknown>;
+    if (
+      o.index !== i ||
+      typeof o.name !== "string" ||
+      o.name.length > 128 ||
+      !Number.isInteger(o.x) ||
+      !Number.isInteger(o.y) ||
+      !isPositiveInt(o.width) ||
+      !isPositiveInt(o.height) ||
+      typeof o.primary !== "boolean"
+    ) {
+      return [];
+    }
+    out.push({ index: i, name: o.name, x: o.x as number, y: o.y as number, width: o.width, height: o.height, primary: o.primary });
+  }
+  return out;
+}
+
+/** Picks the remembered display when the host still has it, otherwise the primary monitor (index 0). */
+export function resolveDisplay(displays: readonly DisplayInfo[], wanted: number): number {
+  return displays.some((d) => d.index === wanted) ? wanted : 0;
+}
+
+const DISPLAY_KEY_PREFIX = "agenttree.screen.display.";
+
+/** Reads the display remembered for a machine; storage may be unavailable, so failures mean the primary. */
+export function loadDisplayChoice(machine: string): number {
+  try {
+    const raw = localStorage.getItem(DISPLAY_KEY_PREFIX + machine);
+    const n = raw === null ? 0 : Number(raw);
+    return Number.isInteger(n) && n >= 0 && n < MAX_DISPLAYS ? n : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function saveDisplayChoice(machine: string, index: number): void {
+  try {
+    localStorage.setItem(DISPLAY_KEY_PREFIX + machine, String(index));
+  } catch {
+    // Remembering the choice is a convenience only.
+  }
+}
+
 export function parseControlMessage(raw: string): ControlServerMessage | null {
   if (typeof raw !== "string" || utf8ByteLength(raw) > MAX_CONTROL_JSON_BYTES) return null;
   let parsed: unknown;
@@ -289,6 +356,7 @@ export function parseControlMessage(raw: string): ControlServerMessage | null {
           version: obj.version,
           controlAllowed: Boolean(obj.controlAllowed),
           clipboardAllowed: Boolean(obj.clipboardAllowed),
+          displays: parseDisplays(obj.displays),
         };
       }
       return null;

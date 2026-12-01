@@ -475,3 +475,75 @@ test("remote desktop clipboard ack-before-paste, echo suppression, and permissio
   await page.getByRole("button",{name:"Apply GPU video"}).click();
   await expect(page.getByRole("alert")).toHaveText("NVIDIA 驅動版本不支援內附編碼器");
 });
+
+test("monitor selector reconnects the stream, retargets control and is remembered", async ({ page }) => {
+  await page.addInitScript(() => {
+    const listeners: Record<string, ((event: { data: string }) => void)[]> = {};
+    const emit = (event: { type: string; [key: string]: unknown }) => {
+      for (const listener of listeners[event.type] ?? []) listener({ data: JSON.stringify(event) });
+    };
+    Object.assign(window, {
+      EventSource: class {
+        onopen: (() => void) | null = null;
+        constructor() {
+          setTimeout(() => {
+            this.onopen?.();
+            emit({ type: "machines", data: [{ id: "self", name: "Computer", dnsName: "self", os: "windows", state: "online", self: true, version: "test", protocol: 2 }] });
+            emit({
+              type: "snapshot",
+              machine: "self",
+              data: {
+                nodes: [
+                  { id: "computer", type: "computer", title: "Computer", fields: {}, inputs: {}, position: { x: 0, y: 0 } },
+                  { id: "view", type: "screen-view", title: "Screen view", fields: {}, inputs: { screen: [{ machine: "self", node: "computer", port: "screen" }] }, position: { x: 340, y: 0 } },
+                ],
+                states: { computer: { outputs: { screen: { type: "screen", value: { machine: "self", supported: true, remoteDesktop: 1 } } }, status: { state: "ok" } } },
+              },
+            });
+          }, 0);
+        }
+        addEventListener(type: string, listener: (event: { data: string }) => void) {
+          (listeners[type] ??= []).push(listener);
+        }
+        close() {}
+      },
+    });
+  });
+  await page.route("**/api/v1/local/screen/settings", (route) => route.fulfill({ json: { allowScreenView: true, allowScreenControl: true, allowClipboard: false } }));
+  const streamUrls: string[] = [];
+  const controls: { ws: WebSocketRoute; received: Record<string, unknown>[] }[] = [];
+  await page.routeWebSocket("**/api/v1/m/self/screen/stream/ws**", (ws) => {
+    streamUrls.push(ws.url());
+    ws.send(JSON.stringify({ type: "hello", version: 1 }));
+  });
+  await page.routeWebSocket("**/api/v1/m/self/screen/control/ws", (ws) => {
+    const entry = { ws, received: [] as Record<string, unknown>[] };
+    controls.push(entry);
+    ws.onMessage((msg) => typeof msg === "string" && entry.received.push(JSON.parse(msg) as Record<string, unknown>));
+    ws.send(JSON.stringify({
+      type: "hello", version: 1, controlAllowed: true, clipboardAllowed: false,
+      displays: [
+        { index: 0, name: "A", x: 0, y: 0, width: 1920, height: 1080, primary: true },
+        { index: 1, name: "B", x: -1280, y: 0, width: 1280, height: 720, primary: false },
+      ],
+    }));
+  });
+
+  await page.goto("/");
+  const selector = page.getByRole("combobox", { name: "Monitor" });
+  await expect(selector).toBeVisible();
+  await expect(selector.locator("option")).toHaveText(["1: 1920×1080 (primary)", "2: 1280×720"]);
+  expect(streamUrls[0]).not.toContain("display=");
+
+  await selector.selectOption("1");
+  await expect.poll(() => streamUrls.some((u) => u.includes("display=1"))).toBe(true);
+  await expect.poll(() => controls.length).toBeGreaterThan(1);
+  await expect.poll(() => controls.at(-1)!.received.some((m) => m.type === "display" && m.index === 1)).toBe(true);
+  expect(await page.evaluate(() => localStorage.getItem("agenttree.screen.display.self"))).toBe("1");
+
+  // The choice survives a reload.
+  const before = streamUrls.length;
+  await page.reload();
+  await expect.poll(() => streamUrls.slice(before).some((u) => u.includes("display=1"))).toBe(true);
+  await expect(page.getByRole("combobox", { name: "Monitor" })).toHaveValue("1");
+});

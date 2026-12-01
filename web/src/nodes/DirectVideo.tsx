@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import type { VideoProfile } from "./HardwareVideo";
 import { text } from "../i18n";
-export function DirectVideo({ machine, profile, generation, canvasRef, original, onReady, onClosed }: {
+export function DirectVideo({ machine, profile, display, generation, canvasRef, original, onReady, onClosed }: {
     machine: string;
     profile: VideoProfile;
+    display: number;
     generation: number;
     canvasRef: RefObject<HTMLCanvasElement | null>;
     original: boolean;
@@ -124,6 +125,8 @@ export function DirectVideo({ machine, profile, generation, canvasRef, original,
             endpoint.protocol = location.protocol === "https:" ? "wss:" : "ws:";
             for (const [key, value] of Object.entries(profile))
                 endpoint.searchParams.set(key, String(value));
+            if (display)
+                endpoint.searchParams.set("display", String(display));
             endpoint.searchParams.set("format", "annexb");
             socket = new WebSocket(endpoint);
             socket.binaryType = "arraybuffer";
@@ -209,6 +212,6 @@ export function DirectVideo({ machine, profile, generation, canvasRef, original,
             if (decoder && decoder.state !== "closed")
                 decoder.close();
         };
-    }, [machine, profile.width, profile.height, profile.fps, generation, canvasRef]);
+    }, [machine, profile.width, profile.height, profile.fps, display, generation, canvasRef]);
     return <><canvas ref={canvasRef} aria-label={text.screenView} style={original && source ? { width: source.width, height: source.height } : undefined}/><span className="screen-video-stats" role="status">{stats}</span></>;
 }

@@ -3,6 +3,7 @@ package screen
 import (
 	"bytes"
 	"context"
+	"errors"
 	"image"
 	"image/jpeg"
 	"os"
@@ -59,6 +60,8 @@ type fakeCaptureAPI struct {
 	drawInSelection   bool
 	selectedObj       uintptr
 	pixelSeed         byte
+	monitorList       []Display
+	bltSrcX, bltSrcY  int
 }
 
 func newFakeCaptureAPI(w, h int) *fakeCaptureAPI {
@@ -80,11 +83,11 @@ func newFakeCaptureAPI(w, h int) *fakeCaptureAPI {
 	}
 }
 
-func (f *fakeCaptureAPI) getSystemMetrics(index int) int {
-	if index == 0 {
-		return f.w
+func (f *fakeCaptureAPI) monitors() []Display {
+	if f.monitorList != nil {
+		return f.monitorList
 	}
-	return f.h
+	return []Display{{Name: "primary", Width: f.w, Height: f.h, Primary: true}}
 }
 
 func (f *fakeCaptureAPI) getDC(hwnd uintptr) uintptr { return f.dc }
@@ -112,6 +115,7 @@ func (f *fakeCaptureAPI) selectObject(dc, obj uintptr) uintptr {
 	return prev
 }
 func (f *fakeCaptureAPI) bitBlt(dstDC uintptr, x, y, w, h int, srcDC uintptr, sx, sy int, rop uint32) bool {
+	f.bltSrcX, f.bltSrcY = sx, sy
 	return f.bitBltOK
 }
 func (f *fakeCaptureAPI) getDIBits(dc, bmp uintptr, start, lines int, pixels *byte, info *bitmapInfo) int {
@@ -151,7 +155,7 @@ func (f *fakeCaptureAPI) drawIconEx(dc uintptr, x, y int, hIcon uintptr, w, h in
 
 func TestCaptureSessionCursorReuseAndPhysicalDimensions(t *testing.T) {
 	api := newFakeCaptureAPI(3840, 2160)
-	sess := newCaptureSession(api)
+	sess := newCaptureSession(api, 0)
 
 	// First frame at 4K: physical Width/Height must be 3840x2160 while JPEG is scaled to 1920x1080.
 	frame1, err := sess.captureFrame()
@@ -221,6 +225,41 @@ func TestCaptureSessionCursorReuseAndPhysicalDimensions(t *testing.T) {
 	sess.close()
 	if api.deletedDCs != 2 {
 		t.Fatalf("close() did not delete memDC: deletedDCs=%d", api.deletedDCs)
+	}
+}
+
+func TestCaptureSessionSelectsMonitorFromVirtualDesktop(t *testing.T) {
+	api := newFakeCaptureAPI(1280, 720)
+	api.monitorList = []Display{
+		{Name: "right", X: 1920, Y: 0, Width: 1280, Height: 720},
+		{Name: "primary", X: 0, Y: 0, Width: 1920, Height: 1080, Primary: true},
+		{Name: "left", X: -1280, Y: -100, Width: 1280, Height: 720},
+	}
+	api.cursorX, api.cursorY = 2000, 50
+
+	// Order is primary, left (x=-1280), right (x=1920).
+	sess := newCaptureSession(api, 2)
+	frame, err := sess.captureFrame()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if frame.Width != 1280 || frame.Height != 720 || api.bltSrcX != 1920 || api.bltSrcY != 0 {
+		t.Fatalf("frame %dx%d blit from (%d,%d), want 1280x720 from (1920,0)", frame.Width, frame.Height, api.bltSrcX, api.bltSrcY)
+	}
+	if api.drawX != 2000-1920-int(api.hotX) || api.drawY != 50-int(api.hotY) {
+		t.Fatalf("cursor drawn at (%d,%d) is not offset by the monitor origin", api.drawX, api.drawY)
+	}
+	sess.close()
+
+	sess = newCaptureSession(api, 1)
+	if _, err = sess.captureFrame(); err != nil || api.bltSrcX != -1280 || api.bltSrcY != -100 {
+		t.Fatalf("negative-origin blit from (%d,%d), err %v", api.bltSrcX, api.bltSrcY, err)
+	}
+	sess.close()
+
+	sess = newCaptureSession(api, 3)
+	if _, err = sess.captureFrame(); !errors.Is(err, ErrUnknownDisplay) {
+		t.Fatalf("err = %v, want ErrUnknownDisplay", err)
 	}
 }
 

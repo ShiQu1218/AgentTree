@@ -55,7 +55,6 @@ type iconInfo struct {
 	HbmColor uintptr
 }
 
-// shortcut: capture only the primary monitor; add selection when multiple-monitor viewing is requested.
 type bitmapInfo struct {
 	Size                   uint32
 	Width, Height          int32
@@ -66,7 +65,7 @@ type bitmapInfo struct {
 }
 
 type captureAPI interface {
-	getSystemMetrics(index int) int
+	monitors() []Display
 	getDC(hwnd uintptr) uintptr
 	releaseDC(hwnd, dc uintptr)
 	createCompatibleDC(dc uintptr) uintptr
@@ -83,9 +82,7 @@ type captureAPI interface {
 
 type winCaptureAPI struct{}
 
-func (winCaptureAPI) getSystemMetrics(index int) int {
-	return int(call(user, "GetSystemMetrics", uintptr(index)))
-}
+func (winCaptureAPI) monitors() []Display { return ListDisplays() }
 
 func (winCaptureAPI) getDC(hwnd uintptr) uintptr {
 	return call(user, "GetDC", hwnd)
@@ -146,6 +143,7 @@ func (winCaptureAPI) drawIconEx(dc uintptr, x, y int, hIcon uintptr, w, h int, s
 
 type captureSession struct {
 	api        captureAPI
+	display    int
 	w, h       int
 	memDC      uintptr
 	bitmap     uintptr
@@ -156,8 +154,8 @@ type captureSession struct {
 	buf        bytes.Buffer
 }
 
-func newCaptureSession(api captureAPI) *captureSession {
-	return &captureSession{api: api}
+func newCaptureSession(api captureAPI, display int) *captureSession {
+	return &captureSession{api: api, display: display}
 }
 
 func (s *captureSession) resetGDI() {
@@ -179,13 +177,14 @@ func (s *captureSession) close() {
 	s.resetGDI()
 }
 
-func drawCursor(api captureAPI, memDC uintptr) {
+// drawCursor paints the visible cursor onto memDC, whose origin is (originX, originY) in virtual-desktop pixels.
+func drawCursor(api captureAPI, memDC uintptr, originX, originY int) {
 	ci := cursorInfo{Size: uint32(unsafe.Sizeof(cursorInfo{}))}
 	if !api.getCursorInfo(&ci) || (ci.Flags&cursorShowing) == 0 || ci.HCursor == 0 {
 		return
 	}
-	x := int(ci.ScreenPos.X)
-	y := int(ci.ScreenPos.Y)
+	x := int(ci.ScreenPos.X) - originX
+	y := int(ci.ScreenPos.Y) - originY
 	var ii iconInfo
 	if api.getIconInfo(ci.HCursor, &ii) {
 		x -= int(ii.XHotspot)
@@ -201,11 +200,15 @@ func drawCursor(api captureAPI, memDC uintptr) {
 }
 
 func (s *captureSession) captureFrame() (Frame, error) {
-	w := s.api.getSystemMetrics(0)
-	h := s.api.getSystemMetrics(1)
+	mon, ok := displayByIndex(orderDisplays(s.api.monitors()), s.display)
+	if !ok {
+		s.resetGDI()
+		return Frame{}, fmt.Errorf("display %d: %w", s.display, ErrUnknownDisplay)
+	}
+	w, h := mon.Width, mon.Height
 	if w <= 0 || h <= 0 {
 		s.resetGDI()
-		return Frame{}, fmt.Errorf("no primary monitor: %dx%d", w, h)
+		return Frame{}, fmt.Errorf("display %d has no area: %dx%d", s.display, w, h)
 	}
 	dc := s.api.getDC(0)
 	if dc == 0 {
@@ -235,12 +238,13 @@ func (s *captureSession) captureFrame() (Frame, error) {
 		s.resetGDI()
 		return Frame{}, fmt.Errorf("SelectObject failed")
 	}
-	ok := s.api.bitBlt(s.memDC, 0, 0, w, h, dc, 0, 0, srcCopy|captureBlt)
-	if ok {
-		drawCursor(s.api, s.memDC)
+	// The screen DC spans the virtual desktop, so the monitor is selected by its origin.
+	blitted := s.api.bitBlt(s.memDC, 0, 0, w, h, dc, mon.X, mon.Y, srcCopy|captureBlt)
+	if blitted {
+		drawCursor(s.api, s.memDC, mon.X, mon.Y)
 	}
 	s.api.selectObject(s.memDC, old)
-	if !ok {
+	if !blitted {
 		s.resetGDI()
 		return Frame{}, fmt.Errorf("BitBlt failed")
 	}
@@ -293,9 +297,12 @@ func (s *captureSession) captureFrame() (Frame, error) {
 	}, nil
 }
 
-// CaptureFrames owns its GDI resources on a single OS thread, draws the visible cursor,
-// pairs each JPEG with the physical primary monitor dimensions, and never writes frames to disk.
-func CaptureFrames(ctx context.Context) <-chan Frame {
+// CaptureFrames captures the primary monitor.
+func CaptureFrames(ctx context.Context) <-chan Frame { return CaptureDisplayFrames(ctx, 0) }
+
+// CaptureDisplayFrames owns its GDI resources on a single OS thread, draws the visible cursor,
+// pairs each JPEG with the physical dimensions of the selected monitor, and never writes frames to disk.
+func CaptureDisplayFrames(ctx context.Context, display int) <-chan Frame {
 	frames := make(chan Frame)
 	go func() {
 		defer close(frames)
@@ -306,7 +313,7 @@ func CaptureFrames(ctx context.Context) <-chan Frame {
 		if old != 0 {
 			defer call(user, "SetThreadDpiAwarenessContext", old)
 		}
-		sess := newCaptureSession(winCaptureAPI{})
+		sess := newCaptureSession(winCaptureAPI{}, display)
 		defer sess.close()
 
 		ticker := time.NewTicker(defaultFPSInterval)
@@ -352,7 +359,7 @@ func Capture(ctx context.Context) <-chan []byte {
 }
 
 func capture() ([]byte, error) {
-	sess := newCaptureSession(winCaptureAPI{})
+	sess := newCaptureSession(winCaptureAPI{}, 0)
 	defer sess.close()
 	f, err := sess.captureFrame()
 	if err != nil {

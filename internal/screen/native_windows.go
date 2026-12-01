@@ -38,7 +38,6 @@ var (
 	procPeekMessageW                 = user.NewProc("PeekMessageW")
 	procTranslateMessage             = user.NewProc("TranslateMessage")
 	procDispatchMessageW             = user.NewProc("DispatchMessageW")
-	procGetSystemMetrics             = user.NewProc("GetSystemMetrics")
 	procSendInput                    = user.NewProc("SendInput")
 	procOpenClipboard                = user.NewProc("OpenClipboard")
 	procCloseClipboard               = user.NewProc("CloseClipboard")
@@ -111,11 +110,7 @@ func (win32Backend) pumpMessages(hwnd uintptr) {
 	}
 }
 
-func (win32Backend) screenSize() (int, int) {
-	w, _, _ := procGetSystemMetrics.Call(0)
-	h, _, _ := procGetSystemMetrics.Call(1)
-	return int(w), int(h)
-}
+func (win32Backend) displays() []Display { return ListDisplays() }
 
 func (win32Backend) sendInputs(inputs []winInput) error {
 	if len(inputs) == 0 {
