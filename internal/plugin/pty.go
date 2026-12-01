@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"sort"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/ShiQu1218/AgentTree/internal/access"
 	"github.com/ShiQu1218/AgentTree/internal/graph"
+	"github.com/ShiQu1218/AgentTree/internal/proc"
 	"github.com/ShiQu1218/AgentTree/internal/resolve"
 	"github.com/ShiQu1218/AgentTree/internal/session"
 )
@@ -268,7 +268,7 @@ func (p *ptyRuntime) Resolve(ctx context.Context, r resolve.Request) (resolve.Re
 		}
 	}
 	if err == nil {
-		if _, lookupErr := exec.LookPath(s.Command[0]); lookupErr != nil {
+		if _, lookupErr := proc.LookPath(s.Command[0]); lookupErr != nil {
 			p.mu.Lock()
 			hint := p.block.Install
 			p.mu.Unlock()
@@ -373,7 +373,7 @@ func (p *ptyRuntime) Call(_ context.Context, node graph.Node, name string, _ jso
 		if name != "stop" {
 			s, err = p.spec(r)
 			if err == nil {
-				_, err = exec.LookPath(s.Command[0])
+				_, err = proc.LookPath(s.Command[0])
 				if err != nil {
 					err = fmt.Errorf("Cannot find agent program %q. %s", s.Command[0], hint)
 				}
@@ -434,6 +434,8 @@ func (p *ptyRuntime) Call(_ context.Context, node graph.Node, name string, _ jso
 }
 
 func mergeEnvironment(overrides []string) []string {
+	// A terminal or agent started now should run programs installed since the daemon started.
+	proc.ReloadPath()
 	env := os.Environ()
 	for _, override := range overrides {
 		key, _, _ := strings.Cut(override, "=")

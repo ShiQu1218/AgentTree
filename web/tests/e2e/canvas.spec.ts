@@ -113,6 +113,46 @@ test("access settings are editable only on this computer", async ({ page }) => {
   await expect.poll(() => saved).toEqual({ allowAccess: "folders", folders: ["C:\\allowed"], allowRemotePluginInstall: true });
 });
 
+test("a refused access change shows the setting still in force", async ({ page }) => {
+  await page.route("**/api/v1/m/*/access/settings", (route) => route.fulfill({ json: { allowAccess: "on", folders: [], allowRemotePluginInstall: false } }));
+  await page.route("**/api/v1/local/access/settings", (route) => route.fulfill({ status: 403, json: { error: { message: "local only" } } }));
+  await open(page, twoMachines);
+  const local = page.locator('[data-id="nA/computer"]');
+  await local.locator("select").selectOption("off");
+  await expect(local.getByRole("alert")).toBeVisible();
+  // Showing "Off" here would hide that remote shells are still allowed.
+  await expect(local.locator("select")).toHaveValue("on");
+  // click, not check: the refused change is undone before check() could confirm it.
+  await local.getByRole("checkbox", { name: "Allow remote plugin install", exact: true }).click();
+  await expect(local.getByRole("alert")).toBeVisible();
+  await expect(local.getByRole("checkbox", { name: "Allow remote plugin install", exact: true })).not.toBeChecked();
+});
+
+test("a late reply to an older access change does not become the setting in force", async ({ page }) => {
+  await page.route("**/api/v1/m/*/access/settings", (route) => route.fulfill({ json: { allowAccess: "on", folders: [], allowRemotePluginInstall: false } }));
+  let puts = 0;
+  let firstDone = false;
+  await page.route("**/api/v1/local/access/settings", async (route) => {
+    const n = ++puts;
+    const body = route.request().postDataJSON();
+    if (n === 1) {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      await route.fulfill({ json: body });
+      firstDone = true;
+    } else if (n === 2) await route.fulfill({ json: body });
+    else await route.fulfill({ status: 403, json: { error: { message: "local only" } } });
+  });
+  await open(page, twoMachines);
+  const local = page.locator('[data-id="nA/computer"]');
+  await local.locator("select").selectOption("off");
+  await local.locator("select").selectOption("folders");
+  await expect.poll(() => firstDone).toBe(true);
+  await local.getByRole("checkbox", { name: "Allow remote plugin install", exact: true }).click();
+  await expect(local.getByRole("alert")).toBeVisible();
+  // The newer save confirmed "folders"; the older reply arriving last must not win.
+  await expect(local.locator("select")).toHaveValue("folders");
+});
+
 test("plugin installation requires confirmation showing URL and commit", async ({ page }) => {
   const commit = "a".repeat(40);
   const seen = writes(page);
@@ -135,6 +175,27 @@ test("plugin installation requires confirmation showing URL and commit", async (
   await panel.getByRole("button", { name: "Confirm install", exact: true }).click();
   await expect.poll(() => seen.length).toBe(1);
   expect(seen[0].postDataJSON()).toEqual({ url: "https://example.com/test.git", commit, replace: false });
+});
+
+test("plugins panel refetches only when the selected computer changes and clears a recovered error", async ({ page }) => {
+  let lists = 0;
+  await page.route("**/api/v1/m/nA/plugins", async (route) => {
+    lists++;
+    if (lists === 1) await route.fulfill({ status: 502, json: { error: { message: "alpha is unreachable" } } });
+    else await route.fulfill({ json: [{ name: "kept", version: "1", types: [] }] });
+  });
+  await open(page, twoMachines);
+  await page.getByRole("button", { name: "Plugins", exact: true }).click();
+  const panel = page.getByRole("dialog");
+  await expect(panel.getByRole("alert")).toHaveText("alpha is unreachable");
+  // Another computer going offline must not reload this computer's list.
+  await emit(page, { type: "machines", data: [machine("nA", { self: true, name: "alpha" }), machine("nB", { name: "beta", state: "offline" })] });
+  await page.waitForTimeout(200);
+  expect(lists).toBe(1);
+  await emit(page, { type: "machines", data: [machine("nA", { self: true, name: "alpha", state: "offline" }), machine("nB", { name: "beta", state: "offline" })] });
+  await emit(page, { type: "machines", data: [machine("nA", { self: true, name: "alpha" }), machine("nB", { name: "beta", state: "offline" })] });
+  await expect(panel).toContainText("kept 1");
+  await expect(panel.getByRole("alert")).toHaveCount(0);
 });
 
 test("install on all pins the resolved commit and skips offline machines", async ({ page }) => {
@@ -634,6 +695,53 @@ test("dropping a wire on empty canvas offers the nodes that can take it, already
   expect(body.inputs).toEqual({ host: [{ machine: "nB", node: "computer", port: "host" }], model: [wire] });
 });
 
+test("dropping a wire on a node's body wires its first matching input", async ({ page }) => {
+  const seen = writes(page);
+  await echoPatch(page, "**/api/v1/m/nA/nodes/ag", hosted("nA", "ag", "test.agent", 700, 0, { model: [wire] }));
+  await open(page, plugins());
+  const body = await page.locator('[data-id="nA/ag"] header').boundingBox();
+  if (!body) throw new Error("no agent header");
+  await dragPort(page, "nB/en", "llm", { x: body.x + body.width / 2, y: body.y + body.height / 2 });
+  await expect.poll(() => seen.length).toBe(1);
+  expect(`${seen[0].method()} ${new URL(seen[0].url()).pathname}`).toBe("PATCH /api/v1/m/nA/nodes/ag");
+  expect(seen[0].postDataJSON()).toEqual({ inputs: { model: [wire] } });
+});
+
+test("dragging a wire's end off onto empty canvas removes it", async ({ page }) => {
+  const seen = writes(page);
+  await echoPatch(page, "**/api/v1/m/nA/nodes/ag", hosted("nA", "ag", "test.agent", 700, 0));
+  await open(page, plugins({ model: [wire] }));
+  const end = await page.locator(".react-flow__edge.wire-llm .react-flow__edgeupdater-target").boundingBox();
+  if (!end) throw new Error("no wire end");
+  await page.mouse.move(end.x + end.width / 2, end.y + end.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(emptySpot.x, emptySpot.y, { steps: 12 });
+  await page.mouse.up();
+  await expect.poll(() => seen.length).toBe(1);
+  expect(seen[0].postDataJSON()).toEqual({ inputs: { model: [] } });
+  await expect(page.locator(".react-flow__edge.wire-llm")).toHaveCount(0);
+  // A host wire has no draggable ends.
+  await expect(page.locator(".react-flow__edge.wire-host .react-flow__edgeupdater")).toHaveCount(0);
+});
+
+test("dragging from an input to empty canvas adds a node with a matching output and wires it in", async ({ page }) => {
+  const seen = writes(page);
+  const created = hosted("nA", "e2", "test.engine", 300, 0);
+  await page.route("**/api/v1/m/nA/nodes", (route) => route.fulfill({ status: 201, contentType: "application/json", body: JSON.stringify(created) }));
+  await echoPatch(page, "**/api/v1/m/nA/nodes/ag", hosted("nA", "ag", "test.agent", 700, 0, { model: [{ machine: "nA", node: "e2", port: "llm" }] }));
+  const events = plugins();
+  // This computer can host an engine too, so the new node and its wire stay on it.
+  (events[1] as { data: { types: unknown[] } }).data.types.push(engineType);
+  await open(page, events);
+  await dragPort(page, "nA/ag", "model", emptySpot);
+  await expect(page.getByRole("menuitem")).toHaveText(["Engine"]);
+  await page.getByRole("menuitem", { name: "Engine" }).click();
+  await expect.poll(() => seen.length).toBe(2);
+  expect(seen[0].postDataJSON()).toMatchObject({ type: "test.engine", inputs: { host: [{ machine: "nA", node: "computer", port: "host" }] } });
+  expect(`${seen[1].method()} ${new URL(seen[1].url()).pathname}`).toBe("PATCH /api/v1/m/nA/nodes/ag");
+  expect(seen[1].postDataJSON()).toEqual({ inputs: { model: [{ machine: "nA", node: "e2", port: "llm" }] } });
+});
+
 test("a node whose plugin is missing says so and keeps its place", async ({ page }) => {
   await open(page, plugins({}, builtins));
   const engine = page.locator('[data-id="nB/en"]');
@@ -756,6 +864,23 @@ test("error and starting nodes show logs and handle failures", async ({ page }) 
   await expect(node.getByRole("button", { name: "Hide log" })).toBeVisible();
   await emit(page, { type: "state", machine: "nB", data: { id: "en", state: { outputs: {}, status: { state: "ok" } } } });
   await expect(node.getByRole("button", { name: /log/ })).toHaveCount(0);
+});
+
+test("an open log keeps updating while the node starts", async ({ page }) => {
+  let calls = 0;
+  await page.route("**/api/v1/m/nB/nodes/en/log", async (route) => {
+    calls++;
+    await route.fulfill({ json: { lines: calls === 1 ? ["Loading model"] : ["Loading model", "Model ready"] } });
+  });
+  await open(page, plugins());
+  const node = page.locator('[data-id="nB/en"]');
+  await node.getByRole("button", { name: "Show log" }).click();
+  await expect(node.locator("pre.nowheel")).toHaveText("Loading model");
+  await expect(node.locator("pre.nowheel")).toHaveText("Loading model\nModel ready", { timeout: 5000 });
+  await node.getByRole("button", { name: "Hide log" }).click();
+  const closedAt = calls;
+  await page.waitForTimeout(2500);
+  expect(calls).toBe(closedAt);
 });
 
 test("secret fields do not echo saved values into the DOM", async ({ page }) => {
@@ -1174,13 +1299,35 @@ test("access folder browser and Connection dialog configure folders and Cloudfla
   await expect(connDialog).toContainText("Restart AgentTree");
 });
 
+test("Connection dialog does not delete an unreadable Cloudflare config on Save", async ({ page }) => {
+  let saves = 0;
+  await page.route("**/api/v1/local/cloudflare", async (route) => {
+    if (route.request().method() !== "GET") saves++;
+    await route.fulfill({
+      json: { machine: "m-local-123", name: "alpha", configured: false, secretSet: false, error: "cloudflare.json holds a secret but other users can read it; run chmod 600 on it" },
+    });
+  });
+  await open(page, [
+    { type: "machines", data: [machine("nA", { self: true, name: "alpha" })] },
+    { type: "snapshot", machine: "nA", data: { nodes: [computer(0)] } },
+  ]);
+  await page.getByRole("button", { name: "Connection", exact: true }).click();
+  const connDialog = page.getByRole("dialog");
+  await expect(connDialog.getByRole("alert")).toContainText("chmod 600");
+  // Saving now would send enabled=false, which removes the file the person is trying to repair.
+  await expect(connDialog.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  await connDialog.getByLabel("Enable Cloudflare connection").check();
+  await expect(connDialog.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
+  expect(saves).toBe(0);
+});
+
 test("right-clicking empty canvas offers node types per online computer and adds one where clicked", async ({ page }) => {
   const seen = writes(page);
   await page.route("**/api/v1/m/nB/nodes", (route) =>
     route.fulfill({ status: 201, contentType: "application/json", body: JSON.stringify({ ...load("nB", 400), id: "bbbb" }) }),
   );
   await open(page, twoMachines);
-  await expect(page.getByText("Right-click the canvas to add a node, or a wire or node to delete it.")).toBeVisible();
+  await expect(page.getByText(/^Right-click the canvas to add a node\./)).toBeVisible();
   await page.mouse.click(emptySpot.x, emptySpot.y, { button: "right" });
   const menu = page.getByRole("menu", { name: "Add a node" });
   await expect(menu.getByRole("group", { name: "alpha (This computer)" })).toBeVisible();

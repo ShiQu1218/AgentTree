@@ -778,6 +778,8 @@ const (
 	actionClipboardBaseline
 	actionClipboardGet
 	actionClipboardSet
+	// actionFlush closes done once every action queued before it has run.
+	actionFlush
 )
 
 type controlAction struct {
@@ -785,6 +787,7 @@ type controlAction struct {
 	input Input
 	text  string
 	id    string
+	done  chan struct{}
 }
 
 type controllerLease struct {
@@ -1099,6 +1102,11 @@ func (l *controllerLease) executeAction(act controlAction) bool {
 		}
 		l.execMu.Unlock()
 		l.session.sendAck(act.id)
+		return true
+
+	case actionFlush:
+		close(act.done)
+		l.execMu.Unlock()
 		return true
 	}
 

@@ -13,7 +13,7 @@ export function AgentFace({ data }: { data: NodeData }) {
     setBusy(true);
     setError("");
     try { await callNode(data.machine.id, data.node.id, action); }
-    catch (error) { setError(error instanceof Error ? error.message : text.requestFailed); }
+    catch (error) { setError(error instanceof Error && error.message ? error.message : text.requestFailed); }
     finally { setBusy(false); }
   }
   async function openTerminal() {
@@ -21,7 +21,7 @@ export function AgentFace({ data }: { data: NodeData }) {
     setBusy(true);
     setError("");
     try { await openAgentTerminal(data.machine.id, data.node.id); }
-    catch (err) { setError(err instanceof Error ? err.message : text.requestFailed); }
+    catch (err) { setError(err instanceof Error && err.message ? err.message : text.requestFailed); }
     finally { setBusy(false); }
   }
   return <>

@@ -63,7 +63,8 @@ func (s *server) callNode(w http.ResponseWriter, r *http.Request) {
 		auth.Error(w, http.StatusNotFound, "no_action", "This node has no such action.")
 	case err != nil:
 		// The message comes from the node's own plugin and is meant for the person at the canvas.
-		auth.Error(w, http.StatusBadGateway, "action_failed", err.Error())
+		// Not 502: Cloudflare replaces 502 bodies from the origin, hiding this message.
+		auth.Error(w, http.StatusUnprocessableEntity, "action_failed", err.Error())
 	default:
 		if len(result) == 0 || !json.Valid(result) {
 			result = json.RawMessage("null")

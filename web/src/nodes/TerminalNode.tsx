@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useStore } from "@xyflow/react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
@@ -14,20 +15,34 @@ import { sessionOffer } from "./terminalSession";
  */
 const TERMINAL_FONT = 'Consolas, "Cascadia Mono", "SF Mono", Menlo, "DejaVu Sans Mono", "Liberation Mono", "Microsoft JhengHei", "PingFang TC", "Noto Sans Mono CJK TC", monospace';
 
+const FONT_SIZE = 13;
+const CARET_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
+
 export function TerminalFace({ data }: { data: NodeData }) {
   const target = sessionOffer(data.session);
   const machine = target?.machine;
   const sessionId = target?.sessionId;
   const generation = target?.generation;
   const container = useRef<HTMLDivElement>(null);
+  const termRef = useRef<Terminal>(null);
   const [status, setStatus] = useState(text.terminalNotStarted);
+  // xterm maps the pointer with unscaled cell sizes, so it breaks under the canvas zoom transform.
+  // Render at the zoomed font size and undo the transform, so xterm sees a 1:1 layout.
+  const zoom = useStore((s) => s.transform[2]);
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+
+  useEffect(() => {
+    if (termRef.current) termRef.current.options.fontSize = FONT_SIZE * zoom;
+  }, [zoom]);
 
   useEffect(() => {
     if (!machine || !sessionId || !container.current || data.offline) {
       setStatus(text.terminalNotStarted);
       return;
     }
-    const term = new Terminal({ fontFamily: TERMINAL_FONT, fontSize: 13, scrollback: 5000, screenReaderMode: true });
+    const term = new Terminal({ fontFamily: TERMINAL_FONT, fontSize: FONT_SIZE * zoomRef.current, scrollback: 5000, screenReaderMode: true });
+    termRef.current = term;
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(container.current);
@@ -42,6 +57,9 @@ export function TerminalFace({ data }: { data: NodeData }) {
       }
       // Screen reader mode otherwise lets Tab also move browser focus.
       if (event.key === "Tab") event.preventDefault();
+      // Screen reader mode also lets these move the hidden textarea's caret; IME text then lands
+      // mid-textarea, but xterm reads it from the end, sending earlier keystrokes instead.
+      if (event.type === "keydown" && CARET_KEYS.has(event.key)) event.preventDefault();
       return true;
     });
     let socket: WebSocket;
@@ -103,12 +121,15 @@ export function TerminalFace({ data }: { data: NodeData }) {
       binary.dispose();
       socket.onclose = null;
       socket.close();
+      termRef.current = null;
       term.dispose();
     };
   }, [machine, sessionId, generation, data.offline]);
 
   return <div className="terminal-face nodrag nowheel" onKeyDown={(e) => e.stopPropagation()} onKeyUp={(e) => e.stopPropagation()}>
-    <div className="terminal-screen" ref={container} />
+    <div className="terminal-screen">
+      <div className="terminal-host" ref={container} style={{ width: `${zoom * 100}%`, height: `${zoom * 100}%`, transform: `scale(${1 / zoom})` }} />
+    </div>
     <p className="notice" role="status">{status}</p>
   </div>;
 }

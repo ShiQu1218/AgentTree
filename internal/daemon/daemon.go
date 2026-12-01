@@ -236,6 +236,9 @@ func Run(ctx context.Context, o Options) error {
 	}
 	peers := mesh.New(meshConfig)
 	tunnels := tunnel.New(d.id.Machine, st, "http://127.0.0.1:"+d.loopPort, peers.Forward)
+	if tunnels.ProviderKey, err = tunnel.LoadKey(o.DataDir); err != nil {
+		return err
+	}
 	accessTools, err := access.New(o.DataDir, d.id.Machine)
 	if err != nil {
 		return err
@@ -247,6 +250,7 @@ func Run(ctx context.Context, o Options) error {
 		return err
 	}
 	screens.EnableNative()
+	accessTools.SetScreen(screens)
 	screens.AccessOffer, _ = json.Marshal(map[string]any{"machine": d.id.Machine, "name": d.id.Name, "mcpUrl": map[string]string{"$tunnel": "http://127.0.0.1:" + d.loopPort + "/api/v1/local/mcp"}})
 	if err := screens.Register(registry, engine, d.id.Machine); err != nil {
 		return err

@@ -9,10 +9,11 @@ import {
   type Edge,
   type EdgeChange,
   type FinalConnectionState,
+  type HandleType,
   type NodeChange,
 } from "@xyflow/react";
 import { useCallback, useEffect, useMemo, useLayoutEffect, useReducer, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
-import { ApiError, callNode, connect, createNode, deleteNode, localInfo, patchNode, type NodeType, type Position, type Ref } from "./api";
+import { ApiError, callNode, connect, createNode, deleteNode, localInfo, patchNode, type GraphNode, type NodeType, type Position, type Ref } from "./api";
 import { ConnectionSettings } from "./ConnectionSettings";
 import { BUILTIN_TYPES, empty, inputPort, modelUseCount, outputPort, reduce, toFlow, typesOf, type FlowEdge, type FlowNode, type State } from "./graph";
 import { text } from "./i18n";
@@ -51,6 +52,16 @@ interface CanvasMenu {
 interface WiredFrom {
   ref: Ref;
   portType: string;
+}
+
+/** Where a dragged wire was let go: the node under it, or the empty canvas. */
+function dropPoint(event: MouseEvent | TouchEvent, find: (id: string | null) => FlowNode | undefined): { screen: Position; dropped?: FlowNode; onPane: boolean } {
+  const point = "changedTouches" in event ? event.changedTouches[0] : event;
+  const screen = { x: point.clientX, y: point.clientY };
+  // A touch ends on the element it started on, so look up what lies under the finger instead.
+  const under = document.elementFromPoint(screen.x, screen.y);
+  const dropped = find(under?.closest(".react-flow__node")?.getAttribute("data-id") ?? null);
+  return { screen, dropped, onPane: Boolean(under?.classList.contains("react-flow__pane")) };
 }
 
 function byTitle(a: NodeType, b: NodeType): number {
@@ -178,7 +189,7 @@ function Graph() {
   );
 
   const createAt = useCallback(
-    (machine: string, type: NodeType, flowPosition: Position, from?: WiredFrom) => {
+    (machine: string, type: NodeType, flowPosition: Position, from?: WiredFrom, onCreated?: (created: GraphNode) => void) => {
       setMenu(null);
       const inputs: Record<string, Ref[]> = {};
       if (inputPort(type, "host")) inputs.host = [hostRef(machine)];
@@ -186,7 +197,10 @@ function Graph() {
       if (from && wired) inputs[wired.name] = [from.ref];
       const position = { x: Math.round(flowPosition.x), y: Math.round(flowPosition.y) };
       createNode(machine, { type: type.name, title: titleOf(type), position, inputs })
-        .then((created) => dispatch({ type: "node", machine, data: { node: created } }))
+        .then((created) => {
+          dispatch({ type: "node", machine, data: { node: created } });
+          onCreated?.(created);
+        })
         .catch(fail);
     },
     [fail],
@@ -495,16 +509,108 @@ function Graph() {
     [find, fail, patch, state],
   );
 
+  /** Wire dropped on an input: offer the node types with a matching output, and wire the new node into it. */
+  const addFromInput = useCallback(
+    (to: Ref, screen: Position) => {
+      const target = state.nodes[to.machine]?.[to.node];
+      const port = inputPort(typesOf(state, to.machine)[target?.type ?? ""], to.port);
+      if (!target || !port || port.type === "host") return;
+      const flowPosition = screenToFlowPosition(screen);
+      const items = Object.values(typesOf(state, to.machine))
+        .filter((t) => t.name !== "computer" && t.outputs?.some((p) => p.type === port.type))
+        .sort(byTitle)
+        .map((t) => ({
+          key: t.name,
+          label: titleOf(t),
+          // Placed left of the drop so the new node feeds the input from the usual side.
+          run: () => createAt(to.machine, t, { x: flowPosition.x - 300, y: flowPosition.y }, undefined, (created) => {
+            const out = t.outputs?.find((p) => p.type === port.type);
+            if (!out) return;
+            const ref: Ref = { machine: to.machine, node: created.id, port: out.name };
+            const existing = state.nodes[to.machine]?.[to.node]?.inputs[to.port] ?? [];
+            patch(to.machine, to.node, { inputs: { [to.port]: port.many ? [...existing, ref] : [ref] } });
+          }),
+        }));
+      setMenu({ label: text.addNode, screen, groups: [{ key: to.machine, items }], empty: text.noCompatibleNodes });
+    },
+    [state, screenToFlowPosition, createAt, patch],
+  );
+
+  /** The wire a drop on a node's body makes: the first matching port, preferring one with no wire yet. */
+  const bodyConnection = useCallback(
+    (from: FlowNode, fromType: HandleType, fromPort: string, dropped: FlowNode): Connection | undefined => {
+      if (dropped.id === from.id) return undefined;
+      let connection: Connection | undefined;
+      if (fromType === "source") {
+        const type = outputPort(from.data.type, fromPort)?.type;
+        const candidates = (dropped.data.type?.inputs ?? []).filter((p) => p.type === type);
+        const port = candidates.find((p) => !dropped.data.node.inputs[p.name]?.length) ?? candidates[0];
+        if (port) connection = { source: from.id, sourceHandle: fromPort, target: dropped.id, targetHandle: port.name };
+      } else {
+        const type = inputPort(from.data.type, fromPort)?.type;
+        const port = dropped.data.type?.outputs?.find((p) => p.type === type);
+        if (port) connection = { source: dropped.id, sourceHandle: port.name, target: from.id, targetHandle: fromPort };
+      }
+      // Never by accident: a host wire moves the node to another computer.
+      if (!connection || inputPort(find(connection.target)?.data.type, connection.targetHandle)?.type === "host") return undefined;
+      return isValidConnection(connection) ? connection : undefined;
+    },
+    [find, isValidConnection],
+  );
+
   const onConnectEnd = useCallback(
     (event: MouseEvent | TouchEvent, connection: FinalConnectionState) => {
       const from = connection.fromNode as FlowNode | null;
-      const droppedOnCanvas = event.target instanceof Element && event.target.classList.contains("react-flow__pane");
-      const port = outputPort(from?.data.type, connection.fromHandle?.id);
-      if (connection.isValid || !droppedOnCanvas || !from || !port || from.data.offline || connection.fromHandle?.type !== "source") return;
-      const point = "changedTouches" in event ? event.changedTouches[0] : event;
-      actions.addFromOutput({ machine: from.data.machine.id, node: from.data.node.id, port: port.name }, { x: point.clientX, y: point.clientY });
+      const handle = connection.fromHandle;
+      if (connection.isValid || !from || !handle?.id || from.data.offline) return;
+      const { screen, dropped, onPane } = dropPoint(event, find);
+      if (dropped) {
+        const wire = bodyConnection(from, handle.type, handle.id, dropped);
+        if (wire) onConnect(wire);
+        return;
+      }
+      if (!onPane) return;
+      const ref = { machine: from.data.machine.id, node: from.data.node.id, port: handle.id };
+      if (handle.type === "source") {
+        if (outputPort(from.data.type, handle.id)) actions.addFromOutput(ref, screen);
+      } else addFromInput(ref, screen);
     },
-    [actions],
+    [actions, addFromInput, bodyConnection, find, onConnect],
+  );
+
+  /** A wire end dragged to another port moves the wire there. */
+  const onReconnect = useCallback(
+    (old: FlowEdge, connection: Connection) => {
+      if (!old.data || !connection.sourceHandle || !connection.targetHandle) return;
+      if (connection.target !== old.target || connection.targetHandle !== old.targetHandle) {
+        onEdgesDelete([old]);
+        onConnect(connection);
+        return;
+      }
+      const source = find(connection.source);
+      const target = find(connection.target);
+      const port = inputPort(target?.data.type, connection.targetHandle);
+      if (!source || !target || !port) return;
+      const { machine, node } = old.data;
+      const ref: Ref = { machine: source.data.machine.id, node: source.data.node.id, port: connection.sourceHandle };
+      const kept = (state.nodes[machine]?.[node]?.inputs[port.name] ?? []).filter((r) => !sameRef(r, old.data!.ref) && !sameRef(r, ref));
+      patch(machine, node, { inputs: { [port.name]: port.many ? [...kept, ref] : [ref] } });
+    },
+    [find, onConnect, onEdgesDelete, patch, state.nodes],
+  );
+
+  /** A wire end dropped on a node body joins it there; dropped anywhere else, the wire is removed. */
+  const onReconnectEnd = useCallback(
+    (event: MouseEvent | TouchEvent, edge: FlowEdge, fixedType: HandleType, connection: FinalConnectionState) => {
+      if (connection.isValid || edge.deletable === false) return;
+      const { dropped } = dropPoint(event, find);
+      const fixed = find(fixedType === "source" ? edge.source : edge.target);
+      const fixedPort = fixedType === "source" ? edge.sourceHandle : edge.targetHandle;
+      const wire = dropped && fixed && fixedPort ? bodyConnection(fixed, fixedType, fixedPort, dropped) : undefined;
+      if (wire) onReconnect(edge, wire);
+      else onEdgesDelete([edge]);
+    },
+    [bodyConnection, find, onEdgesDelete, onReconnect],
   );
 
   return (
@@ -525,6 +631,9 @@ function Graph() {
         onEdgesDelete={onEdgesDelete}
         onConnect={onConnect}
         onConnectEnd={onConnectEnd}
+        onReconnect={onReconnect}
+        onReconnectEnd={onReconnectEnd}
+        reconnectRadius={16}
         isValidConnection={isValidConnection}
         onPaneClick={() => setMenu(null)}
         deleteKeyCode={["Delete", "Backspace"]}
