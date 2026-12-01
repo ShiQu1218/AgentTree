@@ -129,7 +129,8 @@ func TestCallNode(t *testing.T) {
 	if status, raw := f.do("POST", base+"echo", `{"a":1}`); status != 200 || string(raw) != `{"a":1}` {
 		t.Fatalf("echo: %d %s", status, raw)
 	}
-	if status, raw := f.do("POST", base+"fail", ""); status != 502 || errCode(t, raw) != "action_failed" {
+	// Not 502: Cloudflare replaces 502 bodies, which would hide the plugin's message.
+	if status, raw := f.do("POST", base+"fail", ""); status != 422 || errCode(t, raw) != "action_failed" {
 		t.Fatalf("fail: %d %s", status, raw)
 	}
 	if status, raw := f.do("POST", base+"nope", ""); status != 404 || errCode(t, raw) != "no_action" {
