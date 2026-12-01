@@ -12,15 +12,18 @@ import (
 	"unsafe"
 
 	"github.com/ShiQu1218/AgentTree/internal/proc"
+	"github.com/shirou/gopsutil/v4/process"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
 
 const (
-	runKey      = `Software\Microsoft\Windows\CurrentVersion\Run`
-	runValue    = "AgentTree"
-	replaceWait = 5 * time.Second
+	runKey   = `Software\Microsoft\Windows\CurrentVersion\Run`
+	runValue = "AgentTree"
 )
+
+// replaceWait is shortened in tests.
+var replaceWait = 5 * time.Second
 
 func target() (string, error) {
 	base := os.Getenv("LOCALAPPDATA")
@@ -236,28 +239,50 @@ func stopRunning(installed string) {
 }
 
 // replace retries because a process that was just ended holds its file for a moment.
-// A program that is still running, such as the parent "agenttree update", cannot be
-// replaced but can be renamed aside.
+// Only the parent "agenttree update" is expected to keep running from dst; that program
+// cannot be replaced but can be renamed aside. Any other holder, such as a daemon that
+// stopRunning missed, makes replace fail so install never reports a stale success.
 func replace(tmp, dst string) error {
+	aside := parentRunsFrom(dst)
 	deadline := time.Now().Add(replaceWait)
 	for {
 		err := os.Rename(tmp, dst)
 		if err == nil {
 			return nil
 		}
-		old := dst + ".old"
-		_ = os.Remove(old)
-		if os.Rename(dst, old) == nil {
-			if err = os.Rename(tmp, dst); err == nil {
-				return nil
+		if aside {
+			old := dst + ".old"
+			_ = os.Remove(old)
+			if os.Rename(dst, old) == nil {
+				if err = os.Rename(tmp, dst); err == nil {
+					return nil
+				}
+				_ = os.Rename(old, dst)
 			}
-			_ = os.Rename(old, dst)
 		}
 		if time.Now().After(deadline) {
 			return err
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+}
+
+// parentExecutable is replaced in tests.
+var parentExecutable = func() (string, error) {
+	p, err := process.NewProcess(int32(os.Getppid()))
+	if err != nil {
+		return "", err
+	}
+	return p.Exe()
+}
+
+func parentRunsFrom(dst string) bool {
+	exe, err := parentExecutable()
+	if err != nil {
+		return false
+	}
+	same, _ := sameFile(exe, dst)
+	return same
 }
 
 // selfExecutable is replaced in tests.
