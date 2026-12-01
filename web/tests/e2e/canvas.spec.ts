@@ -1617,6 +1617,25 @@ test("a removed wire comes back with Undo", async ({ page }) => {
   await expect(bar).toHaveCount(0);
 });
 
+test("undoing a wire removal replaces what took its place on a single input", async ({ page }) => {
+  const seen = writes(page);
+  await page.route("**/api/v1/m/nA/nodes/ag", (route) => route.fulfill({ json: hosted("nA", "ag", "test.agent", 700, 0, route.request().postDataJSON().inputs) }));
+  await open(page, plugins({ model: [wire] }));
+  await page.locator(".react-flow__edge.wire-llm").click({ button: "right", force: true });
+  await page.getByRole("menuitem", { name: "Delete wire" }).click();
+  const bar = page.getByTestId("undo-bar");
+  await expect(bar).toHaveText(/Wire removed\./);
+  await expect(page.locator(".react-flow__edge.wire-llm")).toHaveCount(0);
+  // Meanwhile a wire from another engine fills the agent's one model input.
+  const other = { machine: "nB", node: "en2", port: "llm" };
+  await emit(page, { type: "node", machine: "nB", data: { node: hosted("nB", "en2", "test.engine", 340, 520) } });
+  await emit(page, { type: "node", machine: "nA", data: { node: hosted("nA", "ag", "test.agent", 700, 0, { model: [other] }) } });
+  await expect(page.locator(".react-flow__edge.wire-llm")).toHaveCount(1);
+  await bar.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect.poll(() => seen.length).toBe(2);
+  expect(seen[1].postDataJSON()).toEqual({ inputs: { model: [wire] } });
+});
+
 test("right-clicking a wire deletes it, and a host wire explains why it stays", async ({ page }) => {
   const seen = writes(page);
   await echoPatch(page, "**/api/v1/m/nA/nodes/ag", hosted("nA", "ag", "test.agent", 700, 0));

@@ -507,8 +507,12 @@ function Graph() {
         run: async () => {
           // Put back the removed wires and keep any added since.
           for (const { machine, node, port, before } of changes) {
-            const now = latest.current.nodes[machine]?.[node]?.inputs[port] ?? [];
-            patch(machine, node, { inputs: { [port]: [...now, ...before.filter((r) => !now.some((n) => sameRef(n, r)))] } });
+            const current = latest.current.nodes[machine]?.[node];
+            const now = current?.inputs[port] ?? [];
+            // A single input holds one wire: the removed one replaces whatever took its place.
+            const def = inputPort(current && typesOf(latest.current, machine)[current.type], port);
+            const many = def ? def.many === true : true;
+            patch(machine, node, { inputs: { [port]: many ? [...now, ...before.filter((r) => !now.some((n) => sameRef(n, r)))] : before } });
           }
         },
       });
