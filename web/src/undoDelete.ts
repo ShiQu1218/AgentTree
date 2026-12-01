@@ -46,20 +46,44 @@ export function restoredInputs(current: Ref[], ref: Ref, many: boolean): Ref[] {
 }
 
 /**
- * Creates the node again (it gets a new ID) and rewires the nodes that used it.
+ * Creates the deleted nodes again (each gets a new ID) and rewires the nodes that used them,
+ * including wires between the deleted nodes themselves. Every input is patched once with all
+ * of its restored wires, so two wires into one many-input do not overwrite each other.
  * Returns false when some dependent could not be rewired, for example because its computer is offline.
  */
-export async function restoreDeleted(deleted: Deleted, state: State): Promise<boolean> {
-  const { machine, node } = deleted;
-  const created = await createNode(machine, { type: node.type, title: node.title, position: node.position, fields: node.fields, inputs: node.inputs });
+export async function restoreDeleted(batch: Deleted[], state: State): Promise<boolean> {
+  const key = (machine: string, id: string) => `${machine}
+${id}`;
+  const deletedKeys = new Set(batch.map((d) => key(d.machine, d.node.id)));
+  // Wires to any deleted node are dropped here and put back below with the new IDs.
+  const live = (refs: Ref[]) => refs.filter((r) => !deletedKeys.has(key(r.machine, r.node)));
+  const created = new Map<string, GraphNode>();
+  for (const { machine, node } of batch) {
+    const inputs = Object.fromEntries(Object.entries(node.inputs).map(([port, refs]) => [port, live(refs)]));
+    created.set(key(machine, node.id), await createNode(machine, { type: node.type, title: node.title, position: node.position, fields: node.fields, inputs }));
+  }
+  const targets = new Map<string, { machine: string; id: string; port: string; refs: Ref[] }>();
   let complete = true;
-  for (const dependent of deleted.dependents) {
-    if (state.machines[dependent.machine]?.state !== "online") { complete = false; continue; }
-    // A dependent on another computer still holds the wire to the old ID.
-    const current = (state.nodes[dependent.machine]?.[dependent.id]?.inputs[dependent.port] ?? []).filter((r) => r.machine !== machine || r.node !== node.id);
-    const ref: Ref = { machine, node: created.id, port: dependent.fromPort };
+  for (const { machine, node, dependents } of batch) {
+    const source = created.get(key(machine, node.id))!;
+    for (const dependent of dependents) {
+      const restored = created.get(key(dependent.machine, dependent.id));
+      if (!restored && state.machines[dependent.machine]?.state !== "online") { complete = false; continue; }
+      const id = restored?.id ?? dependent.id;
+      const targetKey = `${key(dependent.machine, id)}
+${dependent.port}`;
+      let target = targets.get(targetKey);
+      if (!target) {
+        const current = restored ? restored.inputs[dependent.port] : state.nodes[dependent.machine]?.[dependent.id]?.inputs[dependent.port];
+        target = { machine: dependent.machine, id, port: dependent.port, refs: live(current ?? []) };
+        targets.set(targetKey, target);
+      }
+      target.refs = restoredInputs(target.refs, { machine, node: source.id, port: dependent.fromPort }, dependent.many);
+    }
+  }
+  for (const { machine, id, port, refs } of targets.values()) {
     try {
-      await patchNode(dependent.machine, dependent.id, { inputs: { [dependent.port]: restoredInputs(current, ref, dependent.many) } });
+      await patchNode(machine, id, { inputs: { [port]: refs } });
     } catch {
       complete = false;
     }

@@ -1,7 +1,10 @@
-import { describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { GraphNode, NodeType } from "./api";
 import { empty, type State } from "./graph";
-import { captureDeleted, restoredInputs } from "./undoDelete";
+import { createNode, patchNode } from "./api";
+import { captureDeleted, restoreDeleted, restoredInputs } from "./undoDelete";
+
+vi.mock("./api", () => ({ createNode: vi.fn(), patchNode: vi.fn() }));
 
 const engineType: NodeType = { name: "e", title: "Engine", inputs: [{ name: "host", type: "host" }], outputs: [{ name: "llm", type: "llm" }], fields: [] };
 const agentType: NodeType = { name: "a", title: "Agent", inputs: [{ name: "host", type: "host" }, { name: "llm", type: "llm", many: true }], outputs: [], fields: [] };
@@ -43,5 +46,32 @@ describe("restoredInputs", () => {
   test("does not add the same wire twice", () => {
     const ref = { machine: "nA", node: "new", port: "llm" };
     expect(restoredInputs([ref], ref, true)).toEqual([ref]);
+  });
+});
+
+describe("restoreDeleted", () => {
+  const online: State["machines"] = { nA: { id: "nA", name: "a", dnsName: "", os: "linux", state: "online", self: true, version: "", protocol: 1 } } as State["machines"];
+  beforeEach(() => {
+    vi.mocked(createNode).mockReset().mockImplementation(async (_machine, n) => ({ ...n, id: `new-${n.title}`, fields: n.fields ?? {}, inputs: n.inputs ?? {} }) as GraphNode);
+    vi.mocked(patchNode).mockReset().mockResolvedValue({} as GraphNode);
+  });
+
+  test("patches a many-input once with every wire from the deleted node", async () => {
+    const two = node("en2", "e2");
+    const twoOut: NodeType = { ...engineType, name: "e2", outputs: [{ name: "a", type: "llm" }, { name: "b", type: "llm" }] };
+    const user = node("ag", "a", { llm: [{ machine: "nA", node: "en2", port: "a" }, { machine: "nA", node: "en2", port: "b" }, other] });
+    const s: State = { ...empty, machines: online, nodes: { nA: { en2: two, ag: user } }, types: { nA: { e2: twoOut, a: agentType } } };
+    expect(await restoreDeleted([captureDeleted(s, "nA", "en2")!], s)).toBe(true);
+    expect(patchNode).toHaveBeenCalledTimes(1);
+    expect(patchNode).toHaveBeenCalledWith("nA", "ag", { inputs: { llm: [other, { machine: "nA", node: "new-en2", port: "a" }, { machine: "nA", node: "new-en2", port: "b" }] } });
+  });
+
+  test("rewires nodes deleted together to each other's new IDs", async () => {
+    const s: State = { ...state, machines: online };
+    const batch = [captureDeleted(s, "nA", "en")!, captureDeleted(s, "nA", "ag")!];
+    expect(await restoreDeleted(batch, s)).toBe(true);
+    // The agent is created without the wire to the old engine ID, then wired to the new one.
+    expect(vi.mocked(createNode).mock.calls[1][1].inputs?.llm).toEqual([other]);
+    expect(patchNode).toHaveBeenCalledWith("nA", "new-ag", { inputs: { llm: [other, { machine: "nA", node: "new-en", port: "llm" }] } });
   });
 });

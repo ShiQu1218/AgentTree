@@ -352,6 +352,22 @@ test("Undo brings a deleted node back with its settings", async ({ page }) => {
   await expect(bar).toHaveCount(0);
 });
 
+test("the undo offer expires while the canvas keeps updating", async ({ page }) => {
+  await page.clock.install();
+  await page.route("**/api/v1/m/nB/nodes/aaaa", (route) => route.fulfill({ status: 204 }));
+  await open(page, twoMachines);
+  await page.locator('[data-id="nB/aaaa"]').click();
+  await page.keyboard.press("Delete");
+  const bar = page.getByTestId("undo-bar");
+  await expect(bar).toBeVisible();
+  // Metrics arrive every second; each one must not restart the 10 s offer.
+  for (let second = 0; second < 11; second++) {
+    await emit(page, { type: "metrics", machine: "nB", data: { cpuPercent: second, memoryUsedBytes: 1, memoryTotalBytes: 2, gpu: null } });
+    await page.clock.runFor(1000);
+  }
+  await expect(bar).toHaveCount(0);
+});
+
 test("Ctrl+Z undoes a delete and rewires the nodes that used it", async ({ page }) => {
   const seen = writes(page);
   await page.route("**/api/v1/m/nB/nodes/en", (route) => route.fulfill({ status: 204 }));

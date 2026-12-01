@@ -206,16 +206,22 @@ function Graph() {
     if (!undoable) return;
     setUndoable(null);
     void (async () => {
-      let complete = true;
-      for (const deleted of undoable) complete = (await restoreDeleted(deleted, state)) && complete;
+      const complete = await restoreDeleted(undoable, state);
       if (!complete) setError(text.undoIncomplete);
       else if (undoable.some((d) => d.node.secretSet?.length)) setError(text.undoSecrets);
     })().catch(fail);
   }, [fail, state, undoable]);
 
+  // Its own effect: undoDelete changes with every state update, which must not restart the timer.
   useEffect(() => {
     if (!undoable) return;
     const timer = setTimeout(() => setUndoable(null), UNDO_MS);
+    return () => clearTimeout(timer);
+  }, [undoable]);
+
+  // A layout effect, so Ctrl+Z works as soon as the bar is on screen.
+  useLayoutEffect(() => {
+    if (!undoable) return;
     const undoKey = (event: KeyboardEvent) => {
       if (event.key.toLowerCase() !== "z" || !(event.ctrlKey || event.metaKey) || event.shiftKey) return;
       if (event.target instanceof Element && event.target.closest("input, select, textarea, [contenteditable=true], .xterm")) return;
@@ -223,7 +229,7 @@ function Graph() {
       undoDelete();
     };
     document.addEventListener("keydown", undoKey);
-    return () => { clearTimeout(timer); document.removeEventListener("keydown", undoKey); };
+    return () => document.removeEventListener("keydown", undoKey);
   }, [undoable, undoDelete]);
 
   const createAt = useCallback(
