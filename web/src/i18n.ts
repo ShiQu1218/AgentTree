@@ -1,3 +1,5 @@
+import { pickLanguage, savedLanguage } from "./language";
+
 const en = {
   screenViewOff: "Screen view is off.",
   screenDirectMode: "Low latency",
@@ -168,6 +170,7 @@ const en = {
   cloudflareSavedRestart: "Saved. Restart AgentTree to apply connection changes.",
   cloudflareHelp: "Only needed to connect computers that Tailscale cannot reach.",
   save: "Save",
+  switchLanguage: "Change the interface language",
 };
 
 export type Text = typeof en;
@@ -342,11 +345,14 @@ const zhTW: Text = {
   cloudflareSavedRestart: "已儲存！請重新啟動 AgentTree 以套用新的連線設定。",
   cloudflareHelp: "只有當電腦之間無法透過 Tailscale 連線時才需要設定。",
   save: "儲存",
+  switchLanguage: "切換介面語言",
 };
 
-const isZh = navigator.language.toLowerCase().startsWith("zh");
+/** The person's choice, or else the browser's language. */
+export const language = pickLanguage(savedLanguage(), navigator.language);
+const isZh = language === "zh-Hant";
 
-/** The interface text for the browser's language. */
+/** The interface text for the chosen language. */
 export const text: Text = isZh ? zhTW : en;
 
 const zhFieldLabels: Record<string, string> = {

@@ -15,6 +15,7 @@ import {
 import { useCallback, useEffect, useMemo, useLayoutEffect, useReducer, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { ApiError, callNode, connect, createNode, deleteNode, localInfo, patchNode, type GraphNode, type NodeType, type Position, type Ref } from "./api";
 import { ConnectionSettings } from "./ConnectionSettings";
+import { LanguageSwitch } from "./LanguageSwitch";
 import { BUILTIN_TYPES, empty, inputPort, modelUseCount, outputPort, reduce, toFlow, typesOf, type FlowEdge, type FlowNode, type State } from "./graph";
 import { text } from "./i18n";
 import { PluginControls } from "./Plugins";
@@ -615,7 +616,7 @@ function Graph() {
 
   return (
     <ActionsContext.Provider value={actions}>
-      <PluginControls state={state} toolbar={<ConnectionSettings />}>
+      <PluginControls state={state} toolbar={<><LanguageSwitch /><ConnectionSettings /></>}>
       <ReactFlow
         nodes={nodes}
         edges={edges}
