@@ -153,6 +153,18 @@ test("a late reply to an older access change does not become the setting in forc
   await expect(local.locator("select")).toHaveValue("folders");
 });
 
+test("Save access appears only when there are folders to save", async ({ page }) => {
+  await page.route("**/api/v1/m/*/access/settings", (route) => route.fulfill({ json: { allowAccess: "on", folders: [], allowRemotePluginInstall: false } }));
+  await page.route("**/api/v1/local/access/settings", async (route) => route.fulfill({ json: route.request().postDataJSON() }));
+  await open(page, twoMachines);
+  const local = page.locator('[data-id="nA/computer"]');
+  await expect(local.locator("select")).toHaveValue("on");
+  // On and Off save as soon as they are picked, so a Save button there does nothing.
+  await expect(local.getByRole("button", { name: "Save access", exact: true })).toHaveCount(0);
+  await local.locator("select").selectOption("folders");
+  await expect(local.getByRole("button", { name: "Save access", exact: true })).toBeVisible();
+});
+
 test("plugin installation requires confirmation showing URL and commit", async ({ page }) => {
   const commit = "a".repeat(40);
   const seen = writes(page);

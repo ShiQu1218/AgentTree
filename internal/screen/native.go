@@ -23,16 +23,19 @@ const (
 	inputMouse    = 0
 	inputKeyboard = 1
 
-	mouseEventMove       = 0x0001
-	mouseEventLeftDown   = 0x0002
-	mouseEventLeftUp     = 0x0004
-	mouseEventRightDown  = 0x0008
-	mouseEventRightUp    = 0x0010
-	mouseEventMiddleDown = 0x0020
-	mouseEventMiddleUp   = 0x0040
-	mouseEventWheel      = 0x0800
-	mouseEventHWheel     = 0x1000
-	mouseEventAbsolute   = 0x8000
+	mouseEventMove        = 0x0001
+	mouseEventLeftDown    = 0x0002
+	mouseEventLeftUp      = 0x0004
+	mouseEventRightDown   = 0x0008
+	mouseEventRightUp     = 0x0010
+	mouseEventMiddleDown  = 0x0020
+	mouseEventMiddleUp    = 0x0040
+	mouseEventXDown       = 0x0080
+	mouseEventXUp         = 0x0100
+	mouseEventWheel       = 0x0800
+	mouseEventHWheel      = 0x1000
+	mouseEventVirtualDesk = 0x4000
+	mouseEventAbsolute    = 0x8000
 
 	keyEventExtendedKey = 0x0001
 	keyEventKeyUp       = 0x0002
@@ -44,7 +47,7 @@ const (
 
 var ErrDesktopClosed = errors.New("desktop session is closed")
 
-// Frame pairs an encoded JPEG frame with the physical primary monitor pixel dimensions at capture time.
+// Frame pairs an encoded JPEG frame with the physical pixel dimensions of its monitor at capture time.
 type Frame struct {
 	JPEG   []byte
 	Width  int
@@ -65,6 +68,8 @@ type Input struct {
 	Code   string  `json:"code,omitempty"`
 	Down   bool    `json:"down,omitempty"`
 	Text   string  `json:"text,omitempty"`
+	// Display selects the monitor that pointer and wheel coordinates are relative to; 0 is the primary monitor.
+	Display int `json:"display,omitempty"`
 }
 
 type keySpec struct {
@@ -239,8 +244,8 @@ func ValidateInput(in Input) error {
 				return errors.New("pointer move must not specify a button")
 			}
 		case "down", "up":
-			if in.Button < 0 || in.Button > 2 {
-				return errors.New("pointer button must be 0, 1, or 2")
+			if in.Button < 0 || in.Button > 4 {
+				return errors.New("pointer button must be 0 to 4")
 			}
 		default:
 			return fmt.Errorf("invalid pointer kind %q", in.Kind)
@@ -359,24 +364,6 @@ func (in winInput) asKeybd() keybdInput {
 	return *(*keybdInput)(unsafe.Pointer(&in.mi))
 }
 
-func normalizeToAbsolute(v float64, span int) int32 {
-	if span <= 1 || v <= 0 {
-		return 0
-	}
-	if v >= 1 {
-		return 65535
-	}
-	// Map normalized [0, 1] onto primary display absolute coordinates [0, 65535].
-	n := int32(math.Round(v * 65535.0))
-	if n < 0 {
-		return 0
-	}
-	if n > 65535 {
-		return 65535
-	}
-	return n
-}
-
 func clampWheelDelta(v float64) float64 {
 	if v > maxWheelDeltaPerStep {
 		return maxWheelDeltaPerStep
@@ -395,6 +382,8 @@ func buttonDownFlag(button int) uint32 {
 		return mouseEventMiddleDown
 	case 2:
 		return mouseEventRightDown
+	case 3, 4:
+		return mouseEventXDown
 	default:
 		return 0
 	}
@@ -408,9 +397,19 @@ func buttonUpFlag(button int) uint32 {
 		return mouseEventMiddleUp
 	case 2:
 		return mouseEventRightUp
+	case 3, 4:
+		return mouseEventXUp
 	default:
 		return 0
 	}
+}
+
+// buttonMouseData returns the mouseData payload: XBUTTON1 (1) or XBUTTON2 (2) for buttons 3 and 4.
+func buttonMouseData(button int) uint32 {
+	if button == 3 || button == 4 {
+		return uint32(button - 2)
+	}
+	return 0
 }
 
 // desktopBackend abstracts the OS thread's native Win32 input and clipboard calls.
@@ -419,7 +418,7 @@ type desktopBackend interface {
 	createClipboardWindow() (uintptr, error)
 	destroyClipboardWindow(hwnd uintptr)
 	pumpMessages(hwnd uintptr)
-	screenSize() (int, int)
+	displays() []Display
 	sendInputs(inputs []winInput) error
 	openClipboard(hwnd uintptr) error
 	closeClipboard() error
@@ -438,11 +437,12 @@ type desktopBackend interface {
 type desktopState struct {
 	backend       desktopBackend
 	clipboardHWND uintptr
+	lastDisplay   int
 	lastWidth     int
 	lastHeight    int
 	wheelAccumX   float64
 	wheelAccumY   float64
-	heldButtons   [3]bool
+	heldButtons   [5]bool
 	heldKeys      map[string]keySpec
 }
 
@@ -462,22 +462,23 @@ func newDesktopStateWithHWND(b desktopBackend, hwnd uintptr) *desktopState {
 	}
 }
 
-func (s *desktopState) checkScreenDimensions(wantW, wantH int) (int, int, error) {
-	curW, curH := s.backend.screenSize()
-	if curW <= 0 || curH <= 0 {
+// resolveDisplay returns the selected monitor and all monitors after checking the client's frame size against it.
+func (s *desktopState) resolveDisplay(display, wantW, wantH int) (Display, []Display, error) {
+	all := orderDisplays(s.backend.displays())
+	cur, ok := displayByIndex(all, display)
+	if !ok || cur.Width <= 0 || cur.Height <= 0 {
 		_ = s.releaseAll()
-		return 0, 0, fmt.Errorf("no primary monitor: %dx%d", curW, curH)
+		return Display{}, nil, fmt.Errorf("display %d is not available", display)
 	}
-	if s.lastWidth != 0 && s.lastHeight != 0 && (s.lastWidth != curW || s.lastHeight != curH) {
-		s.lastWidth, s.lastHeight = curW, curH
+	if s.lastWidth != 0 && s.lastHeight != 0 && s.lastDisplay == display && (s.lastWidth != cur.Width || s.lastHeight != cur.Height) {
 		_ = s.releaseAll()
 	}
-	s.lastWidth, s.lastHeight = curW, curH
-	if wantW != curW || wantH != curH {
+	s.lastDisplay, s.lastWidth, s.lastHeight = display, cur.Width, cur.Height
+	if wantW != cur.Width || wantH != cur.Height {
 		_ = s.releaseAll()
-		return 0, 0, fmt.Errorf("desktop size mismatch: input %dx%d != current %dx%d", wantW, wantH, curW, curH)
+		return Display{}, nil, fmt.Errorf("desktop size mismatch: input %dx%d != current %dx%d", wantW, wantH, cur.Width, cur.Height)
 	}
-	return curW, curH, nil
+	return cur, all, nil
 }
 
 func (s *desktopState) apply(in Input) error {
@@ -487,20 +488,19 @@ func (s *desktopState) apply(in Input) error {
 
 	switch in.Type {
 	case "pointer":
-		curW, curH, err := s.checkScreenDimensions(in.Width, in.Height)
+		cur, all, err := s.resolveDisplay(in.Display, in.Width, in.Height)
 		if err != nil {
 			return err
 		}
-		absX := normalizeToAbsolute(in.X, curW)
-		absY := normalizeToAbsolute(in.Y, curH)
-		flags := uint32(mouseEventMove | mouseEventAbsolute)
+		absX, absY := virtualDeskAbsolute(in.X, in.Y, cur, all)
+		flags := uint32(mouseEventMove | mouseEventAbsolute | mouseEventVirtualDesk)
 		switch in.Kind {
 		case "down":
 			flags |= buttonDownFlag(in.Button)
 		case "up":
 			flags |= buttonUpFlag(in.Button)
 		}
-		if err := s.backend.sendInputs([]winInput{newMouseWinInput(absX, absY, 0, flags)}); err != nil {
+		if err := s.backend.sendInputs([]winInput{newMouseWinInput(absX, absY, buttonMouseData(in.Button), flags)}); err != nil {
 			_ = s.releaseAll()
 			return err
 		}
@@ -513,12 +513,11 @@ func (s *desktopState) apply(in Input) error {
 		return nil
 
 	case "wheel":
-		curW, curH, err := s.checkScreenDimensions(in.Width, in.Height)
+		cur, all, err := s.resolveDisplay(in.Display, in.Width, in.Height)
 		if err != nil {
 			return err
 		}
-		absX := normalizeToAbsolute(in.X, curW)
-		absY := normalizeToAbsolute(in.Y, curH)
+		absX, absY := virtualDeskAbsolute(in.X, in.Y, cur, all)
 
 		s.wheelAccumX += clampWheelDelta(in.DX)
 		s.wheelAccumY += clampWheelDelta(in.DY)
@@ -527,18 +526,18 @@ func (s *desktopState) apply(in Input) error {
 		stepsY := int32(s.wheelAccumY / wheelDelta)
 
 		inputs := make([]winInput, 0, 3)
-		inputs = append(inputs, newMouseWinInput(absX, absY, 0, mouseEventMove|mouseEventAbsolute))
+		inputs = append(inputs, newMouseWinInput(absX, absY, 0, mouseEventMove|mouseEventAbsolute|mouseEventVirtualDesk))
 		if stepsY != 0 {
 			s.wheelAccumY -= float64(stepsY) * wheelDelta
 			// Browser positive DY scrolls down; Win32 MOUSEEVENTF_WHEEL negative delta scrolls down.
 			wheelAmount := -stepsY * int32(wheelDelta)
-			inputs = append(inputs, newMouseWinInput(absX, absY, uint32(wheelAmount), mouseEventWheel|mouseEventAbsolute))
+			inputs = append(inputs, newMouseWinInput(absX, absY, uint32(wheelAmount), mouseEventWheel|mouseEventAbsolute|mouseEventVirtualDesk))
 		}
 		if stepsX != 0 {
 			s.wheelAccumX -= float64(stepsX) * wheelDelta
 			// Browser positive DX scrolls right; Win32 MOUSEEVENTF_HWHEEL positive delta scrolls right.
 			wheelAmount := stepsX * int32(wheelDelta)
-			inputs = append(inputs, newMouseWinInput(absX, absY, uint32(wheelAmount), mouseEventHWheel|mouseEventAbsolute))
+			inputs = append(inputs, newMouseWinInput(absX, absY, uint32(wheelAmount), mouseEventHWheel|mouseEventAbsolute|mouseEventVirtualDesk))
 		}
 		if err := s.backend.sendInputs(inputs); err != nil {
 			_ = s.releaseAll()
@@ -593,7 +592,7 @@ func (s *desktopState) releaseAll() error {
 	var inputs []winInput
 	for btn := range s.heldButtons {
 		if s.heldButtons[btn] {
-			inputs = append(inputs, newMouseWinInput(0, 0, 0, buttonUpFlag(btn)))
+			inputs = append(inputs, newMouseWinInput(0, 0, buttonMouseData(btn), buttonUpFlag(btn)))
 			s.heldButtons[btn] = false
 		}
 	}

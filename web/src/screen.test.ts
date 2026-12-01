@@ -1,15 +1,26 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import {
+  chordMessages,
+  computeCursorOverlayRect,
   computeRenderedImageRect,
   createFrameDecoderQueue,
+  CursorShapeStore,
+  cursorCss,
   isAllowedKeyCode,
+  isPointerButton,
+  loadDisplayChoice,
   mapPointerToFrame,
   MAX_CLIPBOARD_TEXT_BYTES,
+  MAX_CURSOR_SHAPES,
   MAX_INPUT_TEXT_BYTES,
   normalizeWheelDelta,
   parseControlMessage,
+  parseDisplays,
   parseStreamMessage,
   RemoteInputSession,
+  SPECIAL_KEY_CHORDS,
+  resolveDisplay,
+  saveDisplayChoice,
   validateClipboardText,
   validateTextInput,
   type DecodedFrame,
@@ -263,6 +274,7 @@ describe("RemoteInputSession control, stuck-key prevention, and clipboard ack-be
       version: 1,
       controlAllowed: true,
       clipboardAllowed: false,
+      displays: [],
     });
     expect(parseControlMessage('{"type":"control","state":"granted"}')).toEqual({
       type: "control",
@@ -274,5 +286,179 @@ describe("RemoteInputSession control, stuck-key prevention, and clipboard ack-be
       revision: 3,
     });
     expect(parseControlMessage('{"type":"ack","id":"cb-1"}')).toEqual({ type: "ack", id: "cb-1" });
+  });
+});
+
+describe("pointer buttons and special key chords", () => {
+  test("accepts buttons 0 to 4 and rejects others", () => {
+    for (const b of [0, 1, 2, 3, 4]) expect(isPointerButton(b)).toBe(true);
+    for (const b of [-1, 5, 1.5, "3", null]) expect(isPointerButton(b)).toBe(false);
+  });
+
+  test("tracks back/forward buttons as held and releases them", () => {
+    const session = new RemoteInputSession();
+    const coords = { x: 0.5, y: 0.5, width: 1920, height: 1080 };
+    session.recordPointerDown(3, coords);
+    session.recordPointerDown(4, coords);
+    const released = session.drainHeldInputs({ width: 1920, height: 1080 });
+    expect(released.map((m) => (m as { button: number }).button)).toEqual([3, 4]);
+    expect(session.heldButtons.size).toBe(0);
+  });
+
+  test("chord presses keys in order and releases them in reverse", () => {
+    expect(chordMessages(["AltLeft", "Tab"])).toEqual([
+      { type: "key", code: "AltLeft", down: true },
+      { type: "key", code: "Tab", down: true },
+      { type: "key", code: "Tab", down: false },
+      { type: "key", code: "AltLeft", down: false },
+    ]);
+  });
+
+  test("every special chord uses whitelisted key codes", () => {
+    for (const chord of SPECIAL_KEY_CHORDS) {
+      for (const code of chord.codes) expect(isAllowedKeyCode(code)).toBe(true);
+    }
+  });
+});
+
+describe("remote cursor messages", () => {
+  // Smallest valid PNG header bytes; the validator only checks the signature, the browser decodes the rest.
+  const png = btoa("\x89PNG\r\n\x1a\n" + "payload");
+  const shape = { type: "cursor-shape", id: 3, png, hotX: 1, hotY: 2, width: 32, height: 32 };
+  const parse = (v: unknown) => parseControlMessage(JSON.stringify(v));
+
+  test("accepts a well-formed shape and position", () => {
+    expect(parse(shape)).toEqual(shape);
+    expect(parse({ type: "cursor", id: 3, x: 0.25, y: 1, visible: true })).toEqual({
+      type: "cursor",
+      id: 3,
+      x: 0.25,
+      y: 1,
+      visible: true,
+    });
+    expect(parse({ type: "cursor", id: 0, x: 0, y: 0, visible: false })).not.toBeNull();
+  });
+
+  test("rejects bad base64, non-PNG data, and oversized or inconsistent shapes", () => {
+    expect(parse({ ...shape, png: "not base64!" })).toBeNull();
+    expect(parse({ ...shape, png: "abc" })).toBeNull();
+    expect(parse({ ...shape, png: btoa("GIF89a-not-a-png") })).toBeNull();
+    expect(parse({ ...shape, png: "" })).toBeNull();
+    expect(parse({ ...shape, png: "A".repeat(200 * 1024) })).toBeNull();
+    expect(parse({ ...shape, width: 257 })).toBeNull();
+    expect(parse({ ...shape, height: 0 })).toBeNull();
+    expect(parse({ ...shape, hotX: 32 })).toBeNull();
+    expect(parse({ ...shape, hotY: -1 })).toBeNull();
+    expect(parse({ ...shape, hotX: 1.5 })).toBeNull();
+    expect(parse({ ...shape, id: 0 })).toBeNull();
+    expect(parse({ ...shape, id: "3" })).toBeNull();
+  });
+
+  test("rejects out-of-range or mistyped positions", () => {
+    expect(parse({ type: "cursor", id: 1, x: 1.1, y: 0, visible: true })).toBeNull();
+    expect(parse({ type: "cursor", id: 1, x: 0, y: -0.1, visible: true })).toBeNull();
+    expect(parse({ type: "cursor", id: 1, x: "0", y: 0, visible: true })).toBeNull();
+    expect(parse({ type: "cursor", id: 1, x: 0, y: 0, visible: 1 })).toBeNull();
+    expect(parse({ type: "cursor", id: -1, x: 0, y: 0, visible: true })).toBeNull();
+    expect(parse({ type: "cursor", id: 1, x: null, y: 0, visible: true })).toBeNull();
+  });
+
+  test("builds a CSS cursor with the hotspot and a fallback", () => {
+    expect(cursorCss(shape)).toBe(`url(data:image/png;base64,${png}) 1 2, default`);
+  });
+
+  test("shape store keeps a bounded number of shapes, dropping the oldest", () => {
+    const store = new CursorShapeStore();
+    for (let id = 1; id <= MAX_CURSOR_SHAPES + 1; id++) store.add({ ...shape, id });
+    expect(store.get(1)).toBeUndefined();
+    expect(store.get(2)).toBeDefined();
+    expect(store.get(MAX_CURSOR_SHAPES + 1)).toBeDefined();
+    store.clear();
+    expect(store.get(2)).toBeUndefined();
+  });
+});
+
+describe("remote cursor overlay placement", () => {
+  const shape = { hotX: 4, hotY: 6, width: 32, height: 32 };
+
+  test("maps the hotspot through the rendered image rect, offset by the hotspot", () => {
+    // 1920x1080 frame drawn at half size inside the overlay's coordinate space.
+    const rendered = { left: 10, top: 20, width: 960, height: 540 };
+    const rect = computeCursorOverlayRect(rendered, { width: 1920, height: 1080 }, { x: 0.5, y: 0.5 }, shape);
+    expect(rect).toEqual({ left: 10 + 480 - 2, top: 20 + 270 - 3, width: 16, height: 16 });
+  });
+
+  test("a letterboxed image rect places the cursor inside the active area only", () => {
+    const rendered = computeRenderedImageRect({ left: 0, top: 0, width: 480, height: 300 }, { width: 1920, height: 1080 }, "fit")!;
+    const rect = computeCursorOverlayRect(rendered, { width: 1920, height: 1080 }, { x: 0, y: 0 }, { hotX: 0, hotY: 0, width: 8, height: 8 })!;
+    expect(rect.left).toBe(0);
+    expect(rect.top).toBe(15);
+    expect(rect.width).toBe(2);
+  });
+
+  test("original size keeps the cursor at native size", () => {
+    const rendered = { left: 0, top: 0, width: 1920, height: 1080 };
+    const rect = computeCursorOverlayRect(rendered, { width: 1920, height: 1080 }, { x: 1, y: 1 }, shape)!;
+    expect(rect).toEqual({ left: 1916, top: 1074, width: 32, height: 32 });
+  });
+
+  test("returns null for an unusable rendered rect or position", () => {
+    expect(computeCursorOverlayRect({ left: 0, top: 0, width: 0, height: 10 }, { width: 10, height: 10 }, { x: 0, y: 0 }, shape)).toBeNull();
+    expect(computeCursorOverlayRect({ left: 0, top: 0, width: 10, height: 10 }, { width: 0, height: 10 }, { x: 0, y: 0 }, shape)).toBeNull();
+    expect(computeCursorOverlayRect({ left: 0, top: 0, width: 10, height: 10 }, { width: 10, height: 10 }, { x: NaN, y: 0 }, shape)).toBeNull();
+  });
+});
+
+describe("display selection", () => {
+  const display = (index: number, extra: Record<string, unknown> = {}) => ({
+    index, name: `\\.\DISPLAY${index + 1}`, x: index * 1920, y: 0, width: 1920, height: 1080, primary: index === 0, ...extra,
+  });
+
+  test("hello carries a validated display list and older hosts yield an empty list", () => {
+    const hello = (extra: object) => JSON.stringify({ type: "hello", version: 1, controlAllowed: true, clipboardAllowed: false, ...extra });
+    expect(parseControlMessage(hello({ displays: [display(0), display(1)] }))).toMatchObject({ displays: [display(0), display(1)] });
+    expect(parseControlMessage(hello({}))).toMatchObject({ displays: [] });
+  });
+
+  test("rejects the whole list when any entry is malformed or out of order", () => {
+    for (const displays of [
+      [display(1)],
+      [display(0), display(2)],
+      [display(0, { width: 0 })],
+      [display(0, { width: 1.5 })],
+      [display(0, { primary: "yes" })],
+      [display(0, { name: 5 })],
+      [display(0), null],
+      "displays",
+      { 0: display(0) },
+    ]) {
+      expect(parseDisplays(displays)).toEqual([]);
+    }
+    expect(parseDisplays(Array.from({ length: 17 }, (_, i) => display(i)))).toEqual([]);
+  });
+
+  test("keeps negative origins and falls back to the primary for a vanished monitor", () => {
+    const list = parseDisplays([display(0), display(1, { x: -1920 })]);
+    expect(list[1].x).toBe(-1920);
+    expect(resolveDisplay(list, 1)).toBe(1);
+    expect(resolveDisplay(list, 4)).toBe(0);
+    expect(resolveDisplay([], 1)).toBe(0);
+  });
+
+  test("remembers the choice per machine and survives unavailable storage", () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal("localStorage", { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) });
+    expect(loadDisplayChoice("alpha")).toBe(0);
+    saveDisplayChoice("alpha", 2);
+    expect(loadDisplayChoice("alpha")).toBe(2);
+    expect(loadDisplayChoice("beta")).toBe(0);
+    store.set("agenttree.screen.display.beta", "-3");
+    expect(loadDisplayChoice("beta")).toBe(0);
+    store.set("agenttree.screen.display.beta", "junk");
+    expect(loadDisplayChoice("beta")).toBe(0);
+    vi.stubGlobal("localStorage", { getItem: () => { throw new Error("blocked"); }, setItem: () => { throw new Error("blocked"); } });
+    expect(loadDisplayChoice("alpha")).toBe(0);
+    expect(() => saveDisplayChoice("alpha", 1)).not.toThrow();
+    vi.unstubAllGlobals();
   });
 });

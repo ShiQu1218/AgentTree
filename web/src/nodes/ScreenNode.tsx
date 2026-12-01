@@ -16,22 +16,46 @@ import { HardwareVideo, validVideoProfile, type VideoProfile } from "./HardwareV
 import { DirectVideo } from "./DirectVideo";
 import { Fields } from "./Fields";
 import {
+  chordMessages,
+  computeCursorOverlayRect,
+  computeRenderedImageRect,
   createFrameDecoderQueue,
+  CursorShapeStore,
+  cursorCss,
   HEARTBEAT_INTERVAL_MS,
   isAllowedKeyCode,
+  loadDisplayChoice,
   isPointerButton,
   mapPointerToFrame,
   normalizeWheelDelta,
   parseControlMessage,
   PROTOCOL_VERSION,
   RemoteInputSession,
+  SPECIAL_KEY_CHORDS,
+  resolveDisplay,
+  saveDisplayChoice,
   validateClipboardText,
   validateTextInput,
   type ControlClientMessage,
   type ControlState,
+  type DisplayInfo,
   type FrameSize,
   type ScaleMode,
 } from "../screen";
+
+const specialKeyLabels: Record<string, string> = {
+  win: text.screenKeyWin,
+  altTab: text.screenKeyAltTab,
+  ctrlEsc: text.screenKeyCtrlEsc,
+  ctrlShiftEsc: text.screenKeyCtrlShiftEsc,
+  altF4: text.screenKeyAltF4,
+  printScreen: text.screenKeyPrintScreen,
+};
+
+// Back/forward buttons would otherwise navigate the browser away from the remote screen.
+const preventBrowserNavButtons = (e: { button: number; preventDefault(): void }) => {
+  if (e.button === 3 || e.button === 4) e.preventDefault();
+};
 
 export function ScreenFace({ data }: { data: NodeData }) {
   return <>
@@ -55,6 +79,8 @@ function ScreenSession({ data }: { data: NodeData }) {
   const directAvailable=typeof VideoDecoder!=="undefined"&&window.isSecureContext;
   const [lowLatency,setLowLatency]=useState(directAvailable);
   const [frameSize, setFrameSize] = useState<FrameSize | null>(null);
+  const [displays, setDisplays] = useState<DisplayInfo[]>([]);
+  const [display, setDisplay] = useState(() => (machine ? loadDisplayChoice(machine) : 0));
   const [scaleMode, setScaleMode] = useState<ScaleMode>("fit");
   const [isFullscreen, setIsFullscreen] = useState(false);
 
@@ -78,6 +104,11 @@ function ScreenSession({ data }: { data: NodeData }) {
   const sessionRef = useRef(new RemoteInputSession());
   const frameRef = useRef<FrameSize | null>(null);
   const controlStateRef = useRef<ControlState>("readonly");
+  const cursorOverlayRef = useRef<HTMLImageElement>(null);
+  const cursorShapesRef = useRef(new CursorShapeStore());
+  const remoteCursorRef = useRef<{ id: number; x: number; y: number; visible: boolean } | null>(null);
+  const pointerOverRef = useRef(false);
+  const applyCursorRef = useRef<() => void>(() => {});
   const controlAllowedRef = useRef(false);
   const clipboardAllowedRef = useRef(false);
   const clipboardEnabledRef = useRef(false);
@@ -148,9 +179,84 @@ function ScreenSession({ data }: { data: NodeData }) {
     resetControlToReadOnly("readonly");
   };
 
+  // While controlling and hovering, the browser draws the remote cursor itself (no network delay). Otherwise an
+  // overlay image shows it at the position the host reports.
+  const applyCursor = () => {
+    const display = displayRef.current;
+    if (!display) return;
+    const cur = remoteCursorRef.current;
+    const shape = cur && cur.id ? cursorShapesRef.current.get(cur.id) : undefined;
+    const local = controlStateRef.current === "granted" && pointerOverRef.current;
+    // No cursor data at all means an older host that still paints the cursor into the video.
+    display.style.cursor = !local ? "" : !cur || !cur.visible ? "none" : shape ? cursorCss(shape) : "default";
+
+    const overlay = cursorOverlayRef.current;
+    if (!overlay) return;
+    const media = hardware ? (lowLatency ? canvasRef.current : videoRef.current) : imageRef.current;
+    const frame = frameRef.current;
+    let rect = null;
+    if (!local && cur?.visible && shape && media && frame) {
+      const rendered = computeRenderedImageRect(media.getBoundingClientRect(), frame, scaleMode);
+      const box = display.getBoundingClientRect();
+      // Canvas zoom scales the node with a CSS transform; the overlay lives in untransformed layout pixels.
+      const zoom = display.offsetWidth > 0 ? box.width / display.offsetWidth : 1;
+      if (rendered && zoom > 0) {
+        rect = computeCursorOverlayRect(
+          {
+            left: (rendered.left - box.left) / zoom - display.clientLeft + display.scrollLeft,
+            top: (rendered.top - box.top) / zoom - display.clientTop + display.scrollTop,
+            width: rendered.width / zoom,
+            height: rendered.height / zoom,
+          },
+          frame,
+          cur,
+          shape,
+        );
+      }
+    }
+    if (!rect || !shape) {
+      overlay.style.display = "none";
+      return;
+    }
+    if (overlay.dataset.shape !== String(shape.id)) {
+      overlay.src = `data:image/png;base64,${shape.png}`;
+      overlay.dataset.shape = String(shape.id);
+    }
+    overlay.style.display = "block";
+    overlay.style.left = `${rect.left}px`;
+    overlay.style.top = `${rect.top}px`;
+    overlay.style.width = `${rect.width}px`;
+    overlay.style.height = `${rect.height}px`;
+  };
+  applyCursorRef.current = applyCursor;
+
+  useEffect(() => {
+    applyCursorRef.current();
+  }, [controlState, scaleMode, frameSize, hardware, lowLatency, image]);
+
+  useEffect(() => {
+    const display = displayRef.current;
+    if (!display || typeof ResizeObserver === "undefined") return;
+    // Deferred a frame so overlay writes never land inside the observer callback (avoids loop warnings).
+    let frameId = 0;
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frameId);
+      frameId = requestAnimationFrame(() => applyCursorRef.current());
+    });
+    observer.observe(display);
+    return () => {
+      cancelAnimationFrame(frameId);
+      observer.disconnect();
+    };
+  }, []);
+
   const focusInteractiveSurface = () => {
     imeInputRef.current?.focus({ preventScroll: true });
   };
+
+  useEffect(() => {
+    if (machine) setDisplay(loadDisplayChoice(machine));
+  }, [machine]);
 
   useEffect(() => {
     const onFullscreenChange = () => {
@@ -159,6 +265,14 @@ function ScreenSession({ data }: { data: NodeData }) {
     document.addEventListener("fullscreenchange", onFullscreenChange);
     return () => document.removeEventListener("fullscreenchange", onFullscreenChange);
   }, []);
+
+  // Keyboard Lock (Chromium only) delivers Win, Alt+Tab, Esc, Ctrl+W etc. to the page while fullscreen and controlling.
+  useEffect(() => {
+    const keyboard = (navigator as Navigator & { keyboard?: { lock?: () => Promise<void>; unlock?: () => void } }).keyboard;
+    if (!keyboard?.lock || !isFullscreen || controlState !== "granted") return;
+    void keyboard.lock().catch(() => {});
+    return () => keyboard.unlock?.();
+  }, [isFullscreen, controlState]);
 
   // Legacy read-only connection when remoteDesktop: 1 is not offered.
   useEffect(() => {
@@ -214,6 +328,7 @@ function ScreenSession({ data }: { data: NodeData }) {
       protocolErrorRef.current = undefined;
       setProtocolError(undefined);
       setStatusError(undefined);
+      setDisplays([]);
       resetControlToReadOnly("readonly");
       return;
     }
@@ -275,6 +390,7 @@ function ScreenSession({ data }: { data: NodeData }) {
 
       const endpoint = new URL(`/api/v1/m/${encodeURIComponent(machine)}/screen/stream/ws`, location.href);
       endpoint.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+      if (display) endpoint.searchParams.set("display", String(display));
       streamSocket = new WebSocket(endpoint);
       streamSocket.binaryType = "blob";
       streamSocket.onmessage = (event: MessageEvent<unknown>) => {
@@ -298,11 +414,20 @@ function ScreenSession({ data }: { data: NodeData }) {
       };
     };
 
+    const resetRemoteCursor = () => {
+      remoteCursorRef.current = null;
+      cursorShapesRef.current.clear();
+      const overlay = cursorOverlayRef.current;
+      if (overlay) delete overlay.dataset.shape;
+      applyCursorRef.current();
+    };
+
     const connectControl = () => {
       const endpoint = new URL(`/api/v1/m/${encodeURIComponent(machine)}/screen/control/ws`, location.href);
       endpoint.protocol = location.protocol === "https:" ? "wss:" : "ws:";
       controlSocket = new WebSocket(endpoint);
       controlSocketRef.current = controlSocket;
+      resetRemoteCursor();
 
       controlSocket.onmessage = (event: MessageEvent<unknown>) => {
         if (stopped || typeof event.data !== "string") return;
@@ -310,6 +435,14 @@ function ScreenSession({ data }: { data: NodeData }) {
         if (!msg) return;
 
         switch (msg.type) {
+          case "cursor-shape":
+            cursorShapesRef.current.add(msg);
+            applyCursorRef.current();
+            break;
+          case "cursor":
+            remoteCursorRef.current = { id: msg.id, x: msg.x, y: msg.y, visible: msg.visible };
+            applyCursorRef.current();
+            break;
           case "hello": {
             if (msg.version !== PROTOCOL_VERSION) {
               handleUnsupportedVersion();
@@ -317,6 +450,14 @@ function ScreenSession({ data }: { data: NodeData }) {
             }
             const allowCtrl = Boolean(msg.controlAllowed && !protocolErrorRef.current);
             const allowClip = Boolean(msg.clipboardAllowed && allowCtrl);
+            setDisplays(msg.displays);
+            const wanted = resolveDisplay(msg.displays, display);
+            if (wanted !== display) {
+              // The remembered monitor is gone (or the host lists none): fall back to the primary one.
+              setDisplay(wanted);
+              return;
+            }
+            if (wanted !== 0) sendControl({ type: "display", index: wanted });
             controlAllowedRef.current = allowCtrl;
             clipboardAllowedRef.current = allowClip;
             setControlAllowed(allowCtrl);
@@ -405,6 +546,7 @@ function ScreenSession({ data }: { data: NodeData }) {
         setControlAllowed(false);
         setClipboardAllowed(false);
         resetControlToReadOnly("readonly");
+        resetRemoteCursor();
         controlRetry = setTimeout(connectControl, 2000);
       };
     };
@@ -454,7 +596,7 @@ function ScreenSession({ data }: { data: NodeData }) {
       setFrameSize(null);
       setImage(undefined);
     };
-  }, [machine, isRemoteDesktop, hardware,lowLatency]);
+  }, [machine, isRemoteDesktop, hardware,lowLatency, display]);
 
   const getPointerCoords = (clientX: number, clientY: number, clamp: boolean) => {
     const imgEl = hardware ? (lowLatency?canvasRef.current:videoRef.current) : imageRef.current;
@@ -539,6 +681,8 @@ function ScreenSession({ data }: { data: NodeData }) {
 
   const handlePointerUp = (e: PointerEvent<HTMLDivElement>) => {
     if (!isRemoteDesktop || !isPointerButton(e.button)) return;
+
+    preventBrowserNavButtons(e);
 
     if (sessionRef.current.pendingClick && sessionRef.current.pendingClick.button === e.button) {
       const coords =
@@ -817,6 +961,21 @@ function ScreenSession({ data }: { data: NodeData }) {
     triggerClipboardSetAndPaste(clipboardDraft);
   };
 
+  const sendSpecialKeys = (codes: readonly string[]) => {
+    sendHeldRelease();
+    if (controlStateRef.current !== "granted") return;
+    for (const msg of chordMessages(codes)) sendControl(msg);
+    focusInteractiveSurface();
+  };
+
+  const selectDisplay = (index: number) => {
+    if (!machine || index === display) return;
+    sendHeldRelease();
+    saveDisplayChoice(machine, index);
+    setStatusError(undefined);
+    setDisplay(index);
+  };
+
   const toggleFullscreen = () => {
     sendHeldRelease();
     const el = faceRef.current;
@@ -867,6 +1026,18 @@ function ScreenSession({ data }: { data: NodeData }) {
           <span className={`screen-badge ${controlState}`} role="status">
             {statusBadgeText}
           </span>
+          {isRemoteDesktop && displays.length > 1 && (
+            <label>
+              {text.screenDisplay}
+              <select value={display} onChange={(e) => selectDisplay(Number(e.target.value))}>
+                {displays.map((d) => (
+                  <option key={d.index} value={d.index}>
+                    {`${d.index + 1}: ${d.width}×${d.height}${d.primary ? ` (${text.screenDisplayPrimary})` : ""}`}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <button
             type="button"
             aria-pressed={controlState === "granted" || controlState === "acquiring"}
@@ -909,6 +1080,17 @@ function ScreenSession({ data }: { data: NodeData }) {
           >
             {scaleMode === "fit" ? text.screenOriginalSize : text.screenFitWindow}
           </button>
+          {controlState === "granted" &&
+            SPECIAL_KEY_CHORDS.map((chord) => (
+              <button
+                key={chord.id}
+                type="button"
+                title={text.screenSpecialKeys}
+                onClick={() => sendSpecialKeys(chord.codes)}
+              >
+                {specialKeyLabels[chord.id]}
+              </button>
+            ))}
           <button type="button" aria-pressed={isFullscreen} onClick={toggleFullscreen}>
             {isFullscreen ? text.screenExitFullscreen : text.screenFullscreen}
           </button>
@@ -982,12 +1164,22 @@ function ScreenSession({ data }: { data: NodeData }) {
       <div
         ref={displayRef}
         className={`screen-display nodrag nowheel scale-${scaleMode}${controlState === "granted" ? " controlling" : ""}`}
+        onPointerEnter={() => {
+          pointerOverRef.current = true;
+          applyCursor();
+        }}
+        onPointerLeave={() => {
+          pointerOverRef.current = false;
+          applyCursor();
+        }}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerCancel}
         onLostPointerCapture={handleLostPointerCapture}
         onWheel={handleWheel}
+        onMouseUp={preventBrowserNavButtons}
+        onAuxClick={preventBrowserNavButtons}
         onContextMenu={(e) => {
           if (isRemoteDesktop) e.preventDefault();
         }}
@@ -1012,7 +1204,7 @@ function ScreenSession({ data }: { data: NodeData }) {
             tabIndex={0}
           />
         )}
-        {machine && hardware && lowLatency ? <DirectVideo machine={machine} profile={videoProfile} generation={videoGeneration} canvasRef={canvasRef} original={scaleMode==="original"} onReady={(width,height)=>{frameRef.current={width,height};setFrameSize({width,height});setImage("hardware-video");setStatusError(undefined);}} onClosed={(message)=>{releaseControl();frameRef.current=null;setFrameSize(null);setImage(undefined);setStatusError(message);}}/> : machine && hardware ? <HardwareVideo machine={machine} profile={videoProfile} generation={videoGeneration} videoRef={videoRef} original={scaleMode==="original"} onReady={(width,height)=>{frameRef.current={width,height};setFrameSize({width,height});setImage("hardware-video");setStatusError(undefined);}} onClosed={(message)=>{releaseControl();frameRef.current=null;setFrameSize(null);setImage(undefined);setStatusError(message);}}/> : machine && image ? (
+        {machine && hardware && lowLatency ? <DirectVideo machine={machine} profile={videoProfile} display={display} generation={videoGeneration} canvasRef={canvasRef} original={scaleMode==="original"} onReady={(width,height)=>{frameRef.current={width,height};setFrameSize({width,height});setImage("hardware-video");setStatusError(undefined);}} onClosed={(message)=>{releaseControl();frameRef.current=null;setFrameSize(null);setImage(undefined);setStatusError(message);}}/> : machine && hardware ? <HardwareVideo machine={machine} profile={videoProfile} display={display} generation={videoGeneration} videoRef={videoRef} original={scaleMode==="original"} onReady={(width,height)=>{frameRef.current={width,height};setFrameSize({width,height});setImage("hardware-video");setStatusError(undefined);}} onClosed={(message)=>{releaseControl();frameRef.current=null;setFrameSize(null);setImage(undefined);setStatusError(message);}}/> : machine && image ? (
           <img
             ref={imageRef}
             src={image}
@@ -1027,6 +1219,7 @@ function ScreenSession({ data }: { data: NodeData }) {
         ) : (
           <p role="status">{supported === false ? text.screenUnsupported : text.noSignal}</p>
         )}
+        {isRemoteDesktop && <img ref={cursorOverlayRef} className="screen-remote-cursor" alt="" draggable={false} />}
         <span className="sub">{text.resizeScreen}</span>
       </div>
     </div>

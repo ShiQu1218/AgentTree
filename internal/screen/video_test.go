@@ -27,14 +27,18 @@ func TestVideoOptionsAndSourceSize(t *testing.T) {
 			t.Fatalf("%+v -> %dx%d", c, w, h)
 		}
 	}
-	args := strings.Join(videoArgs(3840, 2160, 3840, 2160, VideoOptions{3840, 2160, 60}, false), " ")
-	for _, s := range []string{"ddagrab=framerate=60", "setpts=N/(60*TB)", "h264_nvenc", "-bf 0", "frag_every_frame"} {
+	args := strings.Join(videoArgs(3840, 2160, 3840, 2160, 0, VideoOptions{3840, 2160, 60}, false), " ")
+	for _, s := range []string{"ddagrab=framerate=60:draw_mouse=0", "setpts=N/(60*TB)", "h264_nvenc", "-bf 0", "frag_every_frame"} {
 		if !strings.Contains(args, s) {
 			t.Fatal(args)
 		}
 	}
+	secondary := strings.Join(videoArgs(1920, 1080, 1920, 1080, 2, VideoOptions{1920, 1080, 30}, false), " ")
+	if !strings.Contains(secondary, "ddagrab=output_idx=2:framerate=30") {
+		t.Fatal(secondary)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
-	directArgs := strings.Join(videoArgs(3840, 2160, 3840, 2160, VideoOptions{3840, 2160, 60}, true), " ")
+	directArgs := strings.Join(videoArgs(3840, 2160, 3840, 2160, 0, VideoOptions{3840, 2160, 60}, true), " ")
 	for _, want := range []string{"-zerolatency 1", "-delay 0", "-aud 1", "-g 15", "-f h264"} {
 		if !strings.Contains(directArgs, want) {
 			t.Fatal(directArgs)
@@ -48,7 +52,7 @@ func TestVideoOptionsAndSourceSize(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = m.StartVideo(ctx, VideoOptions{3840, 2160, 60}); err == nil {
+	if _, err = m.StartVideo(ctx, VideoOptions{3840, 2160, 60}, 0); err == nil {
 		t.Fatal("unsupported host started video")
 	}
 }
