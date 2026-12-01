@@ -441,6 +441,37 @@ test("the add-computer card can be dismissed for good", async ({ page }) => {
   await expect(page.getByRole("region", { name: "Add another computer" })).toHaveCount(0);
 });
 
+async function expectNoOverlappingPorts(page: Page, ids: string[]): Promise<void> {
+  for (const id of ids) {
+    const node = page.locator(`[data-id="${id}"]`);
+    await expect(node).toBeVisible();
+    const boxes = await node.locator(".react-flow__handle").evaluateAll((handles) => handles.map((h) => {
+      const r = h.getBoundingClientRect();
+      return { id: h.getAttribute("data-handleid"), left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+    }));
+    for (const [i, a] of boxes.entries()) {
+      for (const b of boxes.slice(i + 1)) {
+        const overlap = a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+        expect(overlap, `${id}: ${a.id} overlaps ${b.id}`).toBe(false);
+      }
+    }
+  }
+}
+
+test("ports do not overlap on a short offline computer", async ({ page }) => {
+  await open(page, [
+    { type: "machines", data: [machine("nA", { self: true, name: "alpha" }), machine("nB", { name: "beta", state: "offline" })] },
+    { type: "snapshot", machine: "nA", data: { nodes: [computer(0)] } },
+    { type: "snapshot", machine: "nB", data: { nodes: [computer(300)] } },
+  ]);
+  await expectNoOverlappingPorts(page, ["nB/computer", "nA/computer"]);
+});
+
+test("ports do not overlap on hosted nodes with inputs", async ({ page }) => {
+  await open(page, plugins({ model: [wire] }));
+  await expectNoOverlappingPorts(page, ["nA/ag", "nB/en"]);
+});
+
 test("computers sharing a name are told apart by DNS name", async ({ page }) => {
   await open(page, [
     { type: "machines", data: [machine("nA", { self: true, name: "alpha" }), machine("nB", { name: "alpha" })] },
