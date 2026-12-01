@@ -7,6 +7,9 @@ export const MAX_INPUT_TEXT_BYTES = 8 * 1024;
 export const HEARTBEAT_INTERVAL_MS = 1000;
 export const MAX_WHEEL_DELTA = 4096;
 export const MAX_SCREEN_DIMENSION = 32767;
+export const MAX_CURSOR_EDGE = 256;
+export const MAX_CURSOR_PNG_BYTES = 128 * 1024;
+export const MAX_CURSOR_SHAPES = 256;
 
 export type ScaleMode = "fit" | "original";
 export type ControlState = "readonly" | "acquiring" | "granted" | "busy";
@@ -43,8 +46,19 @@ export type StreamServerMessage =
   | { type: "frame"; width: number; height: number }
   | { type: "error"; code: string; message: string };
 
+export interface CursorShape {
+  id: number;
+  png: string;
+  hotX: number;
+  hotY: number;
+  width: number;
+  height: number;
+}
+
 export type ControlServerMessage =
   | { type: "hello"; version: number; controlAllowed: boolean; clipboardAllowed: boolean }
+  | ({ type: "cursor-shape" } & CursorShape)
+  | { type: "cursor"; id: number; x: number; y: number; visible: boolean }
   | { type: "control"; state: "granted" | "busy" | "released" }
   | { type: "clipboard"; text: string; revision?: number }
   | { type: "ack"; id: string }
@@ -295,6 +309,83 @@ export function parseStreamMessage(raw: string): StreamServerMessage | null {
   }
 }
 
+const BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+const PNG_MAGIC = "\x89PNG\r\n\x1a\n";
+
+function isCursorId(n: unknown): n is number {
+  return typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= 0x7fffffff;
+}
+
+function isCursorEdge(n: unknown): n is number {
+  return typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= MAX_CURSOR_EDGE;
+}
+
+/** Validates a "cursor-shape" payload: strict base64 PNG within size caps and a hotspot inside the image. */
+export function parseCursorShape(obj: Record<string, unknown>): CursorShape | null {
+  const { id, png, hotX, hotY, width, height } = obj;
+  if (!isCursorId(id) || id === 0 || !isCursorEdge(width) || !isCursorEdge(height)) return null;
+  if (typeof hotX !== "number" || !Number.isInteger(hotX) || hotX < 0 || hotX >= width) return null;
+  if (typeof hotY !== "number" || !Number.isInteger(hotY) || hotY < 0 || hotY >= height) return null;
+  if (typeof png !== "string" || png.length === 0 || png.length > Math.ceil((MAX_CURSOR_PNG_BYTES * 4) / 3) + 4) return null;
+  if (!BASE64_RE.test(png)) return null;
+  let head: string;
+  try {
+    head = atob(png.slice(0, 12));
+  } catch {
+    return null;
+  }
+  if (!head.startsWith(PNG_MAGIC)) return null;
+  return { id, png, hotX, hotY, width, height };
+}
+
+/** CSS cursor value for a shape; falls back to the default arrow if the browser rejects the image. */
+export function cursorCss(shape: CursorShape): string {
+  return `url(data:image/png;base64,${shape.png}) ${shape.hotX} ${shape.hotY}, default`;
+}
+
+/** Shapes the host has sent, by id. Bounded; the oldest entry goes first. */
+export class CursorShapeStore {
+  private readonly shapes = new Map<number, CursorShape>();
+
+  add(shape: CursorShape): void {
+    this.shapes.delete(shape.id);
+    this.shapes.set(shape.id, shape);
+    if (this.shapes.size > MAX_CURSOR_SHAPES) {
+      const oldest = this.shapes.keys().next().value;
+      if (oldest !== undefined) this.shapes.delete(oldest);
+    }
+  }
+
+  get(id: number): CursorShape | undefined {
+    return this.shapes.get(id);
+  }
+
+  clear(): void {
+    this.shapes.clear();
+  }
+}
+
+/**
+ * Places the remote cursor image over the rendered screen image. `rendered` is the displayed image rect in the
+ * overlay's own coordinate space; x and y are the normalized hotspot position. The cursor scales with the image.
+ */
+export function computeCursorOverlayRect(
+  rendered: RectLike,
+  frame: FrameSize,
+  pos: { x: number; y: number },
+  shape: Pick<CursorShape, "hotX" | "hotY" | "width" | "height">,
+): RectLike | null {
+  if (!isPositiveFinite(rendered.width) || !isPositiveFinite(rendered.height) || !isPositiveInt(frame.width)) return null;
+  if (!Number.isFinite(pos.x) || !Number.isFinite(pos.y) || !Number.isFinite(rendered.left) || !Number.isFinite(rendered.top)) return null;
+  const scale = rendered.width / frame.width;
+  return {
+    left: rendered.left + pos.x * rendered.width - shape.hotX * scale,
+    top: rendered.top + pos.y * rendered.height - shape.hotY * scale,
+    width: shape.width * scale,
+    height: shape.height * scale,
+  };
+}
+
 export function parseControlMessage(raw: string): ControlServerMessage | null {
   if (typeof raw !== "string" || utf8ByteLength(raw) > MAX_CONTROL_JSON_BYTES) return null;
   let parsed: unknown;
@@ -328,6 +419,20 @@ export function parseControlMessage(raw: string): ControlServerMessage | null {
       const revision = typeof obj.revision === "number" && Number.isFinite(obj.revision) ? obj.revision : undefined;
       return { type: "clipboard", text: valid.text, ...(revision !== undefined ? { revision } : {}) };
     }
+    case "cursor-shape": {
+      const shape = parseCursorShape(obj);
+      return shape ? { type: "cursor-shape", ...shape } : null;
+    }
+    case "cursor":
+      if (
+        isCursorId(obj.id) &&
+        typeof obj.x === "number" && Number.isFinite(obj.x) && obj.x >= 0 && obj.x <= 1 &&
+        typeof obj.y === "number" && Number.isFinite(obj.y) && obj.y >= 0 && obj.y <= 1 &&
+        typeof obj.visible === "boolean"
+      ) {
+        return { type: "cursor", id: obj.id, x: obj.x, y: obj.y, visible: obj.visible };
+      }
+      return null;
     case "ack":
       if (typeof obj.id === "string" && obj.id.length > 0 && obj.id.length <= 128) {
         return { type: "ack", id: obj.id };

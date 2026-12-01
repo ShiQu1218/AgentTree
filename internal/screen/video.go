@@ -39,7 +39,7 @@ func videoArgs(sw, sh, w, h int, o VideoOptions, lowLatency bool) []string {
 	if sw != w || sh != h {
 		filter = fmt.Sprintf("hwdownload,format=bgra,scale=%d:%d,format=nv12,", w, h) + filter
 	}
-	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-f", "lavfi", "-i", fmt.Sprintf("ddagrab=framerate=%d:draw_mouse=1:dup_frames=1", o.FPS), "-vf", filter, "-an", "-c:v", "h264_nvenc", "-preset", "p1", "-tune", "ull", "-profile:v", "main", "-level:v", "5.2", "-bf", "0", "-rc-lookahead", "0", "-b:v", "40M", "-maxrate", "60M", "-flush_packets", "1"}
+	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-f", "lavfi", "-i", fmt.Sprintf("ddagrab=framerate=%d:draw_mouse=0:dup_frames=1", o.FPS), "-vf", filter, "-an", "-c:v", "h264_nvenc", "-preset", "p1", "-tune", "ull", "-profile:v", "main", "-level:v", "5.2", "-bf", "0", "-rc-lookahead", "0", "-b:v", "40M", "-maxrate", "60M", "-flush_packets", "1"}
 	if lowLatency {
 		return append(args, "-zerolatency", "1", "-delay", "0", "-aud", "1", "-g", strconv.Itoa(max(1, o.FPS/4)), "-bufsize", strconv.Itoa(40_000_000/o.FPS), "-f", "h264", "pipe:1")
 	}

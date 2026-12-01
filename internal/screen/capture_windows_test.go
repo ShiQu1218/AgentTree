@@ -151,7 +151,7 @@ func (f *fakeCaptureAPI) drawIconEx(dc uintptr, x, y int, hIcon uintptr, w, h in
 
 func TestCaptureSessionCursorReuseAndPhysicalDimensions(t *testing.T) {
 	api := newFakeCaptureAPI(3840, 2160)
-	sess := newCaptureSession(api)
+	sess := newCaptureSession(api, true)
 
 	// First frame at 4K: physical Width/Height must be 3840x2160 while JPEG is scaled to 1920x1080.
 	frame1, err := sess.captureFrame()
@@ -272,5 +272,17 @@ func BenchmarkCapturePipeline1080pLegacy(b *testing.B) {
 		if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 60}); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+func TestCaptureSessionWithoutCursorLeavesPixelsUntouched(t *testing.T) {
+	api := newFakeCaptureAPI(1920, 1080)
+	sess := newCaptureSession(api, false)
+	defer sess.close()
+	if _, err := sess.captureFrame(); err != nil {
+		t.Fatal(err)
+	}
+	if api.drawnCursor || len(api.deletedObjects) != 0 {
+		t.Fatalf("cursor-less capture touched the cursor: drawn=%v deleted=%v", api.drawnCursor, api.deletedObjects)
 	}
 }

@@ -488,15 +488,13 @@ button:disabled { cursor: default; }
 .screen-display img { width: 100%; height: calc(100% - 24px); object-fit: contain; display: block; user-select: none; }
 .screen-display video { width: 100%; height: calc(100% - 24px); object-fit: contain; display: block; }
 .screen-display canvas { width: 100%; height: calc(100% - 24px); object-fit: contain; display: block; }
-.screen-display.controlling canvas { cursor: none; }
 .screen-display.scale-original canvas { max-width: none; max-height: none; }
-.screen-display.controlling video { cursor: none; }
 .screen-display.scale-original video { max-width: none; max-height: none; }
 .screen-video-stats { position: absolute; bottom: 22px; left: 8px; background: #101419cc; color: white; font-size: 10px; pointer-events: none; }
 .screen-toolbar input { width: 70px; color: inherit; background: var(--bg); border: 1px solid var(--border); }
-.screen-display.controlling img { cursor: none; }
 .screen-display.scale-original { overflow: auto; }
 .screen-display.scale-original img { object-fit: none; max-width: none; max-height: none; }
+.screen-display img.screen-remote-cursor { display: none; position: absolute; width: auto; height: auto; max-width: none; max-height: none; object-fit: fill; pointer-events: none; }
 .screen-ime-input {
   position: absolute;
   top: 0;

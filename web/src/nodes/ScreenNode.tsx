@@ -17,7 +17,11 @@ import { DirectVideo } from "./DirectVideo";
 import { Fields } from "./Fields";
 import {
   chordMessages,
+  computeCursorOverlayRect,
+  computeRenderedImageRect,
   createFrameDecoderQueue,
+  CursorShapeStore,
+  cursorCss,
   HEARTBEAT_INTERVAL_MS,
   isAllowedKeyCode,
   isPointerButton,
@@ -94,6 +98,11 @@ function ScreenSession({ data }: { data: NodeData }) {
   const sessionRef = useRef(new RemoteInputSession());
   const frameRef = useRef<FrameSize | null>(null);
   const controlStateRef = useRef<ControlState>("readonly");
+  const cursorOverlayRef = useRef<HTMLImageElement>(null);
+  const cursorShapesRef = useRef(new CursorShapeStore());
+  const remoteCursorRef = useRef<{ id: number; x: number; y: number; visible: boolean } | null>(null);
+  const pointerOverRef = useRef(false);
+  const applyCursorRef = useRef<() => void>(() => {});
   const controlAllowedRef = useRef(false);
   const clipboardAllowedRef = useRef(false);
   const clipboardEnabledRef = useRef(false);
@@ -163,6 +172,77 @@ function ScreenSession({ data }: { data: NodeData }) {
     }
     resetControlToReadOnly("readonly");
   };
+
+  // While controlling and hovering, the browser draws the remote cursor itself (no network delay). Otherwise an
+  // overlay image shows it at the position the host reports.
+  const applyCursor = () => {
+    const display = displayRef.current;
+    if (!display) return;
+    const cur = remoteCursorRef.current;
+    const shape = cur && cur.id ? cursorShapesRef.current.get(cur.id) : undefined;
+    const local = controlStateRef.current === "granted" && pointerOverRef.current;
+    // No cursor data at all means an older host that still paints the cursor into the video.
+    display.style.cursor = !local ? "" : !cur || !cur.visible ? "none" : shape ? cursorCss(shape) : "default";
+
+    const overlay = cursorOverlayRef.current;
+    if (!overlay) return;
+    const media = hardware ? (lowLatency ? canvasRef.current : videoRef.current) : imageRef.current;
+    const frame = frameRef.current;
+    let rect = null;
+    if (!local && cur?.visible && shape && media && frame) {
+      const rendered = computeRenderedImageRect(media.getBoundingClientRect(), frame, scaleMode);
+      const box = display.getBoundingClientRect();
+      // Canvas zoom scales the node with a CSS transform; the overlay lives in untransformed layout pixels.
+      const zoom = display.offsetWidth > 0 ? box.width / display.offsetWidth : 1;
+      if (rendered && zoom > 0) {
+        rect = computeCursorOverlayRect(
+          {
+            left: (rendered.left - box.left) / zoom - display.clientLeft + display.scrollLeft,
+            top: (rendered.top - box.top) / zoom - display.clientTop + display.scrollTop,
+            width: rendered.width / zoom,
+            height: rendered.height / zoom,
+          },
+          frame,
+          cur,
+          shape,
+        );
+      }
+    }
+    if (!rect || !shape) {
+      overlay.style.display = "none";
+      return;
+    }
+    if (overlay.dataset.shape !== String(shape.id)) {
+      overlay.src = `data:image/png;base64,${shape.png}`;
+      overlay.dataset.shape = String(shape.id);
+    }
+    overlay.style.display = "block";
+    overlay.style.left = `${rect.left}px`;
+    overlay.style.top = `${rect.top}px`;
+    overlay.style.width = `${rect.width}px`;
+    overlay.style.height = `${rect.height}px`;
+  };
+  applyCursorRef.current = applyCursor;
+
+  useEffect(() => {
+    applyCursorRef.current();
+  }, [controlState, scaleMode, frameSize, hardware, lowLatency, image]);
+
+  useEffect(() => {
+    const display = displayRef.current;
+    if (!display || typeof ResizeObserver === "undefined") return;
+    // Deferred a frame so overlay writes never land inside the observer callback (avoids loop warnings).
+    let frameId = 0;
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frameId);
+      frameId = requestAnimationFrame(() => applyCursorRef.current());
+    });
+    observer.observe(display);
+    return () => {
+      cancelAnimationFrame(frameId);
+      observer.disconnect();
+    };
+  }, []);
 
   const focusInteractiveSurface = () => {
     imeInputRef.current?.focus({ preventScroll: true });
@@ -322,11 +402,20 @@ function ScreenSession({ data }: { data: NodeData }) {
       };
     };
 
+    const resetRemoteCursor = () => {
+      remoteCursorRef.current = null;
+      cursorShapesRef.current.clear();
+      const overlay = cursorOverlayRef.current;
+      if (overlay) delete overlay.dataset.shape;
+      applyCursorRef.current();
+    };
+
     const connectControl = () => {
       const endpoint = new URL(`/api/v1/m/${encodeURIComponent(machine)}/screen/control/ws`, location.href);
       endpoint.protocol = location.protocol === "https:" ? "wss:" : "ws:";
       controlSocket = new WebSocket(endpoint);
       controlSocketRef.current = controlSocket;
+      resetRemoteCursor();
 
       controlSocket.onmessage = (event: MessageEvent<unknown>) => {
         if (stopped || typeof event.data !== "string") return;
@@ -334,6 +423,14 @@ function ScreenSession({ data }: { data: NodeData }) {
         if (!msg) return;
 
         switch (msg.type) {
+          case "cursor-shape":
+            cursorShapesRef.current.add(msg);
+            applyCursorRef.current();
+            break;
+          case "cursor":
+            remoteCursorRef.current = { id: msg.id, x: msg.x, y: msg.y, visible: msg.visible };
+            applyCursorRef.current();
+            break;
           case "hello": {
             if (msg.version !== PROTOCOL_VERSION) {
               handleUnsupportedVersion();
@@ -429,6 +526,7 @@ function ScreenSession({ data }: { data: NodeData }) {
         setControlAllowed(false);
         setClipboardAllowed(false);
         resetControlToReadOnly("readonly");
+        resetRemoteCursor();
         controlRetry = setTimeout(connectControl, 2000);
       };
     };
@@ -1026,6 +1124,14 @@ function ScreenSession({ data }: { data: NodeData }) {
       <div
         ref={displayRef}
         className={`screen-display nodrag nowheel scale-${scaleMode}${controlState === "granted" ? " controlling" : ""}`}
+        onPointerEnter={() => {
+          pointerOverRef.current = true;
+          applyCursor();
+        }}
+        onPointerLeave={() => {
+          pointerOverRef.current = false;
+          applyCursor();
+        }}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
@@ -1073,6 +1179,7 @@ function ScreenSession({ data }: { data: NodeData }) {
         ) : (
           <p role="status">{supported === false ? text.screenUnsupported : text.noSignal}</p>
         )}
+        {isRemoteDesktop && <img ref={cursorOverlayRef} className="screen-remote-cursor" alt="" draggable={false} />}
         <span className="sub">{text.resizeScreen}</span>
       </div>
     </div>

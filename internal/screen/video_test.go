@@ -25,7 +25,7 @@ func TestVideoOptionsAndSourceSize(t *testing.T) {
 		}
 	}
 	args := strings.Join(videoArgs(3840, 2160, 3840, 2160, VideoOptions{3840, 2160, 60}, false), " ")
-	for _, s := range []string{"ddagrab=framerate=60", "setpts=N/(60*TB)", "h264_nvenc", "-bf 0", "frag_every_frame"} {
+	for _, s := range []string{"ddagrab=framerate=60:draw_mouse=0", "setpts=N/(60*TB)", "h264_nvenc", "-bf 0", "frag_every_frame"} {
 		if !strings.Contains(args, s) {
 			t.Fatal(args)
 		}

@@ -54,6 +54,8 @@ type ControlServerMessage struct {
 	ID               string  `json:"id,omitempty"`
 	Code             string  `json:"code,omitempty"`
 	Message          string  `json:"message,omitempty"`
+	// Cursor carries "cursor" and "cursor-shape" payloads; MarshalJSON flattens it (their "id" is an integer).
+	Cursor *CursorMessage `json:"-"`
 }
 
 func intPtr(v int) *int          { return &v }
@@ -128,6 +130,11 @@ func (m *Manager) currentSize() (int, int) {
 
 // OpenControl opens a new control WebSocket session and queues the initial hello message.
 func (m *Manager) OpenControl(ctx context.Context) (*ControlSession, error) {
+	return m.openControl(ctx, true)
+}
+
+// openControl opens a session; wantsCursor sessions receive cursor shape and position messages.
+func (m *Manager) openControl(ctx context.Context, wantsCursor bool) (*ControlSession, error) {
 	m.mu.Lock()
 	if !m.allowed || !m.supported || m.ctx.Err() != nil {
 		m.mu.Unlock()
@@ -139,9 +146,11 @@ func (m *Manager) OpenControl(ctx context.Context) (*ControlSession, error) {
 		closed:          make(chan struct{}),
 		maxEventsPerSec: m.maxEventsPerSec,
 		windowStart:     m.nowFunc(),
+		wantsCursor:     wantsCursor,
 	}
 	m.sessions[s] = struct{}{}
 	s.sendHello(m.controlAllowedLocked(), m.clipboardAllowedLocked())
+	m.syncCursorPollerLocked()
 	m.mu.Unlock()
 
 	go func() {
@@ -235,6 +244,9 @@ type ControlSession struct {
 
 	lease *controllerLease
 
+	wantsCursor bool
+	cursor      sessionCursor // guarded by Manager.mu
+
 	rateMu          sync.Mutex
 	windowStart     time.Time
 	eventsInWindow  int
@@ -257,6 +269,7 @@ func (s *ControlSession) Close() {
 	defer s.m.controlMu.Unlock()
 	s.m.mu.Lock()
 	delete(s.m.sessions, s)
+	s.m.syncCursorPollerLocked()
 	var lease *controllerLease
 	if s.m.controller == s {
 		lease = s.lease

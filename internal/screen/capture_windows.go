@@ -146,6 +146,7 @@ func (winCaptureAPI) drawIconEx(dc uintptr, x, y int, hIcon uintptr, w, h int, s
 
 type captureSession struct {
 	api        captureAPI
+	withCursor bool
 	w, h       int
 	memDC      uintptr
 	bitmap     uintptr
@@ -156,8 +157,8 @@ type captureSession struct {
 	buf        bytes.Buffer
 }
 
-func newCaptureSession(api captureAPI) *captureSession {
-	return &captureSession{api: api}
+func newCaptureSession(api captureAPI, withCursor bool) *captureSession {
+	return &captureSession{api: api, withCursor: withCursor}
 }
 
 func (s *captureSession) resetGDI() {
@@ -236,7 +237,7 @@ func (s *captureSession) captureFrame() (Frame, error) {
 		return Frame{}, fmt.Errorf("SelectObject failed")
 	}
 	ok := s.api.bitBlt(s.memDC, 0, 0, w, h, dc, 0, 0, srcCopy|captureBlt)
-	if ok {
+	if ok && s.withCursor {
 		drawCursor(s.api, s.memDC)
 	}
 	s.api.selectObject(s.memDC, old)
@@ -293,9 +294,15 @@ func (s *captureSession) captureFrame() (Frame, error) {
 	}, nil
 }
 
-// CaptureFrames owns its GDI resources on a single OS thread, draws the visible cursor,
+// CaptureFrames streams frames without the cursor; viewers render it locally from the control socket.
+func CaptureFrames(ctx context.Context) <-chan Frame { return captureFrames(ctx, false) }
+
+// CaptureFramesWithCursor is for one-shot screenshots, where the agent needs to see the cursor in the pixels.
+func CaptureFramesWithCursor(ctx context.Context) <-chan Frame { return captureFrames(ctx, true) }
+
+// captureFrames owns its GDI resources on a single OS thread, optionally draws the visible cursor,
 // pairs each JPEG with the physical primary monitor dimensions, and never writes frames to disk.
-func CaptureFrames(ctx context.Context) <-chan Frame {
+func captureFrames(ctx context.Context, withCursor bool) <-chan Frame {
 	frames := make(chan Frame)
 	go func() {
 		defer close(frames)
@@ -306,7 +313,7 @@ func CaptureFrames(ctx context.Context) <-chan Frame {
 		if old != 0 {
 			defer call(user, "SetThreadDpiAwarenessContext", old)
 		}
-		sess := newCaptureSession(winCaptureAPI{})
+		sess := newCaptureSession(winCaptureAPI{}, withCursor)
 		defer sess.close()
 
 		ticker := time.NewTicker(defaultFPSInterval)
@@ -352,7 +359,7 @@ func Capture(ctx context.Context) <-chan []byte {
 }
 
 func capture() ([]byte, error) {
-	sess := newCaptureSession(winCaptureAPI{})
+	sess := newCaptureSession(winCaptureAPI{}, true)
 	defer sess.close()
 	f, err := sess.captureFrame()
 	if err != nil {

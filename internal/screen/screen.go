@@ -58,6 +58,11 @@ type Manager struct {
 	viewers            map[chan []byte]struct{}
 	frameViewers       map[chan Frame]struct{}
 	sessions           map[*ControlSession]struct{}
+	cursorSource       cursorBackend
+	cursorTicker       func(time.Duration) (<-chan time.Time, func())
+	cursor             *cursorPoller
+	// screenshotFrames captures with the cursor drawn in; live streams use captureFrames, which leaves it out.
+	screenshotFrames FrameCapturer
 	controller         *ControlSession
 	cancel             context.CancelFunc
 	done               chan struct{}
@@ -143,6 +148,10 @@ func (m *Manager) EnableNative() {
 	m.SetNative(CaptureFrames, func() (DesktopSession, error) {
 		return NewDesktop()
 	})
+	m.mu.Lock()
+	m.screenshotFrames = CaptureFramesWithCursor
+	m.cursorSource = newCursorBackend()
+	m.mu.Unlock()
 }
 
 func (m *Manager) Supported() bool {
@@ -264,6 +273,7 @@ func (m *Manager) stop() {
 		s.closeFromManagerLocked()
 		delete(m.sessions, s)
 	}
+	m.syncCursorPollerLocked()
 }
 
 func (m *Manager) startCaptureLocked() {
