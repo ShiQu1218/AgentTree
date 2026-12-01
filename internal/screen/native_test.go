@@ -255,7 +255,7 @@ func TestValidateInput(t *testing.T) {
 		{Type: "pointer", Kind: "move", X: math.NaN(), Y: 0.5, Width: 1920, Height: 1080},
 		{Type: "pointer", Kind: "move", X: 0.5, Y: math.Inf(1), Width: 1920, Height: 1080},
 		{Type: "pointer", Kind: "move", X: 0.5, Y: 0.5, Button: 1, Width: 1920, Height: 1080},
-		{Type: "pointer", Kind: "down", X: 0.5, Y: 0.5, Button: 3, Width: 1920, Height: 1080},
+		{Type: "pointer", Kind: "down", X: 0.5, Y: 0.5, Button: 5, Width: 1920, Height: 1080},
 		{Type: "pointer", Kind: "down", X: 0.5, Y: 0.5, Button: -1, Width: 1920, Height: 1080},
 		{Type: "pointer", Kind: "move", X: 0.5, Y: 0.5, Width: 0, Height: 1080},
 		{Type: "pointer", Kind: "move", X: 0.5, Y: 0.5, Width: 50000, Height: 1080},
@@ -634,5 +634,42 @@ func TestBgraToRGBA(t *testing.T) {
 	}
 	if dstScaled.Pix[4] != 66 || dstScaled.Pix[5] != 55 || dstScaled.Pix[6] != 44 || dstScaled.Pix[7] != 255 {
 		t.Fatalf("scaled pixel 1 = %v", dstScaled.Pix[4:8])
+	}
+}
+
+func TestXButtonsInjectXFlagsAndReleaseAll(t *testing.T) {
+	for _, tc := range []struct {
+		button int
+		data   uint32
+	}{{3, 1}, {4, 2}} {
+		b := newFakeDesktopBackend(1920, 1080)
+		s := newDesktopState(b)
+		in := Input{Type: "pointer", Kind: "down", X: 0.5, Y: 0.5, Button: tc.button, Width: 1920, Height: 1080}
+		if err := s.apply(in); err != nil {
+			t.Fatal(err)
+		}
+		mi := b.inputs[0][0].mi
+		if mi.dwFlags != (mouseEventMove|mouseEventAbsolute|mouseEventXDown) || mi.mouseData != tc.data {
+			t.Fatalf("button %d down = %+v", tc.button, mi)
+		}
+		if !s.heldButtons[tc.button] {
+			t.Fatalf("button %d not tracked as held", tc.button)
+		}
+		b.inputs = nil
+		if err := s.releaseAll(); err != nil {
+			t.Fatal(err)
+		}
+		mi = b.inputs[0][0].mi
+		if mi.dwFlags != mouseEventXUp || mi.mouseData != tc.data || s.heldButtons[tc.button] {
+			t.Fatalf("button %d release = %+v held=%v", tc.button, mi, s.heldButtons)
+		}
+		in.Kind = "up"
+		if err := s.apply(in); err != nil {
+			t.Fatal(err)
+		}
+		mi = b.inputs[len(b.inputs)-1][0].mi
+		if mi.dwFlags != (mouseEventMove|mouseEventAbsolute|mouseEventXUp) || mi.mouseData != tc.data {
+			t.Fatalf("button %d up = %+v", tc.button, mi)
+		}
 	}
 }

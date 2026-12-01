@@ -16,6 +16,7 @@ import { HardwareVideo, validVideoProfile, type VideoProfile } from "./HardwareV
 import { DirectVideo } from "./DirectVideo";
 import { Fields } from "./Fields";
 import {
+  chordMessages,
   createFrameDecoderQueue,
   HEARTBEAT_INTERVAL_MS,
   isAllowedKeyCode,
@@ -25,6 +26,7 @@ import {
   parseControlMessage,
   PROTOCOL_VERSION,
   RemoteInputSession,
+  SPECIAL_KEY_CHORDS,
   validateClipboardText,
   validateTextInput,
   type ControlClientMessage,
@@ -32,6 +34,20 @@ import {
   type FrameSize,
   type ScaleMode,
 } from "../screen";
+
+const specialKeyLabels: Record<string, string> = {
+  win: text.screenKeyWin,
+  altTab: text.screenKeyAltTab,
+  ctrlEsc: text.screenKeyCtrlEsc,
+  ctrlShiftEsc: text.screenKeyCtrlShiftEsc,
+  altF4: text.screenKeyAltF4,
+  printScreen: text.screenKeyPrintScreen,
+};
+
+// Back/forward buttons would otherwise navigate the browser away from the remote screen.
+const preventBrowserNavButtons = (e: { button: number; preventDefault(): void }) => {
+  if (e.button === 3 || e.button === 4) e.preventDefault();
+};
 
 export function ScreenFace({ data }: { data: NodeData }) {
   return <>
@@ -159,6 +175,14 @@ function ScreenSession({ data }: { data: NodeData }) {
     document.addEventListener("fullscreenchange", onFullscreenChange);
     return () => document.removeEventListener("fullscreenchange", onFullscreenChange);
   }, []);
+
+  // Keyboard Lock (Chromium only) delivers Win, Alt+Tab, Esc, Ctrl+W etc. to the page while fullscreen and controlling.
+  useEffect(() => {
+    const keyboard = (navigator as Navigator & { keyboard?: { lock?: () => Promise<void>; unlock?: () => void } }).keyboard;
+    if (!keyboard?.lock || !isFullscreen || controlState !== "granted") return;
+    void keyboard.lock().catch(() => {});
+    return () => keyboard.unlock?.();
+  }, [isFullscreen, controlState]);
 
   // Legacy read-only connection when remoteDesktop: 1 is not offered.
   useEffect(() => {
@@ -540,6 +564,8 @@ function ScreenSession({ data }: { data: NodeData }) {
   const handlePointerUp = (e: PointerEvent<HTMLDivElement>) => {
     if (!isRemoteDesktop || !isPointerButton(e.button)) return;
 
+    preventBrowserNavButtons(e);
+
     if (sessionRef.current.pendingClick && sessionRef.current.pendingClick.button === e.button) {
       const coords =
         getPointerCoords(e.clientX, e.clientY, true) ?? {
@@ -817,6 +843,13 @@ function ScreenSession({ data }: { data: NodeData }) {
     triggerClipboardSetAndPaste(clipboardDraft);
   };
 
+  const sendSpecialKeys = (codes: readonly string[]) => {
+    sendHeldRelease();
+    if (controlStateRef.current !== "granted") return;
+    for (const msg of chordMessages(codes)) sendControl(msg);
+    focusInteractiveSurface();
+  };
+
   const toggleFullscreen = () => {
     sendHeldRelease();
     const el = faceRef.current;
@@ -909,6 +942,17 @@ function ScreenSession({ data }: { data: NodeData }) {
           >
             {scaleMode === "fit" ? text.screenOriginalSize : text.screenFitWindow}
           </button>
+          {controlState === "granted" &&
+            SPECIAL_KEY_CHORDS.map((chord) => (
+              <button
+                key={chord.id}
+                type="button"
+                title={text.screenSpecialKeys}
+                onClick={() => sendSpecialKeys(chord.codes)}
+              >
+                {specialKeyLabels[chord.id]}
+              </button>
+            ))}
           <button type="button" aria-pressed={isFullscreen} onClick={toggleFullscreen}>
             {isFullscreen ? text.screenExitFullscreen : text.screenFullscreen}
           </button>
@@ -988,6 +1032,8 @@ function ScreenSession({ data }: { data: NodeData }) {
         onPointerCancel={handlePointerCancel}
         onLostPointerCapture={handleLostPointerCapture}
         onWheel={handleWheel}
+        onMouseUp={preventBrowserNavButtons}
+        onAuxClick={preventBrowserNavButtons}
         onContextMenu={(e) => {
           if (isRemoteDesktop) e.preventDefault();
         }}

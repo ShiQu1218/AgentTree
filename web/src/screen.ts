@@ -10,7 +10,8 @@ export const MAX_SCREEN_DIMENSION = 32767;
 
 export type ScaleMode = "fit" | "original";
 export type ControlState = "readonly" | "acquiring" | "granted" | "busy";
-export type PointerButton = 0 | 1 | 2;
+// 0 left, 1 middle, 2 right, 3 browser back (XBUTTON1), 4 browser forward (XBUTTON2).
+export type PointerButton = 0 | 1 | 2 | 3 | 4;
 
 export interface FrameSize {
   width: number;
@@ -86,7 +87,30 @@ export function isAllowedKeyCode(code: unknown): code is string {
 }
 
 export function isPointerButton(button: unknown): button is PointerButton {
-  return button === 0 || button === 1 || button === 2;
+  return button === 0 || button === 1 || button === 2 || button === 3 || button === 4;
+}
+
+export interface SpecialKeyChord {
+  id: string;
+  codes: readonly string[];
+}
+
+// Chords the browser cannot reliably deliver; Ctrl+Alt+Del and Win+L are not injectable via SendInput.
+export const SPECIAL_KEY_CHORDS: readonly SpecialKeyChord[] = [
+  { id: "win", codes: ["MetaLeft"] },
+  { id: "altTab", codes: ["AltLeft", "Tab"] },
+  { id: "ctrlEsc", codes: ["ControlLeft", "Escape"] },
+  { id: "ctrlShiftEsc", codes: ["ControlLeft", "ShiftLeft", "Escape"] },
+  { id: "altF4", codes: ["AltLeft", "F4"] },
+  { id: "printScreen", codes: ["PrintScreen"] },
+];
+
+/** Key-down messages in order, then key-up messages in reverse order. */
+export function chordMessages(codes: readonly string[]): ControlClientMessage[] {
+  return [
+    ...codes.map((code): ControlClientMessage => ({ type: "key", code, down: true })),
+    ...[...codes].reverse().map((code): ControlClientMessage => ({ type: "key", code, down: false })),
+  ];
 }
 
 function normalizeZero(n: number): number {

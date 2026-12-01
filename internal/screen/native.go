@@ -30,6 +30,8 @@ const (
 	mouseEventRightUp    = 0x0010
 	mouseEventMiddleDown = 0x0020
 	mouseEventMiddleUp   = 0x0040
+	mouseEventXDown      = 0x0080
+	mouseEventXUp        = 0x0100
 	mouseEventWheel      = 0x0800
 	mouseEventHWheel     = 0x1000
 	mouseEventAbsolute   = 0x8000
@@ -239,8 +241,8 @@ func ValidateInput(in Input) error {
 				return errors.New("pointer move must not specify a button")
 			}
 		case "down", "up":
-			if in.Button < 0 || in.Button > 2 {
-				return errors.New("pointer button must be 0, 1, or 2")
+			if in.Button < 0 || in.Button > 4 {
+				return errors.New("pointer button must be 0 to 4")
 			}
 		default:
 			return fmt.Errorf("invalid pointer kind %q", in.Kind)
@@ -395,6 +397,8 @@ func buttonDownFlag(button int) uint32 {
 		return mouseEventMiddleDown
 	case 2:
 		return mouseEventRightDown
+	case 3, 4:
+		return mouseEventXDown
 	default:
 		return 0
 	}
@@ -408,9 +412,19 @@ func buttonUpFlag(button int) uint32 {
 		return mouseEventMiddleUp
 	case 2:
 		return mouseEventRightUp
+	case 3, 4:
+		return mouseEventXUp
 	default:
 		return 0
 	}
+}
+
+// buttonMouseData returns the mouseData payload: XBUTTON1 (1) or XBUTTON2 (2) for buttons 3 and 4.
+func buttonMouseData(button int) uint32 {
+	if button == 3 || button == 4 {
+		return uint32(button - 2)
+	}
+	return 0
 }
 
 // desktopBackend abstracts the OS thread's native Win32 input and clipboard calls.
@@ -442,7 +456,7 @@ type desktopState struct {
 	lastHeight    int
 	wheelAccumX   float64
 	wheelAccumY   float64
-	heldButtons   [3]bool
+	heldButtons   [5]bool
 	heldKeys      map[string]keySpec
 }
 
@@ -500,7 +514,7 @@ func (s *desktopState) apply(in Input) error {
 		case "up":
 			flags |= buttonUpFlag(in.Button)
 		}
-		if err := s.backend.sendInputs([]winInput{newMouseWinInput(absX, absY, 0, flags)}); err != nil {
+		if err := s.backend.sendInputs([]winInput{newMouseWinInput(absX, absY, buttonMouseData(in.Button), flags)}); err != nil {
 			_ = s.releaseAll()
 			return err
 		}
@@ -593,7 +607,7 @@ func (s *desktopState) releaseAll() error {
 	var inputs []winInput
 	for btn := range s.heldButtons {
 		if s.heldButtons[btn] {
-			inputs = append(inputs, newMouseWinInput(0, 0, 0, buttonUpFlag(btn)))
+			inputs = append(inputs, newMouseWinInput(0, 0, buttonMouseData(btn), buttonUpFlag(btn)))
 			s.heldButtons[btn] = false
 		}
 	}

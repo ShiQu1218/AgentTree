@@ -1,8 +1,10 @@
 import { describe, expect, test } from "vitest";
 import {
+  chordMessages,
   computeRenderedImageRect,
   createFrameDecoderQueue,
   isAllowedKeyCode,
+  isPointerButton,
   mapPointerToFrame,
   MAX_CLIPBOARD_TEXT_BYTES,
   MAX_INPUT_TEXT_BYTES,
@@ -10,6 +12,7 @@ import {
   parseControlMessage,
   parseStreamMessage,
   RemoteInputSession,
+  SPECIAL_KEY_CHORDS,
   validateClipboardText,
   validateTextInput,
   type DecodedFrame,
@@ -274,5 +277,37 @@ describe("RemoteInputSession control, stuck-key prevention, and clipboard ack-be
       revision: 3,
     });
     expect(parseControlMessage('{"type":"ack","id":"cb-1"}')).toEqual({ type: "ack", id: "cb-1" });
+  });
+});
+
+describe("pointer buttons and special key chords", () => {
+  test("accepts buttons 0 to 4 and rejects others", () => {
+    for (const b of [0, 1, 2, 3, 4]) expect(isPointerButton(b)).toBe(true);
+    for (const b of [-1, 5, 1.5, "3", null]) expect(isPointerButton(b)).toBe(false);
+  });
+
+  test("tracks back/forward buttons as held and releases them", () => {
+    const session = new RemoteInputSession();
+    const coords = { x: 0.5, y: 0.5, width: 1920, height: 1080 };
+    session.recordPointerDown(3, coords);
+    session.recordPointerDown(4, coords);
+    const released = session.drainHeldInputs({ width: 1920, height: 1080 });
+    expect(released.map((m) => (m as { button: number }).button)).toEqual([3, 4]);
+    expect(session.heldButtons.size).toBe(0);
+  });
+
+  test("chord presses keys in order and releases them in reverse", () => {
+    expect(chordMessages(["AltLeft", "Tab"])).toEqual([
+      { type: "key", code: "AltLeft", down: true },
+      { type: "key", code: "Tab", down: true },
+      { type: "key", code: "Tab", down: false },
+      { type: "key", code: "AltLeft", down: false },
+    ]);
+  });
+
+  test("every special chord uses whitelisted key codes", () => {
+    for (const chord of SPECIAL_KEY_CHORDS) {
+      for (const code of chord.codes) expect(isAllowedKeyCode(code)).toBe(true);
+    }
   });
 });

@@ -274,6 +274,13 @@ test("remote desktop stream metadata+frame pairing, input events, IME, and focus
     .poll(() => received.find((m) => m.type === "pointer" && m.kind === "up"))
     .toMatchObject({ type: "pointer", kind: "up", button: 0, x: 1, y: 1, width: 1600, height: 400 });
 
+  // Special keys send ordered chord down/up messages
+  received.length = 0;
+  await page.getByRole("button", { name: "Alt+Tab", exact: true }).click();
+  await expect
+    .poll(() => received.filter((m) => m.type === "key").map((m) => `${m.code}:${m.down ? "down" : "up"}`))
+    .toEqual(["AltLeft:down", "Tab:down", "Tab:up", "AltLeft:up"]);
+
   // Toggle Original size and back to Fit to window
   await page.getByRole("button", { name: "Original size", exact: true }).click();
   await expect(page.locator(".screen-display")).toHaveClass(/scale-original/);
