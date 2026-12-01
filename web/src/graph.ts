@@ -272,6 +272,8 @@ export function toFlow(state: State): { nodes: FlowNode[]; edges: FlowEdge[] } {
             interactionWidth: 24,
             // A host wire is where the node lives; it goes only when the node does.
             deletable: online && portType !== "host",
+            // Either end can be dragged to another port, or off onto the canvas to remove the wire.
+            reconnectable: online && portType !== "host",
             data: { machine: machine.id, node: node.id, port, ref },
           });
         }
