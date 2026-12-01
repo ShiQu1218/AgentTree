@@ -184,8 +184,10 @@ func (h *Host) install(ctx context.Context, rawURL, commit string, replace, allo
 		if !stat.IsDir() || stat.Mode()&os.ModeSymlink != 0 {
 			return Info{}, fmt.Errorf("The installed plugin folder is unsafe.")
 		}
+		// Stop the old code before moving its folder: a running backend keeps it open on Windows.
+		h.stopRuntimes(header.Name)
 		if err := os.Rename(target, backup); err != nil {
-			return Info{}, err
+			return Info{}, errors.Join(err, h.reload(header.Name))
 		}
 		hadFolder = true
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -193,12 +195,12 @@ func (h *Host) install(ctx context.Context, rawURL, commit string, replace, allo
 	}
 	if err := os.Rename(staged, target); err != nil {
 		if hadFolder {
-			rollback := os.Rename(backup, target)
-			if rollback != nil {
+			if rollback := os.Rename(backup, target); rollback != nil {
 				cleanup = false
-				rollback = fmt.Errorf("Previous plugin preserved at %s: %w", backup, rollback)
+				err = errors.Join(err, fmt.Errorf("Previous plugin preserved at %s: %w", backup, rollback))
+			} else {
+				err = errors.Join(err, h.reload(header.Name))
 			}
-			err = errors.Join(err, rollback)
 		}
 		return Info{}, err
 	}
@@ -215,6 +217,10 @@ func (h *Host) install(ctx context.Context, rawURL, commit string, replace, allo
 			h.plugins[header.Name] = old
 		} else {
 			delete(h.plugins, header.Name)
+		}
+		if rollback == nil && hadFolder {
+			// Restart the restored version; its runtimes were stopped before the swap.
+			_ = h.reload(header.Name)
 		}
 		return Info{}, errors.Join(err, rollback)
 	}
@@ -263,8 +269,10 @@ func (h *Host) Uninstall(name string) error {
 		return err
 	}
 	defer os.RemoveAll(tmp)
+	// Stop the plugin first: its nodes become plugin-missing, so nothing else would stop it.
+	h.stopRuntimes(name)
 	if err := os.Rename(filepath.Join(h.dir, name), filepath.Join(tmp, name)); err != nil {
-		return err
+		return errors.Join(err, h.reload(name))
 	}
 	for _, typ := range h.plugins[name].Types {
 		h.unregister(name, typ)
