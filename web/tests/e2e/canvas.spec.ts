@@ -9,6 +9,7 @@ interface Machine {
   self: boolean;
   version: string;
   protocol: number;
+  lastSeen?: string;
 }
 
 function machine(id: string, over: Partial<Machine> = {}): Machine {
@@ -452,6 +453,17 @@ test("the add-computer card can be dismissed for good", async ({ page }) => {
   await page.reload();
   await expect(page.locator('[data-id="nA/computer"]')).toBeVisible();
   await expect(page.getByRole("region", { name: "Add another computer" })).toHaveCount(0);
+});
+
+test("an offline computer says when it was last seen", async ({ page }) => {
+  const fiveMinutesAgo = new Date(Date.now() - 5 * 60_000).toISOString();
+  await open(page, [
+    { type: "machines", data: [machine("nA", { self: true, name: "alpha" }), machine("nB", { name: "beta", state: "offline", lastSeen: fiveMinutesAgo })] },
+    { type: "snapshot", machine: "nA", data: { nodes: [computer(0)] } },
+    { type: "snapshot", machine: "nB", data: { nodes: [computer(220)] } },
+  ]);
+  await expect(page.locator('[data-id="nB/computer"]')).toContainText("Offline · last seen 5 minutes ago");
+  await expect(page.locator('[data-id="nA/computer"]')).not.toContainText("last seen");
 });
 
 async function expectNoOverlappingPorts(page: Page, ids: string[]): Promise<void> {
