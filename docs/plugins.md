@@ -151,7 +151,7 @@ process:
   stop:   "{field.cli} stop"                                  # optional
   health: http://127.0.0.1:1234/v1/models                     # required, polled until it answers
   models: "{field.cli} list --json"                           # optional: JSON list for options {call: models}
-  # or:   {command: "{field.cli} list --json", list: data.models, value: id}   # dotted list path; value = key used as each option's value
+  # or:   {command: "{field.cli} list --json", list: data.models, value: id}   # dotted list path (omit when the output is the array itself); value = key used as each option's value (default: id, then name, then path)
   startTimeout: 30m                                           # optional: how long health may fail after start (1s–1h, default 120s)
   load:   "{field.cli} load {field.model} --ctx {field.context}"    # optional, after health passes
   status:                                                     # optional, needs a status output

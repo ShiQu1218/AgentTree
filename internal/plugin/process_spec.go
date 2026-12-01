@@ -65,9 +65,19 @@ func parseProcess(raw map[string]any, typ graph.Type) (processSpec, error) {
 			}
 		}
 		modelsCommand, _ = models["command"].(string)
-		spec.modelList, _ = models["list"].(string)
-		if strings.TrimSpace(modelsCommand) == "" || spec.modelList == "" {
-			return spec, fmt.Errorf("process.models requires nonempty command and list strings")
+		if strings.TrimSpace(modelsCommand) == "" {
+			return spec, fmt.Errorf("process.models requires a nonempty command string")
+		}
+		_, hasList := models["list"]
+		_, hasValue := models["value"]
+		if !hasList && !hasValue {
+			return spec, fmt.Errorf("process.models needs list or value; otherwise write the command as a string")
+		}
+		// Without list, the command's output is the array itself.
+		if hasList {
+			if spec.modelList, _ = models["list"].(string); spec.modelList == "" {
+				return spec, fmt.Errorf("process.models.list must be a nonempty string")
+			}
 		}
 		if raw, ok := models["value"]; ok {
 			if spec.modelValue, _ = raw.(string); spec.modelValue == "" {
