@@ -505,6 +505,28 @@ test("the add-computer card can be dismissed for good", async ({ page }) => {
   await expect(page.getByRole("region", { name: "Add another computer" })).toHaveCount(0);
 });
 
+test("typing in the add-node menu narrows it", async ({ page }) => {
+  await open(page, twoMachines);
+  await expect(page.getByText(/^Right-click the canvas to add a node\./)).toBeVisible();
+  await page.mouse.click(emptySpot.x, emptySpot.y, { button: "right" });
+  const menu = page.getByRole("menu", { name: "Add a node" });
+  await expect(menu.getByRole("menuitem", { name: "Load" }).first()).toBeVisible();
+  await page.keyboard.type("term");
+  await expect(menu.getByRole("status")).toHaveText("Filter: term");
+  await expect(menu.getByRole("menuitem")).toHaveText(["Terminal", "Terminal"]);
+  await expect(menu.getByRole("menuitem").first()).toBeFocused();
+  await page.keyboard.type("x");
+  await expect(menu).toContainText("Nothing matches.");
+  await page.keyboard.press("Backspace");
+  await expect(menu.getByRole("menuitem")).toHaveCount(2);
+  // Escape clears the filter first, then closes the menu.
+  await page.keyboard.press("Escape");
+  await expect(menu.getByRole("status")).toHaveCount(0);
+  await expect(menu.getByRole("menuitem", { name: "Load" }).first()).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+});
+
 test("an offline computer says when it was last seen", async ({ page }) => {
   const fiveMinutesAgo = new Date(Date.now() - 5 * 60_000).toISOString();
   await open(page, [
@@ -545,6 +567,19 @@ test("ports do not overlap on a short offline computer", async ({ page }) => {
 test("ports do not overlap on hosted nodes with inputs", async ({ page }) => {
   await open(page, plugins({ model: [wire] }));
   await expectNoOverlappingPorts(page, ["nA/ag", "nB/en"]);
+});
+
+test("Tab skips host wires and reaches a removable wire by its nodes' names", async ({ page }) => {
+  await open(page, plugins({ model: [wire] }));
+  await expect(page.locator('[data-id="nA/ag"]')).toBeVisible();
+  const focused: string[] = [];
+  for (let i = 0; i < 4; i++) {
+    await page.keyboard.press("Tab");
+    focused.push(await page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName ?? ""));
+  }
+  // The engine-to-agent wire comes first; the host wires of the three nodes are skipped.
+  expect(focused[0]).toBe("Engine → Agent: model");
+  expect(focused.filter((label) => label.includes("host"))).toEqual([]);
 });
 
 test("computers sharing a name are told apart by DNS name", async ({ page }) => {
@@ -1193,6 +1228,9 @@ test("Tailscale availability has a recoverable banner", async ({ page }) => {
  await expect(page.getByTestId("tailnet-bar")).toContainText("signed out");
  await emit(page, {type: "tailnet", machine: "nA", data: {available: true, reason: ""}});
  await expect(page.getByTestId("tailnet-bar")).toHaveCount(0);
+ // A known cause gets a plain instruction instead of Tailscale's own words.
+ await emit(page, {type: "tailnet", machine: "nA", data: {available: false, reason: "tailscale unavailable: backend state \"Stopped\"", cause: "stopped"}});
+ await expect(page.getByTestId("tailnet-bar")).toHaveText("Tailscale is turned off, so your other computers are not shown. Open Tailscale and connect.");
 });
 
 

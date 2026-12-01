@@ -5,7 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"html"
+	"io"
 	"io/fs"
 	"log"
 	"net"
@@ -165,9 +165,9 @@ func Run(ctx context.Context, o Options) error {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Refresh", "2")
 		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+		w.Header().Set("Content-Security-Policy", waitingCSP)
 		w.WriteHeader(http.StatusServiceUnavailable)
-		fmt.Fprintf(w, "<!doctype html><meta charset=\"utf-8\"><title>Waiting for Tailscale</title><h1>Waiting for Tailscale</h1><p>%s</p><p>尚未偵測到 Tailscale 連線。你可以登入 Tailscale 後自動進入，或先以單機模式開啟畫布：</p><form method=\"post\" action=\"/api/v1/local/standalone\"><button type=\"submit\">免 Tailscale 先以單機模式開始 / Continue without Tailscale</button></form><p>單機模式的 Machine ID 會在之後登入 Tailscale 時改為 Tailscale 的 ID。<br>The local-mode machine ID changes to the Tailscale ID once you sign in to Tailscale.</p>", html.EscapeString(reason))
+		_, _ = io.WriteString(w, waitingPage(reason, tailnet.Cause(err)))
 	})
 	// Tunnel consumers (/t/) authorize by their random ID, not the canvas token; until tunnels exist they are not found.
 	var consumer http.Handler = http.NotFoundHandler()
@@ -270,7 +270,7 @@ func Run(ctx context.Context, o Options) error {
 	tailnetStatus := func() server.TailnetStatus {
 		_, err := d.source.Status(context.Background())
 		if err != nil {
-			return server.TailnetStatus{Reason: err.Error()}
+			return server.TailnetStatus{Reason: err.Error(), Cause: tailnet.Cause(err)}
 		}
 		return server.TailnetStatus{Available: true}
 	}

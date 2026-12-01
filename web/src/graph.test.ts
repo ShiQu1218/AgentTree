@@ -276,6 +276,17 @@ describe("types and states", () => {
     expect(wire?.data).toEqual({ machine: "nA", node: "ag", port: "model", ref: { machine: "nB", node: "en", port: "llm" } });
     expect(edges.find((e) => e.target === "nA/ag" && e.targetHandle === "host")?.deletable).toBe(false);
   });
+
+  test("only wires a person can change take keyboard focus, and they are named by their nodes", () => {
+    const { edges } = toFlow(apply(wired));
+    const wire = edges.find((e) => e.target === "nA/ag" && e.targetHandle === "model");
+    const host = edges.find((e) => e.target === "nA/ag" && e.targetHandle === "host");
+    // One host wire per node would otherwise come before every node in the Tab order.
+    expect(host?.focusable).toBe(false);
+    expect(wire?.focusable).toBe(true);
+    expect(wire?.ariaLabel).toMatch(/→/);
+    expect(wire?.ariaLabel).not.toContain("nB/en");
+  });
 });
 
 describe("formatBytes", () => {
