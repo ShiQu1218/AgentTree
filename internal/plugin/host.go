@@ -154,16 +154,21 @@ func (h *Host) unregister(plugin, name string) {
 func (h *Host) Remove(name string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.stopRuntimes(name)
+	for _, typ := range h.plugins[name].Types {
+		h.unregister(name, typ)
+	}
+	delete(h.plugins, name)
+}
+
+// stopRuntimes stops the plugin's backend and processes. The caller holds h.mu.
+func (h *Host) stopRuntimes(name string) {
 	if processes, ok := h.kinds["process"].(*Processes); ok {
 		processes.remove(filepath.Join(h.dir, name))
 	}
 	if backends, ok := h.kinds["backend"].(*Backends); ok {
 		backends.remove(filepath.Join(h.dir, name))
 	}
-	for _, typ := range h.plugins[name].Types {
-		h.unregister(name, typ)
-	}
-	delete(h.plugins, name)
 }
 
 // Close stops runtimes and waits for their readers and processes.

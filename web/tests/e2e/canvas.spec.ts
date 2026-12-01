@@ -113,6 +113,46 @@ test("access settings are editable only on this computer", async ({ page }) => {
   await expect.poll(() => saved).toEqual({ allowAccess: "folders", folders: ["C:\\allowed"], allowRemotePluginInstall: true });
 });
 
+test("a refused access change shows the setting still in force", async ({ page }) => {
+  await page.route("**/api/v1/m/*/access/settings", (route) => route.fulfill({ json: { allowAccess: "on", folders: [], allowRemotePluginInstall: false } }));
+  await page.route("**/api/v1/local/access/settings", (route) => route.fulfill({ status: 403, json: { error: { message: "local only" } } }));
+  await open(page, twoMachines);
+  const local = page.locator('[data-id="nA/computer"]');
+  await local.locator("select").selectOption("off");
+  await expect(local.getByRole("alert")).toBeVisible();
+  // Showing "Off" here would hide that remote shells are still allowed.
+  await expect(local.locator("select")).toHaveValue("on");
+  // click, not check: the refused change is undone before check() could confirm it.
+  await local.getByRole("checkbox", { name: "Allow remote plugin install", exact: true }).click();
+  await expect(local.getByRole("alert")).toBeVisible();
+  await expect(local.getByRole("checkbox", { name: "Allow remote plugin install", exact: true })).not.toBeChecked();
+});
+
+test("a late reply to an older access change does not become the setting in force", async ({ page }) => {
+  await page.route("**/api/v1/m/*/access/settings", (route) => route.fulfill({ json: { allowAccess: "on", folders: [], allowRemotePluginInstall: false } }));
+  let puts = 0;
+  let firstDone = false;
+  await page.route("**/api/v1/local/access/settings", async (route) => {
+    const n = ++puts;
+    const body = route.request().postDataJSON();
+    if (n === 1) {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      await route.fulfill({ json: body });
+      firstDone = true;
+    } else if (n === 2) await route.fulfill({ json: body });
+    else await route.fulfill({ status: 403, json: { error: { message: "local only" } } });
+  });
+  await open(page, twoMachines);
+  const local = page.locator('[data-id="nA/computer"]');
+  await local.locator("select").selectOption("off");
+  await local.locator("select").selectOption("folders");
+  await expect.poll(() => firstDone).toBe(true);
+  await local.getByRole("checkbox", { name: "Allow remote plugin install", exact: true }).click();
+  await expect(local.getByRole("alert")).toBeVisible();
+  // The newer save confirmed "folders"; the older reply arriving last must not win.
+  await expect(local.locator("select")).toHaveValue("folders");
+});
+
 test("plugin installation requires confirmation showing URL and commit", async ({ page }) => {
   const commit = "a".repeat(40);
   const seen = writes(page);
@@ -135,6 +175,27 @@ test("plugin installation requires confirmation showing URL and commit", async (
   await panel.getByRole("button", { name: "Confirm install", exact: true }).click();
   await expect.poll(() => seen.length).toBe(1);
   expect(seen[0].postDataJSON()).toEqual({ url: "https://example.com/test.git", commit, replace: false });
+});
+
+test("plugins panel refetches only when the selected computer changes and clears a recovered error", async ({ page }) => {
+  let lists = 0;
+  await page.route("**/api/v1/m/nA/plugins", async (route) => {
+    lists++;
+    if (lists === 1) await route.fulfill({ status: 502, json: { error: { message: "alpha is unreachable" } } });
+    else await route.fulfill({ json: [{ name: "kept", version: "1", types: [] }] });
+  });
+  await open(page, twoMachines);
+  await page.getByRole("button", { name: "Plugins", exact: true }).click();
+  const panel = page.getByRole("dialog");
+  await expect(panel.getByRole("alert")).toHaveText("alpha is unreachable");
+  // Another computer going offline must not reload this computer's list.
+  await emit(page, { type: "machines", data: [machine("nA", { self: true, name: "alpha" }), machine("nB", { name: "beta", state: "offline" })] });
+  await page.waitForTimeout(200);
+  expect(lists).toBe(1);
+  await emit(page, { type: "machines", data: [machine("nA", { self: true, name: "alpha", state: "offline" }), machine("nB", { name: "beta", state: "offline" })] });
+  await emit(page, { type: "machines", data: [machine("nA", { self: true, name: "alpha" }), machine("nB", { name: "beta", state: "offline" })] });
+  await expect(panel).toContainText("kept 1");
+  await expect(panel.getByRole("alert")).toHaveCount(0);
 });
 
 test("install on all pins the resolved commit and skips offline machines", async ({ page }) => {
@@ -805,6 +866,23 @@ test("error and starting nodes show logs and handle failures", async ({ page }) 
   await expect(node.getByRole("button", { name: /log/ })).toHaveCount(0);
 });
 
+test("an open log keeps updating while the node starts", async ({ page }) => {
+  let calls = 0;
+  await page.route("**/api/v1/m/nB/nodes/en/log", async (route) => {
+    calls++;
+    await route.fulfill({ json: { lines: calls === 1 ? ["Loading model"] : ["Loading model", "Model ready"] } });
+  });
+  await open(page, plugins());
+  const node = page.locator('[data-id="nB/en"]');
+  await node.getByRole("button", { name: "Show log" }).click();
+  await expect(node.locator("pre.nowheel")).toHaveText("Loading model");
+  await expect(node.locator("pre.nowheel")).toHaveText("Loading model\nModel ready", { timeout: 5000 });
+  await node.getByRole("button", { name: "Hide log" }).click();
+  const closedAt = calls;
+  await page.waitForTimeout(2500);
+  expect(calls).toBe(closedAt);
+});
+
 test("secret fields do not echo saved values into the DOM", async ({ page }) => {
   const node = await widgets(page, [{ name: "token", widget: "text", secret: true }], { token: "old-secret" });
   const secret = node.locator('input[type="password"]');
@@ -1219,6 +1297,28 @@ test("access folder browser and Connection dialog configure folders and Cloudfla
     },
   });
   await expect(connDialog).toContainText("Restart AgentTree");
+});
+
+test("Connection dialog does not delete an unreadable Cloudflare config on Save", async ({ page }) => {
+  let saves = 0;
+  await page.route("**/api/v1/local/cloudflare", async (route) => {
+    if (route.request().method() !== "GET") saves++;
+    await route.fulfill({
+      json: { machine: "m-local-123", name: "alpha", configured: false, secretSet: false, error: "cloudflare.json holds a secret but other users can read it; run chmod 600 on it" },
+    });
+  });
+  await open(page, [
+    { type: "machines", data: [machine("nA", { self: true, name: "alpha" })] },
+    { type: "snapshot", machine: "nA", data: { nodes: [computer(0)] } },
+  ]);
+  await page.getByRole("button", { name: "Connection", exact: true }).click();
+  const connDialog = page.getByRole("dialog");
+  await expect(connDialog.getByRole("alert")).toContainText("chmod 600");
+  // Saving now would send enabled=false, which removes the file the person is trying to repair.
+  await expect(connDialog.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  await connDialog.getByLabel("Enable Cloudflare connection").check();
+  await expect(connDialog.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
+  expect(saves).toBe(0);
 });
 
 test("right-clicking empty canvas offers node types per online computer and adds one where clicked", async ({ page }) => {
