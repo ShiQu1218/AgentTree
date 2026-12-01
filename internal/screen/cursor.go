@@ -256,6 +256,10 @@ func (s *ControlSession) trySend(msg ControlServerMessage) bool {
 		return false
 	default:
 	}
+	// Keep half the buffer for control replies: a full buffer makes send close the session.
+	if len(s.out) >= cap(s.out)/2 {
+		return false
+	}
 	select {
 	case s.out <- msg:
 		return true

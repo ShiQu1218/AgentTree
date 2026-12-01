@@ -836,3 +836,44 @@ func TestSubscribeDisplayFramesRejectsUnknownDisplay(t *testing.T) {
 		t.Fatalf("display 1 size %dx%d", w, h)
 	}
 }
+
+func TestUnpluggedSecondaryMonitorResendsHello(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	m, err := New(ctx, t.TempDir(), true, Capture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unplug := make(chan struct{})
+	m.SetDisplays(func() []Display {
+		return []Display{{Index: 0, Width: 800, Height: 600, Primary: true}, {Index: 1, Width: 640, Height: 480}}
+	}, func(ctx context.Context, display int) <-chan Frame {
+		ch := make(chan Frame, 1)
+		ch <- Frame{JPEG: []byte{1}, Width: 640, Height: 480}
+		go func() {
+			select {
+			case <-ctx.Done():
+			case <-unplug:
+			}
+			close(ch)
+		}()
+		return ch
+	})
+	s, err := m.OpenControl(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	_ = readControlMsg(t, s) // initial hello
+	frames, leave, err := m.SubscribeDisplayFrames(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer leave()
+	<-frames
+	close(unplug)
+	// Without a new hello the client keeps reconnecting to the missing monitor.
+	if msg := readControlMsg(t, s); msg.Type != "hello" {
+		t.Fatalf("after unplug got %+v, want hello", msg)
+	}
+}

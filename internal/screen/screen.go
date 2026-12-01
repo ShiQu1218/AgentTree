@@ -494,6 +494,8 @@ func (m *Manager) run(ctx context.Context, previous <-chan struct{}, done chan s
 					} else {
 						// A secondary monitor that disappeared must not take the primary stream down.
 						stopFeed(f)
+						// Tell clients the monitor list changed so they fall back instead of reconnecting to it forever.
+						m.broadcastHelloLocked()
 					}
 				}
 				m.mu.Unlock()

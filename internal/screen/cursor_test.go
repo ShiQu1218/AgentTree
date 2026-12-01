@@ -314,6 +314,26 @@ func TestCursorDroppedUpdatesRetryAndNeverCloseSession(t *testing.T) {
 	}
 }
 
+func TestCursorTrafficLeavesRoomForControlReplies(t *testing.T) {
+	b := newFakeCursorBackend()
+	m, _ := newCursorManager(t, b)
+	s, _ := m.OpenControl(context.Background())
+	defer s.Close()
+	for len(s.out) < cap(s.out)/2 {
+		s.out <- ControlServerMessage{Type: "ack"}
+	}
+	pollOnce(t, m, b)
+	if len(s.out) != cap(s.out)/2 {
+		t.Fatalf("cursor updates filled the reserved half: %d/%d", len(s.out), cap(s.out))
+	}
+	s.sendControl("released")
+	select {
+	case <-s.Done():
+		t.Fatal("a control reply closed a session backed up by cursor traffic")
+	default:
+	}
+}
+
 func TestCursorMessageJSON(t *testing.T) {
 	raw, _ := json.Marshal(ControlServerMessage{Type: "cursor", Cursor: &CursorMessage{ID: 3, X: 0.5, Y: 0.25, Visible: true}})
 	if string(raw) != `{"type":"cursor","id":3,"x":0.5,"y":0.25,"visible":true}` {
