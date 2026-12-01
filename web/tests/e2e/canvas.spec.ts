@@ -137,6 +137,27 @@ test("plugin installation requires confirmation showing URL and commit", async (
   expect(seen[0].postDataJSON()).toEqual({ url: "https://example.com/test.git", commit, replace: false });
 });
 
+test("plugins panel refetches only when the selected computer changes and clears a recovered error", async ({ page }) => {
+  let lists = 0;
+  await page.route("**/api/v1/m/nA/plugins", async (route) => {
+    lists++;
+    if (lists === 1) await route.fulfill({ status: 502, json: { error: { message: "alpha is unreachable" } } });
+    else await route.fulfill({ json: [{ name: "kept", version: "1", types: [] }] });
+  });
+  await open(page, twoMachines);
+  await page.getByRole("button", { name: "Plugins", exact: true }).click();
+  const panel = page.getByRole("dialog");
+  await expect(panel.getByRole("alert")).toHaveText("alpha is unreachable");
+  // Another computer going offline must not reload this computer's list.
+  await emit(page, { type: "machines", data: [machine("nA", { self: true, name: "alpha" }), machine("nB", { name: "beta", state: "offline" })] });
+  await page.waitForTimeout(200);
+  expect(lists).toBe(1);
+  await emit(page, { type: "machines", data: [machine("nA", { self: true, name: "alpha", state: "offline" }), machine("nB", { name: "beta", state: "offline" })] });
+  await emit(page, { type: "machines", data: [machine("nA", { self: true, name: "alpha" }), machine("nB", { name: "beta", state: "offline" })] });
+  await expect(panel).toContainText("kept 1");
+  await expect(panel.getByRole("alert")).toHaveCount(0);
+});
+
 test("install on all pins the resolved commit and skips offline machines", async ({ page }) => {
   const commit = "b".repeat(40);
   const seen = writes(page);
@@ -1236,6 +1257,28 @@ test("access folder browser and Connection dialog configure folders and Cloudfla
     },
   });
   await expect(connDialog).toContainText("Restart AgentTree");
+});
+
+test("Connection dialog does not delete an unreadable Cloudflare config on Save", async ({ page }) => {
+  let saves = 0;
+  await page.route("**/api/v1/local/cloudflare", async (route) => {
+    if (route.request().method() !== "GET") saves++;
+    await route.fulfill({
+      json: { machine: "m-local-123", name: "alpha", configured: false, secretSet: false, error: "cloudflare.json holds a secret but other users can read it; run chmod 600 on it" },
+    });
+  });
+  await open(page, [
+    { type: "machines", data: [machine("nA", { self: true, name: "alpha" })] },
+    { type: "snapshot", machine: "nA", data: { nodes: [computer(0)] } },
+  ]);
+  await page.getByRole("button", { name: "Connection", exact: true }).click();
+  const connDialog = page.getByRole("dialog");
+  await expect(connDialog.getByRole("alert")).toContainText("chmod 600");
+  // Saving now would send enabled=false, which removes the file the person is trying to repair.
+  await expect(connDialog.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  await connDialog.getByLabel("Enable Cloudflare connection").check();
+  await expect(connDialog.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
+  expect(saves).toBe(0);
 });
 
 test("right-clicking empty canvas offers node types per online computer and adds one where clicked", async ({ page }) => {

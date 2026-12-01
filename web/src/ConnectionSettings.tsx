@@ -276,7 +276,8 @@ export function ConnectionSettings() {
             </>
           )}
           <div className="connection-actions">
-            <button type="submit" disabled={busy || loading}>{text.save}</button>
+            {/* An unreadable file loads as not configured; saving that would delete it. */}
+            <button type="submit" disabled={busy || loading || (Boolean(data?.error) && !enabled)}>{text.save}</button>
             <button type="button" disabled={busy} onClick={() => setOpen(false)}>{text.dismiss}</button>
           </div>
         </form>

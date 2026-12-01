@@ -16,6 +16,8 @@ export function PluginControls({ state, toolbar, children }: { state: State; too
   const [pending, setPending] = useState<Pending | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // Kept apart from error so a reload cannot hide the result of an action.
+  const [listError, setListError] = useState("");
   const [results, setResults] = useState<Record<string, string>>({});
   const [revision, refresh] = useState(0);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -30,14 +32,16 @@ export function PluginControls({ state, toolbar, children }: { state: State; too
     else dialog.current?.close();
   }, [open]);
 
+  const selectedOnline = state.machines[selected]?.state === "online";
   useEffect(() => {
     let active = true;
     setInstalled([]);
-    if (open && selected && state.machines[selected]?.state === "online") {
-      listPlugins(selected).then((list) => { if (active) setInstalled(list); }).catch((reason: unknown) => { if (active) setError(failure(reason)); });
+    setListError("");
+    if (open && selected && selectedOnline) {
+      listPlugins(selected).then((list) => { if (active) setInstalled(list); }).catch((reason: unknown) => { if (active) setListError(failure(reason)); });
     }
     return () => { active = false; };
-  }, [open, selected, revision, state.machines]);
+  }, [open, selected, revision, selectedOnline]);
 
   const prepare = (machines: string[], source = { url, commit }, replace = false) => {
     setError("");
@@ -137,6 +141,7 @@ export function PluginControls({ state, toolbar, children }: { state: State; too
           </>
         )}
         {busy && <p role="status">{text.pluginInstalling}</p>}
+        {listError && <p role="alert">{listError}</p>}
         {error && <p role="alert">{error}</p>}
         <ul aria-live="polite">{Object.entries(results).map(([id, result]) => <li key={id}>{state.machines[id]?.name || id} · {result}</li>)}</ul>
         <button type="button" disabled={busy} onClick={() => setOpen(false)}>{text.dismiss}</button>
