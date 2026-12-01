@@ -16,6 +16,7 @@ import { useCallback, useEffect, useMemo, useLayoutEffect, useReducer, useRef, u
 import { ApiError, callNode, connect, createNode, deleteNode, localInfo, patchNode, type GraphNode, type NodeType, type Position, type Ref } from "./api";
 import { AddComputer } from "./AddComputer";
 import { ConnectionSettings } from "./ConnectionSettings";
+import { filterGroups, nextQuery } from "./menuFilter";
 import { LanguageSwitch } from "./LanguageSwitch";
 import { BUILTIN_TYPES, empty, inputPort, modelUseCount, outputPort, reduce, toFlow, typesOf, type FlowEdge, type FlowNode, type State } from "./graph";
 import { text } from "./i18n";
@@ -131,6 +132,15 @@ function Graph() {
   const [nodes, setNodes] = useState<FlowNode[]>([]);
   const [selectedWires, setSelectedWires] = useState<ReadonlySet<string>>(new Set());
   const [menu, setMenu] = useState<CanvasMenu | null>(null);
+  // Typed while the menu is open, to narrow a long list of node types.
+  const [menuQuery, setMenuQuery] = useState("");
+  useEffect(() => setMenuQuery(""), [menu]);
+  useEffect(() => {
+    if (!menuQuery) return;
+    // With nothing left to focus, the menu itself keeps the keys, so Backspace still works.
+    const menuBox = menuElement.current;
+    (menuBox?.querySelector<HTMLButtonElement>("button[role=menuitem]") ?? menuBox)?.focus();
+  }, [menuQuery]);
   // Nodes this browser deleted, so a late reply to an earlier change cannot bring them back.
   const deletedNodes = useRef(new Set<string>());
   const menuElement = useRef<HTMLDivElement>(null);
@@ -680,10 +690,21 @@ function Graph() {
           ref={menuElement}
           className="menu"
           role="menu"
+          tabIndex={-1}
           aria-label={menu.label}
           style={{ left: menu.screen.x, top: menu.screen.y }}
           onKeyDown={(e) => {
-            if (e.key === "Escape") setMenu(null);
+            if (e.key === "Escape") {
+              if (menuQuery) setMenuQuery("");
+              else setMenu(null);
+              return;
+            }
+            const query = nextQuery(menuQuery, e);
+            if (query !== null) {
+              e.preventDefault();
+              setMenuQuery(query);
+              return;
+            }
             if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
             e.preventDefault();
             const items = Array.from(e.currentTarget.querySelectorAll("button"));
@@ -693,10 +714,13 @@ function Graph() {
           }}
         >
           {menu.note && menu.groups.some((g) => g.items.length > 0) && <p className="menu-empty">{menu.note}</p>}
+          {menuQuery && <p className="menu-heading" role="status">{text.menuFilter} {menuQuery}</p>}
           {menu.groups.length === 0 || menu.groups.every((g) => g.items.length === 0) ? (
             <p className="menu-empty">{menu.empty}</p>
+          ) : filterGroups(menu.groups, menuQuery).length === 0 ? (
+            <p className="menu-empty">{text.menuNoMatch}</p>
           ) : (
-            menu.groups.map((group, groupIndex) => (
+            filterGroups(menu.groups, menuQuery).map((group, groupIndex) => (
               <div role="group" key={group.key} aria-label={group.label}>
                 {group.label && <p className="menu-heading">{group.label}</p>}
                 {group.items.map((item, index) => (

@@ -455,6 +455,28 @@ test("the add-computer card can be dismissed for good", async ({ page }) => {
   await expect(page.getByRole("region", { name: "Add another computer" })).toHaveCount(0);
 });
 
+test("typing in the add-node menu narrows it", async ({ page }) => {
+  await open(page, twoMachines);
+  await expect(page.getByText(/^Right-click the canvas to add a node\./)).toBeVisible();
+  await page.mouse.click(emptySpot.x, emptySpot.y, { button: "right" });
+  const menu = page.getByRole("menu", { name: "Add a node" });
+  await expect(menu.getByRole("menuitem", { name: "Load" }).first()).toBeVisible();
+  await page.keyboard.type("term");
+  await expect(menu.getByRole("status")).toHaveText("Filter: term");
+  await expect(menu.getByRole("menuitem")).toHaveText(["Terminal", "Terminal"]);
+  await expect(menu.getByRole("menuitem").first()).toBeFocused();
+  await page.keyboard.type("x");
+  await expect(menu).toContainText("Nothing matches.");
+  await page.keyboard.press("Backspace");
+  await expect(menu.getByRole("menuitem")).toHaveCount(2);
+  // Escape clears the filter first, then closes the menu.
+  await page.keyboard.press("Escape");
+  await expect(menu.getByRole("status")).toHaveCount(0);
+  await expect(menu.getByRole("menuitem", { name: "Load" }).first()).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+});
+
 test("an offline computer says when it was last seen", async ({ page }) => {
   const fiveMinutesAgo = new Date(Date.now() - 5 * 60_000).toISOString();
   await open(page, [
