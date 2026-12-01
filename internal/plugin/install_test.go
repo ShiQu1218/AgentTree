@@ -301,3 +301,17 @@ func TestInstallUpdateAndUninstallStopBackend(t *testing.T) {
 		t.Fatal("uninstall kept the backend running")
 	}
 }
+
+func TestUninstallMissingPluginLeavesNoEntry(t *testing.T) {
+	h := NewHost(resolve.NewRegistry(), t.TempDir(), map[string]Kind{"backend": NewBackends(context.Background(), nil)})
+	if err := os.MkdirAll(h.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// A second click on Uninstall must not bring the plugin back as a broken entry.
+	if err := h.Uninstall("gone"); err == nil {
+		t.Fatal("uninstalling a missing plugin succeeded")
+	}
+	if got := h.Plugins(); len(got) != 0 {
+		t.Fatalf("phantom plugin listed: %+v", got)
+	}
+}

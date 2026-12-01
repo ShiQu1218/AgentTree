@@ -270,9 +270,15 @@ func (h *Host) Uninstall(name string) error {
 	}
 	defer os.RemoveAll(tmp)
 	// Stop the plugin first: its nodes become plugin-missing, so nothing else would stop it.
-	h.stopRuntimes(name)
+	_, installed := h.plugins[name]
+	if installed {
+		h.stopRuntimes(name)
+	}
 	if err := os.Rename(filepath.Join(h.dir, name), filepath.Join(tmp, name)); err != nil {
-		return errors.Join(err, h.reload(name))
+		if installed {
+			err = errors.Join(err, h.reload(name))
+		}
+		return err
 	}
 	for _, typ := range h.plugins[name].Types {
 		h.unregister(name, typ)
