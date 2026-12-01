@@ -137,6 +137,27 @@ test("plugin installation requires confirmation showing URL and commit", async (
   expect(seen[0].postDataJSON()).toEqual({ url: "https://example.com/test.git", commit, replace: false });
 });
 
+test("plugins panel refetches only when the selected computer changes and clears a recovered error", async ({ page }) => {
+  let lists = 0;
+  await page.route("**/api/v1/m/nA/plugins", async (route) => {
+    lists++;
+    if (lists === 1) await route.fulfill({ status: 502, json: { error: { message: "alpha is unreachable" } } });
+    else await route.fulfill({ json: [{ name: "kept", version: "1", types: [] }] });
+  });
+  await open(page, twoMachines);
+  await page.getByRole("button", { name: "Plugins", exact: true }).click();
+  const panel = page.getByRole("dialog");
+  await expect(panel.getByRole("alert")).toHaveText("alpha is unreachable");
+  // Another computer going offline must not reload this computer's list.
+  await emit(page, { type: "machines", data: [machine("nA", { self: true, name: "alpha" }), machine("nB", { name: "beta", state: "offline" })] });
+  await page.waitForTimeout(200);
+  expect(lists).toBe(1);
+  await emit(page, { type: "machines", data: [machine("nA", { self: true, name: "alpha", state: "offline" }), machine("nB", { name: "beta", state: "offline" })] });
+  await emit(page, { type: "machines", data: [machine("nA", { self: true, name: "alpha" }), machine("nB", { name: "beta", state: "offline" })] });
+  await expect(panel).toContainText("kept 1");
+  await expect(panel.getByRole("alert")).toHaveCount(0);
+});
+
 test("install on all pins the resolved commit and skips offline machines", async ({ page }) => {
   const commit = "b".repeat(40);
   const seen = writes(page);
