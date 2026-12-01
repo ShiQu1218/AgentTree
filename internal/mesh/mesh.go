@@ -409,7 +409,7 @@ func (m *Mesh) stream(ctx context.Context, id, base string, remote, withMetrics 
 		p.machine.State = server.StateOffline
 		m.dirty = true
 		m.cfg.Log("mesh: lost the event stream of %s (%s): %v", p.machine.Name, id, err)
-		m.emit(event.New("machines", m.machinesLocked()))
+		m.emitMachines(true, false) // not a discovery result: grant consumers must not see it
 	}
 }
 
