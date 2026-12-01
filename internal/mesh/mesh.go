@@ -168,10 +168,14 @@ func (m *Mesh) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			m.mu.Lock()
+			online := false
 			for _, p := range m.peers {
 				m.stopStream(p)
+				online = online || p.machine.State != server.StateOffline
 			}
-			if m.dirty {
+			// An online peer is saved with the shutdown time as its last-seen time,
+			// even when nothing else changed since the last save.
+			if m.dirty || online {
 				m.saveCache()
 			}
 			m.mu.Unlock()

@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -533,5 +535,36 @@ func TestOfflinePeerKeepsLastSeen(t *testing.T) {
 	second := w.start(fake, dir)
 	if got := lastSeen(t, second, "nB"); !got.Equal(seen) {
 		t.Fatalf("after restart lastSeen = %v, want %v", got, seen)
+	}
+}
+
+func TestShutdownSavesOnlinePeerWithShutdownTime(t *testing.T) {
+	dir := t.TempDir()
+	w := newWorld(t)
+	w.peer("nB", server.Protocol)
+	fake := fakeWith(machine("nB", 7))
+	m := mesh.New(mesh.Config{Source: fake, Port: 7717, Protocol: server.Protocol, CacheDir: dir, Poll: poll, Idle: idle, BaseURL: w.baseURL, Log: w.logf})
+	ctx, stop := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { m.Run(ctx); close(done) }()
+	ch, cancel := m.Subscribe()
+	next(t, ch, "snapshot", "nB")
+	eventually(t, "cache saved", func() bool {
+		_, err := os.Stat(filepath.Join(dir, "peers.json"))
+		return err == nil
+	})
+	// Nothing changes for a while, so the periodic save does not run again.
+	time.Sleep(2 * time.Second)
+	before := time.Now().Truncate(time.Second)
+	cancel()
+	stop()
+	<-done
+
+	off := machine("nB", 7)
+	off.Online = false
+	fake.Set(tailnet.Status{Self: selfMachine, Peers: []tailnet.Machine{off}}, nil)
+	second := w.start(fake, dir)
+	if got := lastSeen(t, second, "nB"); got.Before(before) {
+		t.Fatalf("after restart lastSeen = %v, want the shutdown time (>= %v)", got, before)
 	}
 }
