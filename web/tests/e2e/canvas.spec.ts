@@ -122,7 +122,9 @@ test("a refused access change shows the setting still in force", async ({ page }
   await expect(local.getByRole("alert")).toBeVisible();
   // Showing "Off" here would hide that remote shells are still allowed.
   await expect(local.locator("select")).toHaveValue("on");
-  await local.getByRole("checkbox", { name: "Allow remote plugin install", exact: true }).check();
+  // click, not check: the refused change is undone before check() could confirm it.
+  await local.getByRole("checkbox", { name: "Allow remote plugin install", exact: true }).click();
+  await expect(local.getByRole("alert")).toBeVisible();
   await expect(local.getByRole("checkbox", { name: "Allow remote plugin install", exact: true })).not.toBeChecked();
 });
 
