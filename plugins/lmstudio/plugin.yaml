@@ -1,5 +1,5 @@
 name: lmstudio
-version: 0.2.0
+version: 0.2.1
 nodes:
   - type: lmstudio.engine
     title: LM Studio
@@ -22,7 +22,8 @@ nodes:
       start: "{field.cli} server start --bind 127.0.0.1 --port 1234"
       stop: "{field.cli} server stop"
       health: http://127.0.0.1:1234/v1/models
-      models: "{field.cli} ls --llm --json"
+      # "lms load" takes the modelKey; the default id/name/path pick would choose the file path.
+      models: {command: "{field.cli} ls --llm --json", value: modelKey}
       load: "{field.cli} load {field.model} --identifier {field.model} --context-length {field.context} -y"
       # shortcut: LM Studio's model metadata is an array; add live rows when the process schema can select a model.
       offer:
