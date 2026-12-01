@@ -5,11 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os/exec"
 	"reflect"
 	"sync"
 	"time"
 
+	"github.com/ShiQu1218/AgentTree/internal/proc"
 	"github.com/aymanbagabas/go-pty"
 )
 
@@ -114,7 +114,7 @@ func (m *Manager) Open(id string, s Spec) error {
 		p.Close()
 		return fmt.Errorf("size terminal: %w", err)
 	}
-	command, err := exec.LookPath(s.Command[0])
+	command, err := proc.LookPath(s.Command[0])
 	if err != nil {
 		p.Close()
 		return fmt.Errorf("find terminal program: %w", err)

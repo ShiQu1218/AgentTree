@@ -236,6 +236,9 @@ func Run(ctx context.Context, o Options) error {
 	}
 	peers := mesh.New(meshConfig)
 	tunnels := tunnel.New(d.id.Machine, st, "http://127.0.0.1:"+d.loopPort, peers.Forward)
+	if tunnels.ProviderKey, err = tunnel.LoadKey(o.DataDir); err != nil {
+		return err
+	}
 	accessTools, err := access.New(o.DataDir, d.id.Machine)
 	if err != nil {
 		return err

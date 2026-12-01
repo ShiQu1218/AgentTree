@@ -41,7 +41,7 @@ func Start(ctx context.Context, s Spec) (*Process, error) {
 	if len(s.Command) == 0 {
 		return nil, fmt.Errorf("command must not be empty")
 	}
-	path, err := exec.LookPath(s.Command[0])
+	path, err := proc.LookPath(s.Command[0])
 	if err != nil {
 		return nil, fmt.Errorf("find program %q: %w", s.Command[0], err)
 	}

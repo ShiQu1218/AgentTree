@@ -20,7 +20,11 @@ func NewCLI() Source { return &cli{bin: "tailscale"} }
 func (c *cli) run(ctx context.Context, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, cliTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, c.bin, args...)
+	bin, err := proc.LookPath(c.bin)
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.CommandContext(ctx, bin, args...)
 	proc.HideWindow(cmd)
 	return cmd.Output()
 }

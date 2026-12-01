@@ -8,9 +8,10 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sync"
+
+	"github.com/ShiQu1218/AgentTree/internal/proc"
 )
 
 var mu sync.Mutex
@@ -33,7 +34,7 @@ func Path() (string, error) {
 			return p, nil
 		}
 	}
-	return exec.LookPath("ffmpeg")
+	return proc.LookPath("ffmpeg")
 }
 func bundledPath() (string, error) {
 	base, err := os.UserCacheDir()
