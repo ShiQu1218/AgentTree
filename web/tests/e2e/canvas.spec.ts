@@ -826,6 +826,23 @@ test("error and starting nodes show logs and handle failures", async ({ page }) 
   await expect(node.getByRole("button", { name: /log/ })).toHaveCount(0);
 });
 
+test("an open log keeps updating while the node starts", async ({ page }) => {
+  let calls = 0;
+  await page.route("**/api/v1/m/nB/nodes/en/log", async (route) => {
+    calls++;
+    await route.fulfill({ json: { lines: calls === 1 ? ["Loading model"] : ["Loading model", "Model ready"] } });
+  });
+  await open(page, plugins());
+  const node = page.locator('[data-id="nB/en"]');
+  await node.getByRole("button", { name: "Show log" }).click();
+  await expect(node.locator("pre.nowheel")).toHaveText("Loading model");
+  await expect(node.locator("pre.nowheel")).toHaveText("Loading model\nModel ready", { timeout: 5000 });
+  await node.getByRole("button", { name: "Hide log" }).click();
+  const closedAt = calls;
+  await page.waitForTimeout(2500);
+  expect(calls).toBe(closedAt);
+});
+
 test("secret fields do not echo saved values into the DOM", async ({ page }) => {
   const node = await widgets(page, [{ name: "token", widget: "text", secret: true }], { token: "old-secret" });
   const secret = node.locator('input[type="password"]');
