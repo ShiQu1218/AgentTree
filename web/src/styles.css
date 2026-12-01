@@ -586,3 +586,23 @@ button:disabled { cursor: default; }
   border: 0;
   cursor: pointer;
 }
+
+.add-computer {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  z-index: 5;
+  display: grid;
+  gap: 8px;
+  width: min(460px, calc(100vw - 24px));
+  padding: 12px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.12);
+}
+.add-computer h2 { margin: 0; font-size: 1em; }
+.add-computer > * { min-width: 0; }
+.add-computer p { margin: 0; }
+.add-computer code { flex: 1; min-width: 0; overflow-wrap: anywhere; padding: 3px 6px; background: var(--track); border-radius: 4px; }
+.add-computer > button { justify-self: end; }

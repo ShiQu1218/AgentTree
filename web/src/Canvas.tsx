@@ -14,6 +14,7 @@ import {
 } from "@xyflow/react";
 import { useCallback, useEffect, useMemo, useLayoutEffect, useReducer, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { ApiError, callNode, connect, createNode, deleteNode, localInfo, patchNode, type GraphNode, type NodeType, type Position, type Ref } from "./api";
+import { AddComputer } from "./AddComputer";
 import { ConnectionSettings } from "./ConnectionSettings";
 import { BUILTIN_TYPES, empty, inputPort, modelUseCount, outputPort, reduce, toFlow, typesOf, type FlowEdge, type FlowNode, type State } from "./graph";
 import { text } from "./i18n";
@@ -647,6 +648,7 @@ function Graph() {
       </ReactFlow>
 
       {nodes.length === 0 ? <p className="empty">{text.connecting}</p> : <p className="canvas-hint">{text.canvasHint}</p>}
+      {connected && <AddComputer state={state} />}
       {connected && state.tailnet?.available === false && <p className="bar" role="status" data-testid="tailnet-bar">{text.tailnetDown} {state.tailnet.reason}</p>}
       {!connected && (
         <p className="bar" role="status">
