@@ -18,6 +18,7 @@ import { AddComputer } from "./AddComputer";
 import { ConnectionSettings } from "./ConnectionSettings";
 import { filterGroups, nextQuery } from "./menuFilter";
 import { LanguageSwitch } from "./LanguageSwitch";
+import { captureDeleted, restoreDeleted, type Deleted } from "./undoDelete";
 import { BUILTIN_TYPES, empty, inputPort, modelUseCount, outputPort, reduce, toFlow, typesOf, type FlowEdge, type FlowNode, type State } from "./graph";
 import { text } from "./i18n";
 import { PluginControls } from "./Plugins";
@@ -100,6 +101,9 @@ function collectLLMRefs(state: State, preferredMachine: string): Ref[] {
   return [];
 }
 
+/** How long a deletion can be undone. */
+const UNDO_MS = 10_000;
+
 /** A plain instruction for a known cause; otherwise Tailscale's own words. */
 function tailnetMessage(tailnet: { reason: string; cause?: string }): string {
   const byCause: Record<string, string> = {
@@ -143,6 +147,8 @@ function Graph() {
   }, [menuQuery]);
   // Nodes this browser deleted, so a late reply to an earlier change cannot bring them back.
   const deletedNodes = useRef(new Set<string>());
+  // The last deletion, offered for undo for a short while.
+  const [undoable, setUndoable] = useState<Deleted[] | null>(null);
   const menuElement = useRef<HTMLDivElement>(null);
 
   // Keep the menu inside the window when it opens near an edge.
@@ -192,24 +198,60 @@ function Graph() {
   /** Deletes nodes and drops them from the canvas at once, instead of waiting for the event stream. */
   const removeNodes = useCallback(
     (deleted: FlowNode[]) => {
-      for (const { data } of deleted) {
+      const removals = deleted.map(({ data }) => {
         const machine = data.machine.id;
         const id = data.node.id;
         const key = nodeKey(machine, id);
+        const captured = captureDeleted(state, machine, id);
         const forget = () => dispatch({ type: "node.deleted", machine, data: { id } });
         deletedNodes.current.add(key);
-        deleteNode(machine, id)
-          .then(forget)
+        return deleteNode(machine, id)
+          .then(() => { forget(); return captured; })
           .catch((reason: unknown) => {
             // Already gone on its owner: the canvas only missed that news.
-            if (reason instanceof ApiError && reason.status === 404) return forget();
+            if (reason instanceof ApiError && reason.status === 404) { forget(); return null; }
             deletedNodes.current.delete(key);
             fail(reason);
+            return null;
           });
-      }
+      });
+      void Promise.all(removals).then((done) => {
+        const restorable = done.filter((d): d is Deleted => d !== null);
+        if (restorable.length > 0) setUndoable(restorable);
+      });
     },
-    [fail],
+    [fail, state],
   );
+
+  const undoDelete = useCallback(() => {
+    if (!undoable) return;
+    setUndoable(null);
+    void (async () => {
+      const complete = await restoreDeleted(undoable, state);
+      if (!complete) setError(text.undoIncomplete);
+      else if (undoable.some((d) => d.node.secretSet?.length)) setError(text.undoSecrets);
+    })().catch(fail);
+  }, [fail, state, undoable]);
+
+  // Its own effect: undoDelete changes with every state update, which must not restart the timer.
+  useEffect(() => {
+    if (!undoable) return;
+    const timer = setTimeout(() => setUndoable(null), UNDO_MS);
+    return () => clearTimeout(timer);
+  }, [undoable]);
+
+  // A layout effect, so Ctrl+Z works as soon as the bar is on screen.
+  useLayoutEffect(() => {
+    if (!undoable) return;
+    const undoKey = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() !== "z" || !(event.ctrlKey || event.metaKey) || event.shiftKey) return;
+      if (event.target instanceof Element && event.target.closest("input, select, textarea, [contenteditable=true], .xterm")) return;
+      event.preventDefault();
+      undoDelete();
+    };
+    document.addEventListener("keydown", undoKey);
+    return () => document.removeEventListener("keydown", undoKey);
+  }, [undoable, undoDelete]);
 
   const createAt = useCallback(
     (machine: string, type: NodeType, flowPosition: Position, from?: WiredFrom, onCreated?: (created: GraphNode) => void) => {
@@ -675,6 +717,12 @@ function Graph() {
       {!connected && (
         <p className="bar" role="status">
           {expired ? text.tokenExpired : text.reconnecting}
+        </p>
+      )}
+      {undoable && (
+        <p className="bar undo" role="status" data-testid="undo-bar">
+          {undoable.length === 1 ? text.nodeDeleted : text.nodesDeleted}
+          <button type="button" onClick={undoDelete}>{text.undo}</button>
         </p>
       )}
       {error !== null && (
