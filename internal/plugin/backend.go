@@ -31,11 +31,13 @@ type Backends struct {
 	engine   *resolve.Engine
 	Logs     *Logs
 	plugins  map[string]*backend
-	closed   bool
+	// staged holds a backend with a changed command until Host.reload accepts the whole manifest.
+	staged map[string]*backend
+	closed bool
 }
 
 func NewBackends(ctx context.Context, engine *resolve.Engine) *Backends {
-	return &Backends{ctx: ctx, engine: engine, Logs: &Logs{}, plugins: map[string]*backend{}}
+	return &Backends{ctx: ctx, engine: engine, Logs: &Logs{}, plugins: map[string]*backend{}, staged: map[string]*backend{}}
 }
 
 func (k *Backends) Runtime(m Manifest, _ NodeSpec, dir string) (resolve.Runtime, error) {
@@ -49,17 +51,54 @@ func (k *Backends) Runtime(m Manifest, _ NodeSpec, dir string) (resolve.Runtime,
 	if k.closed {
 		return nil, errors.New("plugin host is closed")
 	}
-	b := k.plugins[dir]
-	if b != nil && !reflect.DeepEqual(b.command, m.Backend.Command) {
+	if b := k.plugins[dir]; b != nil && reflect.DeepEqual(b.command, m.Backend.Command) {
+		return b, nil
+	}
+	// Every backend node of one reload shares this candidate; the active backend keeps
+	// running until retain accepts the replacement.
+	if b := k.staged[dir]; b != nil {
+		if reflect.DeepEqual(b.command, m.Backend.Command) {
+			return b, nil
+		}
 		b.close()
-		b = nil
 	}
-	if b == nil {
-		ctx, cancel := context.WithCancel(k.ctx)
-		b = &backend{ctx: ctx, cancel: cancel, engine: k.engine, logs: k.Logs, dir: dir, command: append([]string{}, m.Backend.Command...), ptys: k.Sessions, nodes: map[string]bool{}, children: map[string]*proctree.Process{}}
-		k.plugins[dir] = b
-	}
+	ctx, cancel := context.WithCancel(k.ctx)
+	b := &backend{ctx: ctx, cancel: cancel, engine: k.engine, logs: k.Logs, dir: dir, command: append([]string{}, m.Backend.Command...), ptys: k.Sessions, nodes: map[string]bool{}, children: map[string]*proctree.Process{}}
+	k.staged[dir] = b
 	return b, nil
+}
+
+// retain keeps the backend that runtimes use, if any, and closes the others for dir.
+func (k *Backends) retain(dir string, runtimes []resolve.Runtime) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	var keep *backend
+	for _, rt := range runtimes {
+		if b, ok := rt.(*backend); ok && (b == k.plugins[dir] || b == k.staged[dir]) {
+			keep = b
+		}
+	}
+	for _, b := range []*backend{k.plugins[dir], k.staged[dir]} {
+		if b != nil && b != keep {
+			b.close()
+		}
+	}
+	delete(k.staged, dir)
+	if keep == nil {
+		delete(k.plugins, dir)
+	} else {
+		k.plugins[dir] = keep
+	}
+}
+
+// discard closes a candidate backend of a reload that failed, keeping the active one.
+func (k *Backends) discard(dir string) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if b := k.staged[dir]; b != nil {
+		b.close()
+		delete(k.staged, dir)
+	}
 }
 
 func (k *Backends) Close() error {
@@ -69,16 +108,22 @@ func (k *Backends) Close() error {
 	for _, b := range k.plugins {
 		b.close()
 	}
+	for _, b := range k.staged {
+		b.close()
+	}
 	return nil
 }
 
 func (k *Backends) remove(dir string) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	if b := k.plugins[dir]; b != nil {
-		b.close()
-		delete(k.plugins, dir)
+	for _, b := range []*backend{k.plugins[dir], k.staged[dir]} {
+		if b != nil {
+			b.close()
+		}
 	}
+	delete(k.plugins, dir)
+	delete(k.staged, dir)
 }
 
 type backend struct {

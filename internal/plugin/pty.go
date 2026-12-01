@@ -288,7 +288,14 @@ func (p *ptyRuntime) Resolve(ctx context.Context, r resolve.Request) (resolve.Re
 	n.request = r
 	n.mcp = entries
 	n.resolveErr = accessErr
-	result := resolve.Result{Outputs: map[string]json.RawMessage{"session": marshal(map[string]string{"machine": p.owner.self, "sessionId": r.Node.ID})}, Status: resolve.Status{State: resolve.StateOK}}
+	info, exists := p.owner.manager.Info(r.Node.ID)
+	offer := map[string]any{"machine": p.owner.self, "sessionId": r.Node.ID}
+	if exists {
+		// Generation lets terminals reattach after a restart reuses the session ID.
+		offer["generation"] = info.Generation
+		offer["running"] = info.Running
+	}
+	result := resolve.Result{Outputs: map[string]json.RawMessage{"session": marshal(offer)}, Status: resolve.Status{State: resolve.StateOK}}
 	if err != nil {
 		result.Status = resolve.Status{State: resolve.StateError, Message: err.Error()}
 		return result, nil
@@ -301,7 +308,6 @@ func (p *ptyRuntime) Resolve(ctx context.Context, r resolve.Request) (resolve.Re
 		result.Status = resolve.Status{State: resolve.StateError, Message: n.err}
 		return result, nil
 	}
-	info, exists := p.owner.manager.Info(r.Node.ID)
 	if exists && info.Running {
 		if !reflect.DeepEqual(n.started, s) || !reflect.DeepEqual(n.startedMCP, entries) {
 			result.Status.Message = "Restart to apply"

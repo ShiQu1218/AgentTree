@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 )
 
 const unitName = "agenttree.service"
@@ -127,7 +128,48 @@ func StartDetached(exe string) error {
 	return cmd.Process.Release()
 }
 
-func stopRunning(string) { _ = systemctl("stop", unitName) } // not installed yet is fine
+const stopWait = 3 * time.Second
+
+// daemonProcess is what stopRunning needs from a running daemon; tests replace it.
+type daemonProcess interface {
+	SendSignal(syscall.Signal) error
+	IsRunning() (bool, error)
+}
+
+var findDaemons = func(installed string) []daemonProcess {
+	var list []daemonProcess
+	for _, p := range daemonProcesses(installed, func(a, b string) bool { return a == b }) {
+		list = append(list, p)
+	}
+	return list
+}
+
+// stopRunning stops the systemd unit first, so Restart=on-failure cannot revive it,
+// then the daemons that "agenttree start" or "open" launched outside systemd.
+func stopRunning(installed string) {
+	_ = systemctl("stop", unitName) // not installed yet is fine
+	stopDaemons(findDaemons(installed), stopWait)
+}
+
+func stopDaemons(daemons []daemonProcess, wait time.Duration) {
+	for _, p := range daemons {
+		_ = p.SendSignal(syscall.SIGTERM)
+	}
+	deadline := time.Now().Add(wait)
+	for _, p := range daemons {
+		for {
+			running, err := p.IsRunning()
+			if err != nil || !running {
+				break
+			}
+			if time.Now().After(deadline) {
+				_ = p.SendSignal(syscall.SIGKILL)
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+}
 
 func replace(tmp, dst string) error { return os.Rename(tmp, dst) }
 

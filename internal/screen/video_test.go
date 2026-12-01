@@ -3,6 +3,9 @@ package screen
 import (
 	"bytes"
 	"context"
+	"io"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 )
@@ -24,14 +27,18 @@ func TestVideoOptionsAndSourceSize(t *testing.T) {
 			t.Fatalf("%+v -> %dx%d", c, w, h)
 		}
 	}
-	args := strings.Join(videoArgs(3840, 2160, 3840, 2160, VideoOptions{3840, 2160, 60}, false), " ")
-	for _, s := range []string{"ddagrab=framerate=60", "setpts=N/(60*TB)", "h264_nvenc", "-bf 0", "frag_every_frame"} {
+	args := strings.Join(videoArgs(3840, 2160, 3840, 2160, 0, VideoOptions{3840, 2160, 60}, false), " ")
+	for _, s := range []string{"ddagrab=framerate=60:draw_mouse=0", "setpts=N/(60*TB)", "h264_nvenc", "-bf 0", "frag_every_frame"} {
 		if !strings.Contains(args, s) {
 			t.Fatal(args)
 		}
 	}
+	secondary := strings.Join(videoArgs(1920, 1080, 1920, 1080, 2, VideoOptions{1920, 1080, 30}, false), " ")
+	if !strings.Contains(secondary, "ddagrab=output_idx=2:framerate=30") {
+		t.Fatal(secondary)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
-	directArgs := strings.Join(videoArgs(3840, 2160, 3840, 2160, VideoOptions{3840, 2160, 60}, true), " ")
+	directArgs := strings.Join(videoArgs(3840, 2160, 3840, 2160, 0, VideoOptions{3840, 2160, 60}, true), " ")
 	for _, want := range []string{"-zerolatency 1", "-delay 0", "-aud 1", "-g 15", "-f h264"} {
 		if !strings.Contains(directArgs, want) {
 			t.Fatal(directArgs)
@@ -45,7 +52,7 @@ func TestVideoOptionsAndSourceSize(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = m.StartVideo(ctx, VideoOptions{3840, 2160, 60}); err == nil {
+	if _, err = m.StartVideo(ctx, VideoOptions{3840, 2160, 60}, 0); err == nil {
 		t.Fatal("unsupported host started video")
 	}
 }
@@ -60,5 +67,37 @@ func TestVideoFailureClassifiesDriverWithoutLeakingStderr(t *testing.T) {
 	n, err := b.Write(data)
 	if err != nil || n != len(data) || b.Len() != 64<<10 {
 		t.Fatal("stderr not bounded")
+	}
+}
+
+func TestVideoHelperWritesAndExits(t *testing.T) {
+	if os.Getenv("AGENTTREE_VIDEO_HELPER") != "1" {
+		return
+	}
+	_, _ = os.Stdout.Write(bytes.Repeat([]byte("v"), 1024))
+	os.Exit(0)
+}
+
+func TestStartPipedDrainsOutputAfterExit(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 5; i++ {
+		cmd := exec.Command(exe, "-test.run=^TestVideoHelperWritesAndExits$")
+		cmd.Env = append(os.Environ(), "AGENTTREE_VIDEO_HELPER=1")
+		pipe, done, err := startPiped(cmd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		<-done // the child exited before anything is read; StdoutPipe would be closed by now
+		data, err := io.ReadAll(pipe)
+		pipe.Close()
+		if err != nil {
+			t.Fatalf("read after exit: %v", err)
+		}
+		if len(data) != 1024 {
+			t.Fatalf("read %d bytes", len(data))
+		}
 	}
 }

@@ -13,6 +13,7 @@ import (
 type fakeDesktopBackend struct {
 	dpiContexts    []uintptr
 	width, height  int
+	monitors       []Display
 	inputs         [][]winInput
 	failSendAtCall int
 	sendCallCount  int
@@ -76,8 +77,11 @@ func (f *fakeDesktopBackend) pumpMessages(hwnd uintptr) {
 	f.pumpedHWNDs = append(f.pumpedHWNDs, hwnd)
 }
 
-func (f *fakeDesktopBackend) screenSize() (int, int) {
-	return f.width, f.height
+func (f *fakeDesktopBackend) displays() []Display {
+	if f.monitors != nil {
+		return f.monitors
+	}
+	return []Display{{Name: "primary", Width: f.width, Height: f.height, Primary: true}}
 }
 
 func (f *fakeDesktopBackend) sendInputs(inputs []winInput) error {
@@ -255,7 +259,7 @@ func TestValidateInput(t *testing.T) {
 		{Type: "pointer", Kind: "move", X: math.NaN(), Y: 0.5, Width: 1920, Height: 1080},
 		{Type: "pointer", Kind: "move", X: 0.5, Y: math.Inf(1), Width: 1920, Height: 1080},
 		{Type: "pointer", Kind: "move", X: 0.5, Y: 0.5, Button: 1, Width: 1920, Height: 1080},
-		{Type: "pointer", Kind: "down", X: 0.5, Y: 0.5, Button: 3, Width: 1920, Height: 1080},
+		{Type: "pointer", Kind: "down", X: 0.5, Y: 0.5, Button: 5, Width: 1920, Height: 1080},
 		{Type: "pointer", Kind: "down", X: 0.5, Y: 0.5, Button: -1, Width: 1920, Height: 1080},
 		{Type: "pointer", Kind: "move", X: 0.5, Y: 0.5, Width: 0, Height: 1080},
 		{Type: "pointer", Kind: "move", X: 0.5, Y: 0.5, Width: 50000, Height: 1080},
@@ -295,7 +299,7 @@ func TestPointerMappingAndDimensionChangeRelease(t *testing.T) {
 			t.Fatalf("unexpected inputs: %+v", b.inputs)
 		}
 		mi := b.inputs[0][0].mi
-		if mi.dx != 32768 || mi.dy != 65535 || mi.dwFlags != (mouseEventMove|mouseEventAbsolute|mouseEventLeftDown) {
+		if mi.dx != 32768 || mi.dy != 65535 || mi.dwFlags != (mouseEventMove|mouseEventAbsolute|mouseEventVirtualDesk|mouseEventLeftDown) {
 			t.Fatalf("res %v mouseInput = %+v", res, mi)
 		}
 	}
@@ -333,7 +337,7 @@ func TestWheelSubDetentAccumulationAndClamping(t *testing.T) {
 			t.Fatal(err)
 		}
 		last := b.inputs[len(b.inputs)-1]
-		if len(last) != 1 || last[0].mi.dwFlags != (mouseEventMove|mouseEventAbsolute) {
+		if len(last) != 1 || last[0].mi.dwFlags != (mouseEventMove|mouseEventAbsolute|mouseEventVirtualDesk) {
 			t.Fatalf("step %d unexpected wheel emission: %+v", i, last)
 		}
 	}
@@ -343,7 +347,7 @@ func TestWheelSubDetentAccumulationAndClamping(t *testing.T) {
 		t.Fatal(err)
 	}
 	last := b.inputs[len(b.inputs)-1]
-	if len(last) != 2 || last[1].mi.dwFlags != (mouseEventWheel|mouseEventAbsolute) || int32(last[1].mi.mouseData) != -120 {
+	if len(last) != 2 || last[1].mi.dwFlags != (mouseEventWheel|mouseEventAbsolute|mouseEventVirtualDesk) || int32(last[1].mi.mouseData) != -120 {
 		t.Fatalf("expected -120 wheel event, got %+v", last)
 	}
 	if s.wheelAccumY != 30 {
@@ -362,7 +366,7 @@ func TestWheelSubDetentAccumulationAndClamping(t *testing.T) {
 	if int32(last[1].mi.mouseData) != -1200 {
 		t.Fatalf("clamped vertical wheel mouseData = %d, want -1200", int32(last[1].mi.mouseData))
 	}
-	if int32(last[2].mi.mouseData) != -240 || last[2].mi.dwFlags != (mouseEventHWheel|mouseEventAbsolute) {
+	if int32(last[2].mi.mouseData) != -240 || last[2].mi.dwFlags != (mouseEventHWheel|mouseEventAbsolute|mouseEventVirtualDesk) {
 		t.Fatalf("horizontal wheel = %+v", last[2].mi)
 	}
 }
@@ -634,5 +638,70 @@ func TestBgraToRGBA(t *testing.T) {
 	}
 	if dstScaled.Pix[4] != 66 || dstScaled.Pix[5] != 55 || dstScaled.Pix[6] != 44 || dstScaled.Pix[7] != 255 {
 		t.Fatalf("scaled pixel 1 = %v", dstScaled.Pix[4:8])
+	}
+}
+
+func TestXButtonsInjectXFlagsAndReleaseAll(t *testing.T) {
+	for _, tc := range []struct {
+		button int
+		data   uint32
+	}{{3, 1}, {4, 2}} {
+		b := newFakeDesktopBackend(1920, 1080)
+		s := newDesktopState(b)
+		in := Input{Type: "pointer", Kind: "down", X: 0.5, Y: 0.5, Button: tc.button, Width: 1920, Height: 1080}
+		if err := s.apply(in); err != nil {
+			t.Fatal(err)
+		}
+		mi := b.inputs[0][0].mi
+		if mi.dwFlags != (mouseEventMove|mouseEventAbsolute|mouseEventVirtualDesk|mouseEventXDown) || mi.mouseData != tc.data {
+			t.Fatalf("button %d down = %+v", tc.button, mi)
+		}
+		if !s.heldButtons[tc.button] {
+			t.Fatalf("button %d not tracked as held", tc.button)
+		}
+		b.inputs = nil
+		if err := s.releaseAll(); err != nil {
+			t.Fatal(err)
+		}
+		mi = b.inputs[0][0].mi
+		if mi.dwFlags != mouseEventXUp || mi.mouseData != tc.data || s.heldButtons[tc.button] {
+			t.Fatalf("button %d release = %+v held=%v", tc.button, mi, s.heldButtons)
+		}
+		in.Kind = "up"
+		if err := s.apply(in); err != nil {
+			t.Fatal(err)
+		}
+		mi = b.inputs[len(b.inputs)-1][0].mi
+		if mi.dwFlags != (mouseEventMove|mouseEventAbsolute|mouseEventVirtualDesk|mouseEventXUp) || mi.mouseData != tc.data {
+			t.Fatalf("button %d up = %+v", tc.button, mi)
+		}
+	}
+}
+
+func TestPointerOnSecondaryMonitorUsesVirtualDeskCoordinates(t *testing.T) {
+	b := newFakeDesktopBackend(1920, 1080)
+	b.monitors = []Display{
+		{Name: "primary", X: 0, Y: 0, Width: 1920, Height: 1080, Primary: true},
+		{Name: "left", X: -1280, Y: 0, Width: 1280, Height: 1024},
+	}
+	s := newDesktopState(b)
+	// Display 1 is the left monitor (sorted by X after the primary); its right edge meets the primary's left edge.
+	in := Input{Type: "pointer", Kind: "move", X: 1, Y: 0, Width: 1280, Height: 1024, Display: 1}
+	if err := s.apply(in); err != nil {
+		t.Fatal(err)
+	}
+	mi := b.inputs[0][0].mi
+	// Virtual screen spans x -1280..1919 (3200 px); the left monitor starts at the virtual origin, so its pixel 1279 is 1279 from it.
+	if want := int32(math.Round(float64(1279) * 65535 / 3199)); abs32(mi.dx-want) > 1 || mi.dy != 0 || mi.dwFlags&mouseEventVirtualDesk == 0 {
+		t.Fatalf("mouseInput = %+v, want dx near %d with VIRTUALDESK", mi, want)
+	}
+	// The size check compares against the selected monitor, not the primary.
+	in.Width, in.Height = 1920, 1080
+	if err := s.apply(in); err == nil || !strings.Contains(err.Error(), "size mismatch") {
+		t.Fatalf("err = %v, want size mismatch", err)
+	}
+	in.Display = 7
+	if err := s.apply(in); err == nil || !strings.Contains(err.Error(), "not available") {
+		t.Fatalf("err = %v, want unavailable display", err)
 	}
 }

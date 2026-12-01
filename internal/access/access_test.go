@@ -345,3 +345,78 @@ func TestPathChecks(t *testing.T) {
 		}
 	}
 }
+
+func writeAccessSettings(t *testing.T, dir string, s Settings) {
+	t.Helper()
+	raw, _ := json.Marshal(s)
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDeletedAllowedFolderDoesNotBlockStartupOrModeChanges(t *testing.T) {
+	dir, folder := t.TempDir(), t.TempDir()
+	gone := filepath.Join(folder, "gone")
+	if err := os.Mkdir(gone, 0700); err != nil {
+		t.Fatal(err)
+	}
+	m, err := New(dir, "A")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.SetSettings(Settings{Mode: "folders", Folders: []string{gone}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(gone); err != nil {
+		t.Fatal(err)
+	}
+	m, err = New(dir, "A")
+	if err != nil {
+		t.Fatalf("startup failed with a deleted allowed folder: %v", err)
+	}
+	if r, _, err := rooted(m.Settings(), filepath.Join(gone, "file")); err == nil {
+		r.Close()
+		t.Fatal("a missing allowed folder granted access")
+	}
+	if err := m.SetSettings(Settings{Mode: "off", Folders: m.Settings().Folders}); err != nil {
+		t.Fatalf("switching to off failed: %v", err)
+	}
+	if err := m.SetSettings(Settings{Mode: "folders", Folders: m.Settings().Folders}); err == nil {
+		t.Fatal("folders mode accepted a missing folder")
+	}
+}
+
+func TestLinkedAllowedFolderWorksAfterReload(t *testing.T) {
+	dir, parent := t.TempDir(), t.TempDir()
+	real := filepath.Join(parent, "real")
+	link := filepath.Join(parent, "link")
+	if err := os.Mkdir(real, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, link); err != nil {
+		if runtime.GOOS != "windows" {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("cmd.exe", "/c", "mklink", "/J", link, real)
+		proc.HideWindow(cmd)
+		if err := cmd.Run(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(real, "file.txt"), []byte("ok"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	writeAccessSettings(t, dir, Settings{Mode: "folders", Folders: []string{link, link}})
+	m, err := New(dir, "A")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if folders := m.Settings().Folders; len(folders) != 1 {
+		t.Fatalf("folders were not deduplicated: %v", folders)
+	}
+	r, _, err := rooted(m.Settings(), filepath.Join(link, "file.txt"))
+	if err != nil {
+		t.Fatalf("linked allowed folder rejected after reload: %v", err)
+	}
+	r.Close()
+}

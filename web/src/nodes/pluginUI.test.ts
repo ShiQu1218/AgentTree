@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { frameData, frameMessage, validFieldValue } from "./pluginUI";
+import { frameData, frameMessage, frameUpdate, validFieldValue } from "./pluginUI";
 import type { NodeData } from "../graph";
 
 test("frame messages require the protocol, kind and typed bounded fields", () => {
@@ -25,4 +25,17 @@ test("init/update exposes only this node's declared public fields and no secret 
   expect(payload.nodeType?.fields?.[1]).toEqual({name:"password",widget:"text",secret:true});
   expect(JSON.stringify(payload)).not.toMatch(/stored-secret|default-secret|secret-option|do-not-send|hidden/);
   expect(payload).toMatchObject({theme:"dark",offline:false,state:data.state});
+});
+
+test("frame updates are skipped when re-rendered data serializes the same", () => {
+  const make = (greeting: string) => ({
+    node: {id:"one", type:"hello-ui.hello", title:"Hello", fields:{greeting}, inputs:{}, position:{x:0,y:0}},
+    type: {name:"hello-ui.hello", title:"Hello", fields:[{name:"greeting",widget:"text"}]},
+    machine: {id:"machine"}, offline:false, state:{outputs:{},status:{state:"ok"}},
+  } as unknown as NodeData);
+  const first = frameUpdate(undefined, make("hello"), "dark");
+  expect(first).not.toBeNull();
+  expect(frameUpdate(first!.serialized, make("hello"), "dark")).toBeNull();
+  expect(frameUpdate(first!.serialized, make("changed"), "dark")?.payload.node.fields).toEqual({greeting:"changed"});
+  expect(frameUpdate(first!.serialized, make("hello"), "light")).not.toBeNull();
 });

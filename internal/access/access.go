@@ -9,10 +9,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 
@@ -43,7 +45,10 @@ type Manager struct {
 	cancels   map[string]context.CancelFunc
 	contexts  map[string]context.Context
 	handler   http.Handler
-	screen    ScreenTools
+	// shellOn is canceled as soon as Allow access leaves "on".
+	shellOn  context.Context
+	shellOff context.CancelFunc
+	screen   ScreenTools
 }
 type tokenKey struct{}
 
@@ -80,8 +85,21 @@ func New(dir, self string) (*Manager, error) {
 			return nil, errors.New("Invalid access configuration; repair settings.json or access.json.")
 		}
 	}
-	if err := validateSettings(m.settings); err != nil {
+	// Startup never requires folders to exist, so a deleted folder cannot stop the daemon;
+	// rooted rejects a missing root at use time.
+	settings, err := validateSettings(m.settings, false)
+	if err != nil {
 		return nil, err
+	}
+	m.settings = settings
+	for _, folder := range m.settings.Folders {
+		if info, err := os.Stat(folder); err != nil || !info.IsDir() {
+			log.Printf("access: allowed folder %q is unavailable; it stays saved but grants no access until it exists", folder)
+		}
+	}
+	m.shellOn, m.shellOff = context.WithCancel(context.Background())
+	if m.settings.Mode != "on" {
+		m.shellOff()
 	}
 	for _, g := range m.grants {
 		if !validToken(g.Token) || g.Consumer.Machine == "" || !idPattern.MatchString(g.Consumer.Node) {
@@ -129,24 +147,41 @@ func validToken(s string) bool {
 	b, err := hex.DecodeString(s)
 	return err == nil && len(b) == 32 && strings.ToLower(s) == s
 }
-func validateSettings(s Settings) error {
+
+// validateSettings returns s with existing folders canonicalized and duplicates removed.
+// Missing folders fail only when requireFolders is set; otherwise their cleaned paths are kept.
+func validateSettings(s Settings, requireFolders bool) (Settings, error) {
 	if s.Mode != "on" && s.Mode != "folders" && s.Mode != "off" {
-		return errors.New("Allow access must be on, folders, or off.")
+		return s, errors.New("Allow access must be on, folders, or off.")
 	}
+	folders := []string{}
+	seen := map[string]bool{}
 	for _, path := range s.Folders {
 		if !validPath(path) || !filepath.IsAbs(path) {
-			return errors.New("Allowed folders must be absolute paths.")
+			return s, errors.New("Allowed folders must be absolute paths.")
 		}
+		folder := filepath.Clean(path)
 		p, err := canonical(path)
 		if err != nil {
-			return errors.New("An allowed folder is unavailable.")
+			if requireFolders {
+				return s, errors.New("An allowed folder is unavailable.")
+			}
+		} else if info, err := os.Stat(p); err == nil && info.IsDir() {
+			folder = p
+		} else if requireFolders {
+			return s, errors.New("Choose an existing allowed folder.")
 		}
-		info, err := os.Stat(p)
-		if err != nil || !info.IsDir() {
-			return errors.New("Choose an existing allowed folder.")
+		key := folder
+		if runtime.GOOS == "windows" {
+			key = strings.ToLower(key)
+		}
+		if !seen[key] {
+			seen[key] = true
+			folders = append(folders, folder)
 		}
 	}
-	return nil
+	s.Folders = folders
+	return s, nil
 }
 func (m *Manager) save(name string, value any) error {
 	raw, err := json.Marshal(value)
@@ -177,20 +212,19 @@ func (m *Manager) Settings() Settings {
 	return s
 }
 func (m *Manager) SetSettings(s Settings) error {
-	if err := validateSettings(s); err != nil {
+	s, err := validateSettings(s, s.Mode == "folders")
+	if err != nil {
 		return err
-	}
-	for i, folder := range s.Folders {
-		path, err := canonical(folder)
-		if err != nil {
-			return err
-		}
-		s.Folders[i] = path
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.save("settings.json", s); err != nil {
 		return err
+	}
+	if s.Mode != "on" {
+		m.shellOff()
+	} else if m.shellOn.Err() != nil {
+		m.shellOn, m.shellOff = context.WithCancel(context.Background())
 	}
 	m.settings = s
 	// Cancel commands already in flight whenever policy changes.
@@ -199,6 +233,19 @@ func (m *Manager) SetSettings(s Settings) error {
 		m.contexts[token], m.cancels[token] = context.WithCancel(context.Background())
 	}
 	return nil
+}
+
+// WatchShellAccess returns a child of parent that is canceled as soon as Allow access
+// leaves "on", and false when it is not on now. Call stop when done watching.
+func (m *Manager) WatchShellAccess(parent context.Context) (ctx context.Context, stop func(), ok bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.settings.Mode != "on" {
+		return nil, nil, false
+	}
+	ctx, cancel := context.WithCancel(parent)
+	unwatch := context.AfterFunc(m.shellOn, cancel)
+	return ctx, func() { unwatch(); cancel() }, true
 }
 func (m *Manager) Grant(c ConsumerRef) (string, error) {
 	if c.Machine == "" || len(c.Machine) > 256 || !idPattern.MatchString(c.Node) {

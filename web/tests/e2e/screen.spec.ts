@@ -215,6 +215,23 @@ test("remote desktop stream metadata+frame pairing, input events, IME, and focus
   controlWs!.send(JSON.stringify({ type: "control", state: "granted" }));
   await expect(page.getByText("Controlling", { exact: true })).toBeVisible();
   await expect.poll(() => image.evaluate((el) => getComputedStyle(el).cursor)).toBe("none");
+
+  // The host sends the cursor separately: while controlling, the browser draws the remote shape itself and the
+  // overlay stays hidden.
+  const cursorPng = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 32;
+    canvas.height = 32;
+    canvas.getContext("2d")!.fillRect(0, 0, 32, 32);
+    return canvas.toDataURL("image/png").split(",")[1];
+  });
+  controlWs!.send(JSON.stringify({ type: "cursor-shape", id: 7, png: cursorPng, hotX: 1, hotY: 2, width: 32, height: 32 }));
+  controlWs!.send(JSON.stringify({ type: "cursor", id: 7, x: 0.5, y: 0.5, visible: true }));
+  await expect.poll(() => image.evaluate((el) => getComputedStyle(el).cursor)).toContain("url(");
+  await expect(page.locator(".screen-remote-cursor")).toBeHidden();
+  controlWs!.send(JSON.stringify({ type: "cursor", id: 7, x: 0.5, y: 0.5, visible: false }));
+  await expect.poll(() => image.evaluate((el) => getComputedStyle(el).cursor)).toBe("none");
+  controlWs!.send(JSON.stringify({ type: "cursor", id: 7, x: 0.5, y: 0.5, visible: true }));
   await expect.poll(() => received.filter((m) => m.type === "pointer").length).toBe(2);
   const firstClick = received.filter((m) => m.type === "pointer");
   expect(firstClick[0]).toMatchObject({ type: "pointer", kind: "down", button: 0, width: 1600, height: 400 });
@@ -255,6 +272,20 @@ test("remote desktop stream metadata+frame pairing, input events, IME, and focus
   await expect.poll(() => received.some((m) => m.type === "release")).toBe(true);
   await expect(page.getByText("Read-only", { exact: true })).toBeVisible();
 
+  // View-only: the overlay shows the remote cursor at the reported position, offset by its hotspot and scaled
+  // with the image (the frame is width-limited, so the scale is image width / 1600).
+  const overlay = page.locator(".screen-remote-cursor");
+  await expect(overlay).toBeVisible();
+  await expect.poll(async () => {
+    const o = await overlay.boundingBox();
+    const i = await image.boundingBox();
+    if (!o || !i) return null;
+    const scale = i.width / 1600; // the 4:1 frame is width-limited inside the display
+    return [o.x + 1 * scale - (i.x + i.width / 2), o.width - 32 * scale];
+  }).toEqual([expect.closeTo(0, 0), expect.closeTo(0, 0)]);
+  controlWs!.send(JSON.stringify({ type: "cursor", id: 7, x: 0.5, y: 0.5, visible: false }));
+  await expect(overlay).toBeHidden();
+
   // Re-acquire control, test drag across boundary clamping pointerup to 0..1, original size toggle, and server busy/disconnect
   controlWs!.send(JSON.stringify({ type: "control", state: "granted" }));
   await expect.poll(() => received.filter((m) => m.type === "release").length).toBeGreaterThan(1);
@@ -273,6 +304,13 @@ test("remote desktop stream metadata+frame pairing, input events, IME, and focus
   await expect
     .poll(() => received.find((m) => m.type === "pointer" && m.kind === "up"))
     .toMatchObject({ type: "pointer", kind: "up", button: 0, x: 1, y: 1, width: 1600, height: 400 });
+
+  // Special keys send ordered chord down/up messages
+  received.length = 0;
+  await page.getByRole("button", { name: "Alt+Tab", exact: true }).click();
+  await expect
+    .poll(() => received.filter((m) => m.type === "key").map((m) => `${m.code}:${m.down ? "down" : "up"}`))
+    .toEqual(["AltLeft:down", "Tab:down", "Tab:up", "AltLeft:up"]);
 
   // Toggle Original size and back to Fit to window
   await page.getByRole("button", { name: "Original size", exact: true }).click();
@@ -474,4 +512,76 @@ test("remote desktop clipboard ack-before-paste, echo suppression, and permissio
   await page.getByRole("checkbox",{name:"Low latency",exact:true}).uncheck();
   await page.getByRole("button",{name:"Apply GPU video"}).click();
   await expect(page.getByRole("alert")).toHaveText("NVIDIA 驅動版本不支援內附編碼器");
+});
+
+test("monitor selector reconnects the stream, retargets control and is remembered", async ({ page }) => {
+  await page.addInitScript(() => {
+    const listeners: Record<string, ((event: { data: string }) => void)[]> = {};
+    const emit = (event: { type: string; [key: string]: unknown }) => {
+      for (const listener of listeners[event.type] ?? []) listener({ data: JSON.stringify(event) });
+    };
+    Object.assign(window, {
+      EventSource: class {
+        onopen: (() => void) | null = null;
+        constructor() {
+          setTimeout(() => {
+            this.onopen?.();
+            emit({ type: "machines", data: [{ id: "self", name: "Computer", dnsName: "self", os: "windows", state: "online", self: true, version: "test", protocol: 2 }] });
+            emit({
+              type: "snapshot",
+              machine: "self",
+              data: {
+                nodes: [
+                  { id: "computer", type: "computer", title: "Computer", fields: {}, inputs: {}, position: { x: 0, y: 0 } },
+                  { id: "view", type: "screen-view", title: "Screen view", fields: {}, inputs: { screen: [{ machine: "self", node: "computer", port: "screen" }] }, position: { x: 340, y: 0 } },
+                ],
+                states: { computer: { outputs: { screen: { type: "screen", value: { machine: "self", supported: true, remoteDesktop: 1 } } }, status: { state: "ok" } } },
+              },
+            });
+          }, 0);
+        }
+        addEventListener(type: string, listener: (event: { data: string }) => void) {
+          (listeners[type] ??= []).push(listener);
+        }
+        close() {}
+      },
+    });
+  });
+  await page.route("**/api/v1/local/screen/settings", (route) => route.fulfill({ json: { allowScreenView: true, allowScreenControl: true, allowClipboard: false } }));
+  const streamUrls: string[] = [];
+  const controls: { ws: WebSocketRoute; received: Record<string, unknown>[] }[] = [];
+  await page.routeWebSocket("**/api/v1/m/self/screen/stream/ws**", (ws) => {
+    streamUrls.push(ws.url());
+    ws.send(JSON.stringify({ type: "hello", version: 1 }));
+  });
+  await page.routeWebSocket("**/api/v1/m/self/screen/control/ws", (ws) => {
+    const entry = { ws, received: [] as Record<string, unknown>[] };
+    controls.push(entry);
+    ws.onMessage((msg) => typeof msg === "string" && entry.received.push(JSON.parse(msg) as Record<string, unknown>));
+    ws.send(JSON.stringify({
+      type: "hello", version: 1, controlAllowed: true, clipboardAllowed: false,
+      displays: [
+        { index: 0, name: "A", x: 0, y: 0, width: 1920, height: 1080, primary: true },
+        { index: 1, name: "B", x: -1280, y: 0, width: 1280, height: 720, primary: false },
+      ],
+    }));
+  });
+
+  await page.goto("/");
+  const selector = page.getByRole("combobox", { name: "Monitor" });
+  await expect(selector).toBeVisible();
+  await expect(selector.locator("option")).toHaveText(["1: 1920×1080 (primary)", "2: 1280×720"]);
+  expect(streamUrls[0]).not.toContain("display=");
+
+  await selector.selectOption("1");
+  await expect.poll(() => streamUrls.some((u) => u.includes("display=1"))).toBe(true);
+  await expect.poll(() => controls.length).toBeGreaterThan(1);
+  await expect.poll(() => controls.at(-1)!.received.some((m) => m.type === "display" && m.index === 1)).toBe(true);
+  expect(await page.evaluate(() => localStorage.getItem("agenttree.screen.display.self"))).toBe("1");
+
+  // The choice survives a reload.
+  const before = streamUrls.length;
+  await page.reload();
+  await expect.poll(() => streamUrls.slice(before).some((u) => u.includes("display=1"))).toBe(true);
+  await expect(page.getByRole("combobox", { name: "Monitor" })).toHaveValue("1");
 });

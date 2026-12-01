@@ -35,6 +35,10 @@ func (s *server) screenVideoWS(w http.ResponseWriter, r *http.Request) {
 		auth.Error(w, 400, "invalid", err.Error())
 		return
 	}
+	display, ok := s.screenDisplay(w, r)
+	if !ok {
+		return
+	}
 	format := r.URL.Query().Get("format")
 	if format != "" && format != "annexb" {
 		auth.Error(w, 400, "invalid", "Unknown video format.")
@@ -46,11 +50,11 @@ func (s *server) screenVideoWS(w http.ResponseWriter, r *http.Request) {
 	}
 	defer c.CloseNow()
 	if format == "annexb" {
-		s.screenAVC(c, r, o)
+		s.screenAVC(c, r, o, display)
 		return
 	}
 	ctx := c.CloseRead(r.Context())
-	v, err := s.o.Screen.StartVideo(ctx, o)
+	v, err := s.o.Screen.StartVideo(ctx, o, display)
 	if err != nil {
 		_ = writeWSJSON(ctx, c, map[string]string{"type": "video_error", "message": err.Error()})
 		_ = c.Close(websocket.StatusPolicyViolation, "GPU video unavailable")
@@ -84,10 +88,10 @@ func (s *server) screenVideoWS(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *server) screenAVC(c *websocket.Conn, r *http.Request, o screen.VideoOptions) {
+func (s *server) screenAVC(c *websocket.Conn, r *http.Request, o screen.VideoOptions, display int) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	v, err := s.o.Screen.StartAVC(ctx, o)
+	v, err := s.o.Screen.StartAVC(ctx, o, display)
 	if err != nil {
 		_ = writeWSJSON(ctx, c, map[string]string{"type": "video_error", "message": err.Error()})
 		return

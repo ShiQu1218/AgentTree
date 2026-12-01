@@ -4,7 +4,7 @@ import { ApiError, callNode } from "../api";
 import type { NodeData } from "../graph";
 import { text } from "../i18n";
 import { ActionsContext } from "./Title";
-import { frameData, frameMessage, validFieldValue } from "./pluginUI";
+import { frameData, frameMessage, frameUpdate, validFieldValue } from "./pluginUI";
 
 export function PluginFrame({ data }: { data: NodeData }) {
   const iframe = useRef<HTMLIFrameElement>(null);
@@ -13,6 +13,8 @@ export function PluginFrame({ data }: { data: NodeData }) {
   const [size, setSize] = useState({ width: 240, height: 180 });
   const [theme, setTheme] = useState<"dark" | "light">(() => matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
   const current = useRef({ data, theme, actions });
+  const lastSent = useRef<string>(undefined);
+  current.current.actions = actions;
   const interacting = useStore((s) => s.paneDragging || s.connection.inProgress || s.nodes.some((n) => n.dragging));
 
   useEffect(() => {
@@ -23,9 +25,13 @@ export function PluginFrame({ data }: { data: NodeData }) {
   }, []);
 
   useEffect(() => {
-    current.current = { data, theme, actions };
-    if (ready.current) iframe.current?.contentWindow?.postMessage({ agenttree: 1, type: "update", ...frameData(data, theme) }, "*");
-  }, [data, theme, actions]);
+    current.current = { ...current.current, data, theme };
+    if (!ready.current) return;
+    const update = frameUpdate(lastSent.current, data, theme);
+    if (!update) return;
+    lastSent.current = update.serialized;
+    iframe.current?.contentWindow?.postMessage({ agenttree: 1, type: "update", ...update.payload }, "*");
+  }, [data, theme]);
 
   useEffect(() => {
     const frame = iframe.current;
@@ -39,7 +45,9 @@ export function PluginFrame({ data }: { data: NodeData }) {
       const { data, theme, actions } = current.current;
       if (message.type === "ready") {
         ready.current = true;
-        send({ type: "init", ...frameData(data, theme) });
+        const payload = frameData(data, theme);
+        lastSent.current = JSON.stringify(payload);
+        send({ type: "init", ...payload });
       } else if (!ready.current) {
         return;
       } else if (message.type === "resize") {

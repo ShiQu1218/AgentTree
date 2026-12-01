@@ -87,3 +87,39 @@ func TestGrantBindsConsumerToCaller(t *testing.T) {
 		}
 	}
 }
+
+// Access settings decide whether peers may run shells here, so only this
+// computer's own loopback canvas may change them.
+func TestAccessSettingsChangeOnlyFromLoopback(t *testing.T) {
+	for _, tc := range []struct {
+		mode         auth.Mode
+		method, path string
+		status       int
+	}{
+		{auth.Loopback, "PATCH", "/api/v1/local/access/settings", 200},
+		{auth.Loopback, "PATCH", "/api/v1/m/" + self + "/access/settings", 200},
+		{auth.Loopback, "PATCH", "/api/v1/m/peer/access/settings", 403},
+		{auth.Tailnet, "PATCH", "/api/v1/local/access/settings", 403},
+		{auth.Tailnet, "PATCH", "/api/v1/m/" + self + "/access/settings", 403},
+		{auth.Tailnet, "GET", "/api/v1/local/access/settings", 200},
+		{auth.Tailnet, "GET", "/api/v1/m/" + self + "/access/settings", 200},
+	} {
+		m, err := access.New(t.TempDir(), self)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := auth.Middleware(auth.Config{Mode: tc.mode, Token: "secret", Hosts: func() []string { return []string{"local.test"} }, Source: &tailnet.Fake{Users: map[string]int64{"100.64.0.2": 7}}, SelfUser: func() int64 { return 7 }})(New(Options{Access: m, Info: func() Info { return Info{ID: self} }}))
+		r := httptest.NewRequest(tc.method, "http://local.test"+tc.path, strings.NewReader(`{"allowAccess":"off","folders":[],"allowRemotePluginInstall":false}`))
+		r.RemoteAddr = "100.64.0.2:1234"
+		r.Header.Set("Authorization", "Bearer secret")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != tc.status {
+			t.Fatalf("%+v: %d %s", tc, w.Code, w.Body.String())
+		}
+		changed := m.Settings().Mode == "off"
+		if want := tc.method == "PATCH" && tc.status == 200; changed != want {
+			t.Fatalf("%+v: settings changed = %v, want %v", tc, changed, want)
+		}
+	}
+}
