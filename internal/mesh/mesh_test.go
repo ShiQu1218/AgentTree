@@ -483,3 +483,55 @@ func TestKeepsSwitchedOffDevice(t *testing.T) {
 		t.Fatalf("a switched-off device must stay listed: %+v", m.Machines())
 	}
 }
+
+func lastSeen(t *testing.T, m *mesh.Mesh, id string) time.Time {
+	t.Helper()
+	for _, p := range m.Machines() {
+		if p.ID == id {
+			if p.LastSeen == "" {
+				return time.Time{}
+			}
+			at, err := time.Parse(time.RFC3339, p.LastSeen)
+			if err != nil {
+				t.Fatalf("lastSeen %q: %v", p.LastSeen, err)
+			}
+			return at
+		}
+	}
+	t.Fatalf("%s not listed", id)
+	return time.Time{}
+}
+
+// An offline computer says when it was last online, also after this daemon restarts.
+func TestOfflinePeerKeepsLastSeen(t *testing.T) {
+	dir := t.TempDir()
+	w := newWorld(t)
+	w.peer("nB", server.Protocol)
+	fake := fakeWith(machine("nB", 7))
+	m := mesh.New(mesh.Config{Source: fake, Port: 7717, Protocol: server.Protocol, CacheDir: dir, Poll: poll, Idle: idle, BaseURL: w.baseURL, Log: w.logf})
+	ctx, stop := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { m.Run(ctx); close(done) }()
+	ch, cancel := m.Subscribe()
+	next(t, ch, "snapshot", "nB")
+	if !lastSeen(t, m, "nB").IsZero() {
+		t.Fatal("an online peer has no last-seen time")
+	}
+	before := time.Now().Add(-time.Second)
+	off := machine("nB", 7)
+	off.Online = false
+	fake.Set(tailnet.Status{Self: selfMachine, Peers: []tailnet.Machine{off}}, nil)
+	eventually(t, "nB offline", func() bool { return state(m, "nB") == "offline" })
+	seen := lastSeen(t, m, "nB")
+	if seen.Before(before) || seen.After(time.Now().Add(time.Second)) {
+		t.Fatalf("lastSeen = %v, want about now", seen)
+	}
+	cancel()
+	stop()
+	<-done
+
+	second := w.start(fake, dir)
+	if got := lastSeen(t, second, "nB"); !got.Equal(seen) {
+		t.Fatalf("after restart lastSeen = %v, want %v", got, seen)
+	}
+}

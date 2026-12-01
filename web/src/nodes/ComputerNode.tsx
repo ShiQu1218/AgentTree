@@ -3,6 +3,7 @@ import { text } from "../i18n";
 import { useContext, useEffect, useRef, useState } from "react";
 import { accessSettings, browseLocal, screenSettings, type AccessSettings } from "../api";
 import { FolderBrowser } from "./Path";
+import { lastSeenAgo } from "../lastSeen";
 import { ActionsContext } from "./Title";
 
 function parseFolders(raw: string): string[] {
@@ -142,16 +143,32 @@ function ScreenSetting() {
 }
 
 const stateText = { online: text.online, offline: text.offline, incompatible: text.incompatible };
+const MINUTE_MS = 60_000;
+
+/** "last seen 5 minutes ago" for an offline computer, kept current while shown. */
+function useLastSeen(machine: NodeData["machine"]): string | null {
+  const [now, setNow] = useState(Date.now);
+  const shown = machine.state === "offline" && Boolean(machine.lastSeen);
+  useEffect(() => {
+    if (!shown) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), MINUTE_MS);
+    return () => clearInterval(timer);
+  }, [shown]);
+  const ago = shown ? lastSeenAgo(machine.lastSeen, now, document.documentElement.lang || navigator.language) : null;
+  return ago && `${text.lastSeen} ${ago}`;
+}
 
 /** The body of a Computer node. */
 export function ComputerFace({ data }: { data: NodeData }) {
   const { machine, showDns, update, offline, node, type } = data;
   const { addFromOutput, canQuickSetupAgent, quickSetupAgent } = useContext(ActionsContext);
   const hostPort = type?.outputs?.find((p) => p.type === "host")?.name;
+  const lastSeen = useLastSeen(machine);
   return (
     <>
       <p className="sub">
-        {[machine.self ? text.thisComputer : null, machine.os, stateText[machine.state]].filter(Boolean).join(" · ")}
+        {[machine.self ? text.thisComputer : null, machine.os, stateText[machine.state], lastSeen].filter(Boolean).join(" · ")}
       </p>
       {showDns && <p className="sub mono">{machine.dnsName}</p>}
       {update && <p className="notice">{update === "this" ? text.updateThis : text.updateThat}</p>}

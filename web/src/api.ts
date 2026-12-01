@@ -12,6 +12,8 @@ export interface Machine {
   self: boolean;
   version: string;
   protocol: number;
+  /** When an offline computer was last online (RFC 3339), if known. */
+  lastSeen?: string;
 }
 
 export interface Ref {
