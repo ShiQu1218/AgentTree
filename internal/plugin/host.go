@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/ShiQu1218/AgentTree/internal/graph"
 	"github.com/ShiQu1218/AgentTree/internal/resolve"
 )
 
@@ -123,15 +124,17 @@ func (h *Host) reload(name string) error {
 		return err
 	}
 	// Register first so a refused replacement cannot remove a working type.
+	types := make([]graph.Type, len(m.Nodes))
 	kept := map[string]bool{}
 	for i, n := range m.Nodes {
-		if err := h.registry.Register(n.Type, runtimes[i]); err != nil {
-			if backends, ok := h.kinds["backend"].(*Backends); ok {
-				backends.discard(dir)
-			}
-			return err
-		}
+		types[i] = n.Type
 		kept[n.Type.Name] = true
+	}
+	if err := h.registry.RegisterAll(types, runtimes); err != nil {
+		if backends, ok := h.kinds["backend"].(*Backends); ok {
+			backends.discard(dir)
+		}
+		return err
 	}
 	for _, old := range h.plugins[name].Types {
 		if !kept[old] {

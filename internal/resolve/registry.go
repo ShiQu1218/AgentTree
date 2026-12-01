@@ -95,19 +95,36 @@ func NewRegistry() *Registry {
 
 // Register adds a type, or replaces a type of the same plugin.
 func (r *Registry) Register(t graph.Type, rt Runtime) error {
-	if err := graph.ValidateType(t); err != nil {
-		return err
+	return r.RegisterAll([]graph.Type{t}, []Runtime{rt})
+}
+
+// RegisterAll registers every type or none, so a refused type never leaves the
+// others of the same plugin pointing at runtimes the caller then discards.
+func (r *Registry) RegisterAll(types []graph.Type, runtimes []Runtime) error {
+	if len(types) != len(runtimes) {
+		return fmt.Errorf("%d types but %d runtimes", len(types), len(runtimes))
 	}
-	if rt == nil {
-		return fmt.Errorf("type %q has no runtime", t.Name)
+	for i, t := range types {
+		if err := graph.ValidateType(t); err != nil {
+			return err
+		}
+		if runtimes[i] == nil {
+			return fmt.Errorf("type %q has no runtime", t.Name)
+		}
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if old, ok := r.entries[t.Name]; ok && old.typ.Plugin != t.Plugin {
-		return fmt.Errorf("type %q is already provided by %s", t.Name, pluginName(old.typ.Plugin))
+	for _, t := range types {
+		if old, ok := r.entries[t.Name]; ok && old.typ.Plugin != t.Plugin {
+			return fmt.Errorf("type %q is already provided by %s", t.Name, pluginName(old.typ.Plugin))
+		}
 	}
-	r.entries[t.Name] = entry{typ: t, runtime: rt}
-	r.notify()
+	for i, t := range types {
+		r.entries[t.Name] = entry{typ: t, runtime: runtimes[i]}
+	}
+	if len(types) > 0 {
+		r.notify()
+	}
 	return nil
 }
 
