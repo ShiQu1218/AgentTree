@@ -4,6 +4,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import type { NodeData } from "../graph";
 import { text } from "../i18n";
+import { sessionOffer } from "./terminalSession";
 
 /**
  * Named fonts first: the bare "monospace" family can resolve to a CJK font such as
@@ -13,19 +14,11 @@ import { text } from "../i18n";
  */
 const TERMINAL_FONT = 'Consolas, "Cascadia Mono", "SF Mono", Menlo, "DejaVu Sans Mono", "Liberation Mono", "Microsoft JhengHei", "PingFang TC", "Noto Sans Mono CJK TC", monospace';
 
-function sessionOffer(value: unknown): { machine: string; sessionId: string } | undefined {
-  if (!value || typeof value !== "object") return;
-  const offer = value as Record<string, unknown>;
-  if (typeof offer.machine === "string" && offer.machine.length > 0 && offer.machine.length <= 128 &&
-      typeof offer.sessionId === "string" && /^[a-z0-9]{1,64}$/.test(offer.sessionId)) {
-    return { machine: offer.machine, sessionId: offer.sessionId };
-  }
-}
-
 export function TerminalFace({ data }: { data: NodeData }) {
   const target = sessionOffer(data.session);
   const machine = target?.machine;
   const sessionId = target?.sessionId;
+  const generation = target?.generation;
   const container = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState(text.terminalNotStarted);
 
@@ -112,7 +105,7 @@ export function TerminalFace({ data }: { data: NodeData }) {
       socket.close();
       term.dispose();
     };
-  }, [machine, sessionId, data.offline]);
+  }, [machine, sessionId, generation, data.offline]);
 
   return <div className="terminal-face nodrag nowheel" onKeyDown={(e) => e.stopPropagation()} onKeyUp={(e) => e.stopPropagation()}>
     <div className="terminal-screen" ref={container} />

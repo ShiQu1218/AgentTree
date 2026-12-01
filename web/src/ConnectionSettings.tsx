@@ -29,6 +29,14 @@ function failureMessage(reason: unknown): string {
   return reason instanceof ApiError && reason.message ? reason.message : text.requestFailed;
 }
 
+/**
+ * Saving needs a successful load: a failed or unreadable load leaves the form disabled,
+ * and saving it would delete the existing cloudflare.json.
+ */
+export function canSaveCloudflare(data: CloudflareSettingsResponse | undefined, enabled: boolean): boolean {
+  return Boolean(data) && !(data?.error && !enabled);
+}
+
 /** Button and modal dialog for Machine ID inspection and optional Cloudflare Tunnel setup. */
 export function ConnectionSettings() {
   const [open, setOpen] = useState(false);
@@ -53,6 +61,7 @@ export function ConnectionSettings() {
     let active = true;
     setLoading(true);
     setError("");
+    setData(undefined);
     void getCloudflareSettings()
       .then((res) => {
         if (!active) return;
@@ -103,6 +112,7 @@ export function ConnectionSettings() {
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    if (!canSaveCloudflare(data, enabled)) return;
     setBusy(true);
     setError("");
     setSavedNotice("");
@@ -153,7 +163,7 @@ export function ConnectionSettings() {
             <input
               type="checkbox"
               checked={enabled}
-              disabled={busy || loading}
+              disabled={busy || loading || !data}
               onChange={(e) => setEnabled(e.target.checked)}
             />
             {text.cloudflareEnable}
@@ -276,7 +286,7 @@ export function ConnectionSettings() {
             </>
           )}
           <div className="connection-actions">
-            <button type="submit" disabled={busy || loading}>{text.save}</button>
+            <button type="submit" disabled={busy || loading || !canSaveCloudflare(data, enabled)}>{text.save}</button>
             <button type="button" disabled={busy} onClick={() => setOpen(false)}>{text.dismiss}</button>
           </div>
         </form>

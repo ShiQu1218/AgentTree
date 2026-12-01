@@ -31,6 +31,8 @@ type Info struct {
 	ExitCode   *int
 	StartedAt  time.Time
 	Cols, Rows int
+	// Generation increases each time Open starts a new process for any session.
+	Generation uint64
 }
 type Event struct {
 	Data []byte
@@ -43,11 +45,13 @@ type Manager struct {
 	cancel   context.CancelFunc
 	closed   bool
 	done     chan struct{}
+	gen      uint64
 }
 
 type terminal struct {
 	mu         sync.Mutex
 	resizeMu   sync.Mutex
+	ptyClosed  bool // guarded by resizeMu; set before the console handle is released
 	pty        pty.Pty
 	spec       Spec
 	info       Info
@@ -138,7 +142,8 @@ func (m *Manager) Open(id string, s Spec) error {
 	if s.Env != nil {
 		s.Env = append([]string{}, s.Env...)
 	}
-	t := &terminal{pty: p, spec: s, info: Info{Running: true, StartedAt: time.Now(), Cols: s.Cols, Rows: s.Rows}, clients: map[*Client]struct{}{}, kill: kill, finished: make(chan struct{}), input: make(chan []byte, inputQueue), inputStop: make(chan struct{}), inputDone: make(chan struct{})}
+	m.gen++
+	t := &terminal{pty: p, spec: s, info: Info{Running: true, StartedAt: time.Now(), Cols: s.Cols, Rows: s.Rows, Generation: m.gen}, clients: map[*Client]struct{}{}, kill: kill, finished: make(chan struct{}), input: make(chan []byte, inputQueue), inputStop: make(chan struct{}), inputDone: make(chan struct{})}
 	m.sessions[id] = t
 	drained := make(chan struct{})
 	go func() {
@@ -192,7 +197,15 @@ func (m *Manager) Open(id string, s Spec) error {
 	return nil
 }
 
-func (t *terminal) closePTY() { t.ptyOnce.Do(func() { _ = t.pty.Close() }) }
+func (t *terminal) closePTY() { t.ptyOnce.Do(func() { t.markPTYClosed(); _ = t.pty.Close() }) }
+
+// markPTYClosed waits for any in-flight resize and blocks later ones before the
+// console handle is released, because the library frees it without zeroing it.
+func (t *terminal) markPTYClosed() {
+	t.resizeMu.Lock()
+	t.ptyClosed = true
+	t.resizeMu.Unlock()
+}
 func (t *terminal) killTree() { t.killOnce.Do(func() { close(t.inputStop); _ = t.kill() }) }
 func (t *terminal) stop() {
 	t.stopOnce.Do(func() {
@@ -341,7 +354,7 @@ func (c *Client) Resize(cols, rows int) error {
 	t.mu.Lock()
 	ok := !c.closed && t.info.Running
 	t.mu.Unlock()
-	if !ok {
+	if !ok || t.ptyClosed {
 		return errors.New("The terminal has exited or detached.")
 	}
 	if err := t.pty.Resize(cols, rows); err != nil {

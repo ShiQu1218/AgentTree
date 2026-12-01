@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -94,11 +95,19 @@ type peer struct {
 type Mesh struct {
 	cfg Config
 
-	mu               sync.Mutex
-	ctx              context.Context // set by Run
-	peers            map[string]*peer
-	subs             map[chan event.Event]bool // true: the subscriber wants load readings
-	notPeer          map[string]bool           // devices already reported as not running AgentTree
+	mu      sync.Mutex
+	ctx     context.Context // set by Run
+	peers   map[string]*peer
+	subs    map[chan event.Event]bool // true: the subscriber wants load readings
+	notPeer map[string]bool           // devices already reported as not running AgentTree
+	// authOnly subscribers receive peer lists only from successful discovery polls,
+	// because they revoke grants for any machine a list leaves out.
+	authOnly   map[chan event.Event]bool
+	discovered bool // a discovery poll has succeeded since start
+	authStale  bool // authOnly subscribers missed a peer list change
+	// known holds every device the last successful poll found on the tailnet or in
+	// Remotes, reachable or not, so a switched-off peer keeps its grants.
+	known            map[string]bool
 	dirty            bool
 	lastSaved        time.Time
 	forwardTransport http.RoundTripper
@@ -128,7 +137,7 @@ func New(c Config) *Mesh {
 	if c.Log == nil {
 		c.Log = log.Printf
 	}
-	m := &Mesh{cfg: c, peers: map[string]*peer{}, subs: map[chan event.Event]bool{}, notPeer: map[string]bool{}}
+	m := &Mesh{cfg: c, peers: map[string]*peer{}, subs: map[chan event.Event]bool{}, notPeer: map[string]bool{}, authOnly: map[chan event.Event]bool{}}
 	m.forwardTransport = c.Client.Transport
 	if t, ok := c.Client.Transport.(*http.Transport); ok {
 		forward := t.Clone()
@@ -262,9 +271,24 @@ func (m *Mesh) poll(ctx context.Context) {
 			p.machine.State, changed = server.StateOffline, true
 		}
 	}
-	if changed {
-		m.dirty = true
-		m.emit(event.New("machines", m.machinesLocked()))
+	// A failed Tailscale status says nothing about which peers still exist.
+	authoritative := err == nil
+	if authoritative && !m.discovered {
+		m.discovered, m.authStale = true, true // authOnly subscribers have no list yet
+	}
+	if changed && !authoritative {
+		m.authStale = true
+	}
+	if authoritative && !maps.Equal(m.known, known) {
+		m.known, m.authStale = known, true
+	}
+	toAuth := authoritative && (changed || m.authStale)
+	if changed || toAuth {
+		m.dirty = m.dirty || changed
+		if toAuth {
+			m.authStale = false
+		}
+		m.emitMachines(changed, toAuth)
 	}
 	m.ensureStreams()
 }
@@ -514,6 +538,28 @@ func (m *Mesh) emit(e event.Event) {
 		default:
 			// A canvas that cannot keep up is disconnected; it reconnects and starts from a snapshot.
 			delete(m.subs, ch)
+			delete(m.authOnly, ch)
+			close(ch)
+		}
+	}
+}
+
+// emitMachines delivers a peer list to the subscribers that take it. The caller holds m.mu.
+func (m *Mesh) emitMachines(toAll, toAuth bool) {
+	all, auth := event.New("machines", m.machinesLocked()), event.New("machines", m.authMachinesLocked())
+	for ch := range m.subs {
+		if m.authOnly[ch] && !toAuth || !m.authOnly[ch] && !toAll {
+			continue
+		}
+		e := all
+		if m.authOnly[ch] {
+			e = auth
+		}
+		select {
+		case ch <- e:
+		default:
+			delete(m.subs, ch)
+			delete(m.authOnly, ch)
 			close(ch)
 		}
 	}
@@ -529,6 +575,7 @@ func (m *Mesh) emitMetrics(e event.Event) {
 		case ch <- e:
 		default:
 			delete(m.subs, ch)
+			delete(m.authOnly, ch)
 			close(ch)
 		}
 	}
@@ -538,6 +585,19 @@ func (m *Mesh) machinesLocked() []server.Machine {
 	list := make([]server.Machine, 0, len(m.peers))
 	for _, p := range m.peers {
 		list = append(list, p.machine)
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
+	return list
+}
+
+// authMachinesLocked adds the known devices that are not peers yet, such as one
+// switched off since before the cache existed, so their grants survive.
+func (m *Mesh) authMachinesLocked() []server.Machine {
+	list := m.machinesLocked()
+	for id := range m.known {
+		if m.peers[id] == nil {
+			list = append(list, server.Machine{ID: id, State: server.StateOffline})
+		}
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
 	return list
@@ -572,17 +632,28 @@ func (m *Mesh) CallerMachine(remoteAddr string) string {
 
 // Subscribe returns the peer list, the last known nodes of every peer, then
 // live events including load readings. It is meant for a canvas.
-func (m *Mesh) Subscribe() (<-chan event.Event, func()) { return m.subscribe(true) }
+func (m *Mesh) Subscribe() (<-chan event.Event, func()) { return m.subscribe(true, false) }
 
 // SubscribeQuiet is Subscribe without load readings, for consumers that only
 // follow nodes and their states.
-func (m *Mesh) SubscribeQuiet() (<-chan event.Event, func()) { return m.subscribe(false) }
+func (m *Mesh) SubscribeQuiet() (<-chan event.Event, func()) { return m.subscribe(false, false) }
 
-func (m *Mesh) subscribe(withMetrics bool) (<-chan event.Event, func()) {
+// SubscribeAuthoritative is SubscribeQuiet for consumers that revoke grants of machines
+// missing from a peer list: it receives peer lists only from successful discovery polls,
+// never the disk cache or a poll that could not reach Tailscale.
+func (m *Mesh) SubscribeAuthoritative() (<-chan event.Event, func()) {
+	return m.subscribe(false, true)
+}
+
+func (m *Mesh) subscribe(withMetrics, authOnly bool) (<-chan event.Event, func()) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	ch := make(chan event.Event, subscriberBuffer)
-	ch <- event.New("machines", m.machinesLocked())
+	if !authOnly {
+		ch <- event.New("machines", m.machinesLocked())
+	} else if m.discovered {
+		ch <- event.New("machines", m.authMachinesLocked())
+	}
 	ids := make([]string, 0, len(m.peers))
 	for id, p := range m.peers {
 		if p.hasSnapshot {
@@ -598,12 +669,16 @@ func (m *Mesh) subscribe(withMetrics bool) (<-chan event.Event, func()) {
 		ch <- snapshotEvent(id, p, p.machine.State != server.StateOnline)
 	}
 	m.subs[ch] = withMetrics
+	if authOnly {
+		m.authOnly[ch] = true
+	}
 	m.ensureStreams()
 	return ch, func() {
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		if _, ok := m.subs[ch]; ok {
 			delete(m.subs, ch)
+			delete(m.authOnly, ch)
 			close(ch)
 		}
 		m.ensureStreams()

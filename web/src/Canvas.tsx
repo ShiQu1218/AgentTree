@@ -18,6 +18,7 @@ import { BUILTIN_TYPES, empty, inputPort, modelUseCount, outputPort, reduce, toF
 import { text } from "./i18n";
 import { PluginControls } from "./Plugins";
 import { NodeView } from "./nodes/NodeView";
+import { agentStopped } from "./nodes/terminalSession";
 import { ActionsContext, type Actions } from "./nodes/Title";
 
 const nodeTypes = { node: NodeView };
@@ -309,8 +310,7 @@ function Graph() {
 
         const agentState = state.states[machine]?.[agentId];
         const sessionValue = agentState?.outputs?.[sessionPort]?.value;
-        const notRunning = !sessionValue || agentState?.status.message === "Not started" || agentState?.status.state === "error";
-        if (notRunning && agentState?.status.state !== "starting") {
+        if (agentStopped(sessionValue, agentState?.status) && agentState?.status.state !== "starting") {
           await callNode(machine, agentId, "start");
         }
       },

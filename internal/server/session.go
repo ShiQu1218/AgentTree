@@ -14,9 +14,19 @@ func (s *server) sessionWS(w http.ResponseWriter, r *http.Request) {
 	if !auth.CheckOrigin(w, r) {
 		return
 	}
-	if !auth.IsLoopback(r) && (s.o.Access == nil || s.o.Access.Settings().Mode != "on") {
-		auth.Error(w, 403, "remote_terminal_disabled", "Remote terminal access requires Allow access to be on on this computer.")
-		return
+	policy := r.Context()
+	if !auth.IsLoopback(r) {
+		// Remote terminals close as soon as Allow access leaves "on"; loopback ones never do.
+		var stop func()
+		var ok bool
+		if s.o.Access != nil {
+			policy, stop, ok = s.o.Access.WatchShellAccess(r.Context())
+		}
+		if !ok {
+			auth.Error(w, 403, "remote_terminal_disabled", "Remote terminal access requires Allow access to be on on this computer.")
+			return
+		}
+		defer stop()
 	}
 	id := r.PathValue("id")
 	if !nodeIDPattern.MatchString(id) {
@@ -42,6 +52,16 @@ func (s *server) sessionWS(w http.ResponseWriter, r *http.Request) {
 	c.SetReadLimit(maxBodyBytes)
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
+	if !auth.IsLoopback(r) {
+		go func() {
+			select {
+			case <-policy.Done():
+				_ = c.Close(websocket.StatusGoingAway, "Remote terminal access was turned off on this computer.")
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+	}
 	go func() {
 		defer cancel()
 		for {

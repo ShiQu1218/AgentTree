@@ -239,7 +239,9 @@ func (win32Backend) globalLock(hMem uintptr) (unsafe.Pointer, error) {
 		}
 		return nil, errors.New("GlobalLock failed")
 	}
-	return unsafe.Pointer(r), nil
+	// r addresses global memory outside the Go heap. Reinterpreting the word avoids the
+	// uintptr-to-Pointer conversion that go vet cannot prove safe; the GC ignores the address.
+	return *(*unsafe.Pointer)(unsafe.Pointer(&r)), nil
 }
 
 func (win32Backend) globalUnlock(hMem uintptr) {

@@ -381,3 +381,63 @@ func TestSubscribeFramesAndLegacyViewersShareCapture(t *testing.T) {
 		t.Fatal("capture did not stop after last viewer left")
 	}
 }
+
+func TestCaptureEndingKeepsVideoAndControl(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	m, err := New(ctx, t.TempDir(), true, Capture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan struct{})
+	m.SetNative(func(ctx context.Context) <-chan Frame {
+		out := make(chan Frame)
+		go func() {
+			defer close(out) // the capture fails right after its first frame
+			select {
+			case out <- Frame{JPEG: []byte("one"), Width: 10, Height: 10}:
+			case <-ctx.Done():
+			}
+			close(ended)
+		}()
+		return out
+	}, func() (DesktopSession, error) { return newFakeDesktop(), nil })
+	tr := true
+	_ = m.UpdateSettings(SettingsPatch{AllowScreenControl: &tr})
+	s, err := m.OpenControl(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	_ = readControlMsg(t, s)
+	_ = s.HandleJSON([]byte(`{"type":"acquire"}`))
+	_ = readControlMsg(t, s)
+	videoCanceled := false
+	m.mu.Lock()
+	m.videoCancel = func() { videoCanceled = true }
+	m.mu.Unlock()
+	frames, leave, err := m.SubscribeFrames()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer leave()
+	receiveFrame(t, frames)
+	<-ended
+	select {
+	case _, ok := <-frames:
+		if ok {
+			t.Fatal("unexpected frame")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("viewer was not closed when capture ended")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if videoCanceled {
+		t.Fatal("capture ending canceled the video stream")
+	}
+	if m.controller != s || len(m.sessions) == 0 {
+		t.Fatal("capture ending closed the control session")
+	}
+	m.videoCancel = nil
+}

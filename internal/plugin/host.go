@@ -110,6 +110,9 @@ func (h *Host) reload(name string) error {
 		}
 	}
 	if err != nil {
+		if backends, ok := h.kinds["backend"].(*Backends); ok {
+			backends.discard(dir)
+		}
 		old := h.plugins[name]
 		info.Version, info.Types = old.Version, old.Types
 		if info.Types == nil {
@@ -123,6 +126,9 @@ func (h *Host) reload(name string) error {
 	kept := map[string]bool{}
 	for i, n := range m.Nodes {
 		if err := h.registry.Register(n.Type, runtimes[i]); err != nil {
+			if backends, ok := h.kinds["backend"].(*Backends); ok {
+				backends.discard(dir)
+			}
 			return err
 		}
 		kept[n.Type.Name] = true
@@ -138,6 +144,9 @@ func (h *Host) reload(name string) error {
 	if ptys, ok := h.kinds["pty"].(*PTYs); ok {
 		ptys.retain(dir, runtimes)
 	}
+	if backends, ok := h.kinds["backend"].(*Backends); ok {
+		backends.retain(dir, runtimes)
+	}
 	h.plugins[name] = info
 	return nil
 }
@@ -151,15 +160,25 @@ func (h *Host) unregister(plugin, name string) {
 	}
 }
 
+// stopRuntimesLocked stops every process, backend and terminal of a plugin, so none keeps
+// its folder open; on Windows a running program's folder cannot be renamed.
+func (h *Host) stopRuntimesLocked(name string) {
+	dir := filepath.Join(h.dir, name)
+	if processes, ok := h.kinds["process"].(*Processes); ok {
+		processes.remove(dir)
+	}
+	if backends, ok := h.kinds["backend"].(*Backends); ok {
+		backends.remove(dir)
+	}
+	if ptys, ok := h.kinds["pty"].(*PTYs); ok {
+		ptys.retain(dir, nil)
+	}
+}
+
 func (h *Host) Remove(name string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if processes, ok := h.kinds["process"].(*Processes); ok {
-		processes.remove(filepath.Join(h.dir, name))
-	}
-	if backends, ok := h.kinds["backend"].(*Backends); ok {
-		backends.remove(filepath.Join(h.dir, name))
-	}
+	h.stopRuntimesLocked(name)
 	for _, typ := range h.plugins[name].Types {
 		h.unregister(name, typ)
 	}

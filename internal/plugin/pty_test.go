@@ -231,6 +231,14 @@ func TestFakeAgent(t *testing.T) {
 	}
 	defer second.Close()
 	readPTY(t, second, `"env":"second"`)
+	restarted, err := p.Resolve(ctx, r)
+	var offer struct {
+		Generation uint64
+		Running    bool
+	}
+	if err != nil || json.Unmarshal(restarted.Outputs["session"], &offer) != nil || !offer.Running || offer.Generation <= before.Generation {
+		t.Fatalf("restart did not advance the session offer: %s %v", restarted.Outputs["session"], err)
+	}
 	// Validate a restart before closing a session that may contain unsaved work.
 	r.Node.Fields = map[string]any{"model": "unavailable"}
 	r.Inputs["llm"] = nil

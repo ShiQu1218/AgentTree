@@ -747,3 +747,88 @@ func TestControlRateLimitDisconnectsAndReleases(t *testing.T) {
 		t.Fatalf("rate limit did not release desktop: releases=%d closes=%d", rel, cls)
 	}
 }
+
+func TestControlClipboardDisableWinsRaceWithEnable(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	m, err := New(ctx, t.TempDir(), true, Capture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.SetClipboardPollInterval(5 * time.Millisecond)
+	d := newFakeDesktop()
+	d.clipboard = "baseline"
+	m.SetNative(nil, func() (DesktopSession, error) { return d, nil })
+	tr, fl := true, false
+	_ = m.UpdateSettings(SettingsPatch{AllowScreenControl: &tr, AllowClipboard: &tr})
+	s, err := m.OpenControl(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	_ = readControlMsg(t, s)
+	_ = s.HandleJSON([]byte(`{"type":"acquire"}`))
+	_ = readControlMsg(t, s)
+	clips := make(chan string, 64)
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case msg, ok := <-s.Messages():
+				if !ok {
+					return
+				}
+				if msg.Type == "clipboard" && msg.Text != nil {
+					clips <- *msg.Text
+				}
+			}
+		}
+	}()
+	lease := func() *controllerLease {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return m.controller.lease
+	}()
+	for i := 0; i < 20; i++ {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_ = s.HandleJSON([]byte(`{"type":"clipboard-enable","enabled":true}`))
+		}()
+		_ = m.UpdateSettings(SettingsPatch{AllowClipboard: &fl})
+		<-done
+		if lease.clipboardAllowed.Load() || lease.clipboardEnabled.Load() {
+			t.Fatalf("iteration %d: clipboard re-enabled after the host disabled it", i)
+		}
+		_ = m.UpdateSettings(SettingsPatch{AllowClipboard: &tr})
+	}
+	_ = m.UpdateSettings(SettingsPatch{AllowClipboard: &fl})
+	d.mu.Lock()
+	d.clipboard = "leaked-secret"
+	d.mu.Unlock()
+	select {
+	case text := <-clips:
+		t.Fatalf("clipboard leaked after disable: %q", text)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	// Re-enabling the host permission must let the session enable clipboard again.
+	_ = m.UpdateSettings(SettingsPatch{AllowClipboard: &tr})
+	if !lease.clipboardAllowed.Load() {
+		t.Fatal("lease did not follow the re-enabled host permission")
+	}
+	_ = s.HandleJSON([]byte(`{"type":"clipboard-enable","enabled":true}`))
+	time.Sleep(30 * time.Millisecond)
+	d.mu.Lock()
+	d.clipboard = "shared-again"
+	d.mu.Unlock()
+	select {
+	case text := <-clips:
+		if text != "shared-again" {
+			t.Fatalf("clipboard push = %q", text)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("clipboard was not shared after re-enable")
+	}
+}

@@ -184,7 +184,9 @@ func (h *Host) install(ctx context.Context, rawURL, commit string, replace, allo
 		if !stat.IsDir() || stat.Mode()&os.ModeSymlink != 0 {
 			return Info{}, fmt.Errorf("The installed plugin folder is unsafe.")
 		}
+		h.stopRuntimesLocked(header.Name)
 		if err := os.Rename(target, backup); err != nil {
+			_ = h.reload(header.Name) // restart the plugin that is still in place
 			return Info{}, err
 		}
 		hadFolder = true
@@ -197,6 +199,8 @@ func (h *Host) install(ctx context.Context, rawURL, commit string, replace, allo
 			if rollback != nil {
 				cleanup = false
 				rollback = fmt.Errorf("Previous plugin preserved at %s: %w", backup, rollback)
+			} else {
+				_ = h.reload(header.Name)
 			}
 			err = errors.Join(err, rollback)
 		}
@@ -215,6 +219,10 @@ func (h *Host) install(ctx context.Context, rawURL, commit string, replace, allo
 			h.plugins[header.Name] = old
 		} else {
 			delete(h.plugins, header.Name)
+		}
+		if rollback == nil && hadFolder {
+			// Rebuild the previous plugin's runtimes, which were stopped before the swap.
+			_ = h.reload(header.Name)
 		}
 		return Info{}, errors.Join(err, rollback)
 	}
@@ -263,7 +271,11 @@ func (h *Host) Uninstall(name string) error {
 		return err
 	}
 	defer os.RemoveAll(tmp)
+	h.stopRuntimesLocked(name)
 	if err := os.Rename(filepath.Join(h.dir, name), filepath.Join(tmp, name)); err != nil {
+		if _, loaded := h.plugins[name]; loaded {
+			_ = h.reload(name) // the plugin stays installed, so restart it
+		}
 		return err
 	}
 	for _, typ := range h.plugins[name].Types {

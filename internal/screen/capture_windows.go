@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"image"
 	"image/jpeg"
-	"log"
 	"runtime"
 	"time"
 	"unsafe"
@@ -309,25 +308,7 @@ func CaptureFrames(ctx context.Context) <-chan Frame {
 		sess := newCaptureSession(winCaptureAPI{})
 		defer sess.close()
 
-		ticker := time.NewTicker(defaultFPSInterval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-			}
-			frame, err := sess.captureFrame()
-			if err != nil {
-				log.Printf("screen: %v", err)
-				return
-			}
-			select {
-			case frames <- frame:
-			case <-ctx.Done():
-				return
-			}
-		}
+		captureLoop(ctx, frames, sess.captureFrame, defaultFPSInterval, captureRetryDelay)
 	}()
 	return frames
 }
