@@ -748,6 +748,136 @@ func TestControlRateLimitDisconnectsAndReleases(t *testing.T) {
 	}
 }
 
+func TestControlDisplayMessageAndHelloDisplays(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	m, err := New(ctx, t.TempDir(), true, Capture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	allow := true
+	if err := m.UpdateSettings(SettingsPatch{AllowScreenControl: &allow}); err != nil {
+		t.Fatal(err)
+	}
+	layout := []Display{{Index: 0, Name: "a", Width: 1920, Height: 1080, Primary: true}, {Index: 1, Name: "b", X: 1920, Width: 1280, Height: 720}}
+	m.SetDisplays(func() []Display { return layout }, nil)
+	d := newFakeDesktop()
+	m.SetNative(nil, func() (DesktopSession, error) { return d, nil })
+	m.SetDisplaySize(0, 1920, 1080)
+	m.SetDisplaySize(1, 1280, 720)
+
+	s, err := m.OpenControl(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if hello := readControlMsg(t, s); hello.Type != "hello" || len(hello.Displays) != 2 || hello.Displays[1].X != 1920 {
+		t.Fatalf("hello = %+v", hello)
+	}
+	_ = s.HandleJSON([]byte(`{"type":"acquire"}`))
+	_ = readControlMsg(t, s)
+
+	for _, raw := range []string{`{"type":"display","index":2}`, `{"type":"display"}`, `{"type":"display","index":-1}`, `{"type":"display","index":0,"x":1}`} {
+		_ = s.HandleJSON([]byte(raw))
+		if msg := readControlMsg(t, s); msg.Type != "error" {
+			t.Fatalf("%s: %+v", raw, msg)
+		}
+	}
+
+	_ = s.HandleJSON([]byte(`{"type":"display","index":1}`))
+	// Pointer events are validated against display 1, so the primary's size is stale now.
+	_ = s.HandleJSON([]byte(`{"type":"pointer","kind":"move","x":0.5,"y":0.5,"width":1920,"height":1080}`))
+	if msg := readControlMsg(t, s); msg.Code != "stale_size" {
+		t.Fatalf("primary-sized pointer on display 1: %+v", msg)
+	}
+	_ = s.HandleJSON([]byte(`{"type":"pointer","kind":"move","x":0.5,"y":0.5,"width":1280,"height":720}`))
+	select {
+	case in := <-d.appliedNotify:
+		if in.Display != 1 || in.Width != 1280 {
+			t.Fatalf("applied %+v", in)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("pointer on selected display was not applied")
+	}
+}
+
+func TestSubscribeDisplayFramesRejectsUnknownDisplay(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	m, err := New(ctx, t.TempDir(), true, Capture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.SetDisplays(func() []Display {
+		return []Display{{Index: 0, Width: 800, Height: 600, Primary: true}, {Index: 1, Width: 640, Height: 480}}
+	}, func(ctx context.Context, display int) <-chan Frame {
+		ch := make(chan Frame, 1)
+		ch <- Frame{JPEG: []byte{byte(display)}, Width: 640, Height: 480}
+		go func() { <-ctx.Done(); close(ch) }()
+		return ch
+	})
+	if _, _, err := m.SubscribeDisplayFrames(5); !errors.Is(err, ErrUnknownDisplay) {
+		t.Fatalf("err = %v, want ErrUnknownDisplay", err)
+	}
+	frames, leave, err := m.SubscribeDisplayFrames(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer leave()
+	select {
+	case f := <-frames:
+		if len(f.JPEG) != 1 || f.JPEG[0] != 1 {
+			t.Fatalf("frame from wrong display: %+v", f)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no frame from display 1")
+	}
+	if w, h := m.displaySize(1); w != 640 || h != 480 {
+		t.Fatalf("display 1 size %dx%d", w, h)
+	}
+}
+
+func TestUnpluggedSecondaryMonitorResendsHello(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	m, err := New(ctx, t.TempDir(), true, Capture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unplug := make(chan struct{})
+	m.SetDisplays(func() []Display {
+		return []Display{{Index: 0, Width: 800, Height: 600, Primary: true}, {Index: 1, Width: 640, Height: 480}}
+	}, func(ctx context.Context, display int) <-chan Frame {
+		ch := make(chan Frame, 1)
+		ch <- Frame{JPEG: []byte{1}, Width: 640, Height: 480}
+		go func() {
+			select {
+			case <-ctx.Done():
+			case <-unplug:
+			}
+			close(ch)
+		}()
+		return ch
+	})
+	s, err := m.OpenControl(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	_ = readControlMsg(t, s) // initial hello
+	frames, leave, err := m.SubscribeDisplayFrames(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer leave()
+	<-frames
+	close(unplug)
+	// Without a new hello the client keeps reconnecting to the missing monitor.
+	if msg := readControlMsg(t, s); msg.Type != "hello" {
+		t.Fatalf("after unplug got %+v, want hello", msg)
+	}
+}
+
 func TestControlClipboardDisableWinsRaceWithEnable(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

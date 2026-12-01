@@ -44,9 +44,9 @@ func (t *threadTrackingBackend) destroyClipboardWindow(hwnd uintptr) {
 	t.fakeDesktopBackend.destroyClipboardWindow(hwnd)
 }
 
-func (t *threadTrackingBackend) screenSize() (int, int) {
+func (t *threadTrackingBackend) displays() []Display {
 	t.recordThread()
-	return t.fakeDesktopBackend.screenSize()
+	return t.fakeDesktopBackend.displays()
 }
 
 func (t *threadTrackingBackend) sendInputs(inputs []winInput) error {

@@ -180,7 +180,7 @@ func (m *Manager) Perform(ctx context.Context, a Action, _ int) error {
 		return err
 	}
 
-	s, err := m.OpenControl(ctx)
+	s, err := m.openControl(ctx, false)
 	if err != nil {
 		return err
 	}

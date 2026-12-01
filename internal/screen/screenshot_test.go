@@ -251,3 +251,17 @@ func TestResizeBoxAveragesBlocks(t *testing.T) {
 		}
 	}
 }
+
+func TestScreenshotUsesCursorCapturerNotTheLiveStreamOne(t *testing.T) {
+	m, frame := newScreenshotManager(t, 64, 32)
+	m.SetNative(func(context.Context) <-chan Frame {
+		t.Error("screenshot used the cursor-less stream capturer")
+		out := make(chan Frame)
+		close(out)
+		return out
+	}, nil)
+	m.screenshotFrames = fakeSingleFrameCapture(frame)
+	if _, w, h, err := m.Screenshot(context.Background(), 0); err != nil || w != 64 || h != 32 {
+		t.Fatalf("Screenshot = %dx%d, %v", w, h, err)
+	}
+}
