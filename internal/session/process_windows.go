@@ -27,6 +27,7 @@ var releasePseudoConsole = windows.NewLazySystemDLL("kernel32.dll").NewProc("Rel
 
 func finishOutput(t *terminal, drained <-chan struct{}) {
 	t.ptyOnce.Do(func() {
+		t.markPTYClosed()
 		// On 24H2+, let ConPTY flush on natural disconnect before freeing its handle.
 		if releasePseudoConsole.Find() == nil {
 			result, _, _ := releasePseudoConsole.Call(t.pty.Fd())

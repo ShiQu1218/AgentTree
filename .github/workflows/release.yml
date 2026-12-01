@@ -14,7 +14,8 @@ jobs:
           go-version-file: go.mod
       - run: python -m unittest discover -s scripts -p "test_*.py"
       - run: python scripts/prepare-ffmpeg.py
-      - run: go test -tags ffmpeg_bundle ./internal/ffmpeg
+      - run: go vet -tags ffmpeg_bundle ./...
+      - run: go test -tags ffmpeg_bundle ./...
   release:
     needs: ffmpeg-windows
     runs-on: ubuntu-latest

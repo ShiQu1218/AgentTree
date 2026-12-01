@@ -223,6 +223,8 @@ func (m *Manager) UpdateSettings(patch SettingsPatch) error {
 			m.revokeControllerLocked(true)
 		} else if !next.AllowClipboard {
 			m.disableClipboardLocked()
+		} else if m.controller != nil && m.controller.lease != nil {
+			m.controller.lease.clipboardAllowed.Store(m.clipboardAllowedLocked())
 		}
 		m.broadcastHelloLocked()
 	}
@@ -237,6 +239,16 @@ func (m *Manager) stop() {
 	if m.videoCancel != nil {
 		m.videoCancel()
 	}
+	m.stopCaptureLocked()
+	m.revokeControllerLocked(false)
+	for s := range m.sessions {
+		s.closeFromManagerLocked()
+		delete(m.sessions, s)
+	}
+}
+
+// stopCaptureLocked ends JPEG capture and its viewers; video and control sessions keep running.
+func (m *Manager) stopCaptureLocked() {
 	m.latest = nil
 	m.latestFrame = Frame{}
 	if m.cancel != nil {
@@ -258,11 +270,6 @@ func (m *Manager) stop() {
 		}
 		close(ch)
 		delete(m.frameViewers, ch)
-	}
-	m.revokeControllerLocked(false)
-	for s := range m.sessions {
-		s.closeFromManagerLocked()
-		delete(m.sessions, s)
 	}
 }
 
@@ -394,9 +401,10 @@ func (m *Manager) run(ctx context.Context, previous <-chan struct{}, done chan s
 			return
 		case frame, ok := <-frames:
 			if !ok {
+				// A capture that ends on its own must not cut off video or remote control.
 				m.mu.Lock()
 				if m.done == done {
-					m.stop()
+					m.stopCaptureLocked()
 				}
 				m.mu.Unlock()
 				return

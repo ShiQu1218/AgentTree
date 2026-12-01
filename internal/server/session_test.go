@@ -222,3 +222,62 @@ func TestSessionExitAndReplay(t *testing.T) {
 		c.CloseNow()
 	}
 }
+
+func TestTurningOffAccessDisconnectsRemoteTerminalsOnly(t *testing.T) {
+	for _, mode := range []string{"off", "folders"} {
+		t.Run(mode, func(t *testing.T) {
+			m := wsManager(t)
+			dir := t.TempDir()
+			manager, err := access.New(dir, self)
+			if err != nil {
+				t.Fatal(err)
+			}
+			remote := newFixture(t, func(o *Options) { o.Sessions = m; o.Access = manager })
+			api := New(Options{Sessions: m, Access: manager, Info: func() Info { return Info{ID: self} }})
+			loop := httptest.NewUnstartedServer(nil)
+			loop.Config.Handler = auth.Middleware(auth.Config{Mode: auth.Loopback, Token: "secret", Hosts: func() []string { return []string{loop.Listener.Addr().String()} }})(api)
+			loop.Start()
+			defer loop.Close()
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			dial := func(base string, headers http.Header) *websocket.Conn {
+				c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(base, "http")+"/api/v1/m/"+self+"/sessions/abc/ws", &websocket.DialOptions{HTTPHeader: headers})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return c
+			}
+			remoteConn := dial(remote.srv.URL, http.Header{"Origin": {remote.srv.URL}})
+			defer remoteConn.CloseNow()
+			loopConn := dial(loop.URL, http.Header{"Cookie": {auth.CookieName + "=secret"}})
+			defer loopConn.CloseNow()
+			settings := manager.Settings()
+			settings.Mode = mode
+			if mode == "folders" {
+				settings.Folders = []string{t.TempDir()}
+			}
+			if err := manager.SetSettings(settings); err != nil {
+				t.Fatal(err)
+			}
+			for {
+				if _, _, err := remoteConn.Read(ctx); err != nil {
+					if status := websocket.CloseStatus(err); status != websocket.StatusGoingAway {
+						t.Fatalf("remote close status %v: %v", status, err)
+					}
+					break
+				}
+			}
+			if err := loopConn.Write(ctx, websocket.MessageBinary, []byte("still\r\n")); err != nil {
+				t.Fatal(err)
+			}
+			var output strings.Builder
+			for !strings.Contains(output.String(), "RECEIVED:still") {
+				_, b, err := loopConn.Read(ctx)
+				if err != nil {
+					t.Fatalf("loopback terminal disconnected: %v", err)
+				}
+				output.Write(b)
+			}
+		})
+	}
+}

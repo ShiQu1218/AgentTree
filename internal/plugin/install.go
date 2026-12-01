@@ -185,7 +185,7 @@ func (h *Host) install(ctx context.Context, rawURL, commit string, replace, allo
 			return Info{}, fmt.Errorf("The installed plugin folder is unsafe.")
 		}
 		// Stop the old code before moving its folder: a running backend keeps it open on Windows.
-		h.stopRuntimes(header.Name)
+		h.stopRuntimesLocked(header.Name)
 		if err := os.Rename(target, backup); err != nil {
 			return Info{}, errors.Join(err, h.reload(header.Name))
 		}
@@ -272,7 +272,7 @@ func (h *Host) Uninstall(name string) error {
 	// Stop the plugin first: its nodes become plugin-missing, so nothing else would stop it.
 	_, installed := h.plugins[name]
 	if installed {
-		h.stopRuntimes(name)
+		h.stopRuntimesLocked(name)
 	}
 	if err := os.Rename(filepath.Join(h.dir, name), filepath.Join(tmp, name)); err != nil {
 		if installed {

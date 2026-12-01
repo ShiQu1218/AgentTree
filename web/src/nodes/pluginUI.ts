@@ -45,3 +45,10 @@ export function frameData(data: NodeData, theme: "dark" | "light") {
     theme,
   };
 }
+
+/** Returns the payload to post when it differs from the last one sent, so re-renders with equal data do not reset plugin input. */
+export function frameUpdate(lastSent: string | undefined, data: NodeData, theme: "dark" | "light"): { serialized: string; payload: ReturnType<typeof frameData> } | null {
+  const payload = frameData(data, theme);
+  const serialized = JSON.stringify(payload);
+  return serialized === lastSent ? null : { serialized, payload };
+}

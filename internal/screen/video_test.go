@@ -3,6 +3,9 @@ package screen
 import (
 	"bytes"
 	"context"
+	"io"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 )
@@ -60,5 +63,37 @@ func TestVideoFailureClassifiesDriverWithoutLeakingStderr(t *testing.T) {
 	n, err := b.Write(data)
 	if err != nil || n != len(data) || b.Len() != 64<<10 {
 		t.Fatal("stderr not bounded")
+	}
+}
+
+func TestVideoHelperWritesAndExits(t *testing.T) {
+	if os.Getenv("AGENTTREE_VIDEO_HELPER") != "1" {
+		return
+	}
+	_, _ = os.Stdout.Write(bytes.Repeat([]byte("v"), 1024))
+	os.Exit(0)
+}
+
+func TestStartPipedDrainsOutputAfterExit(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 5; i++ {
+		cmd := exec.Command(exe, "-test.run=^TestVideoHelperWritesAndExits$")
+		cmd.Env = append(os.Environ(), "AGENTTREE_VIDEO_HELPER=1")
+		pipe, done, err := startPiped(cmd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		<-done // the child exited before anything is read; StdoutPipe would be closed by now
+		data, err := io.ReadAll(pipe)
+		pipe.Close()
+		if err != nil {
+			t.Fatalf("read after exit: %v", err)
+		}
+		if len(data) != 1024 {
+			t.Fatalf("read %d bytes", len(data))
+		}
 	}
 }

@@ -327,7 +327,7 @@ func Run(ctx context.Context, o Options) error {
 		defer wg.Done()
 		changes, stop := st.Subscribe()
 		defer func() { stop() }()
-		remote, stopRemote := peers.SubscribeQuiet()
+		remote, stopRemote := peers.SubscribeAuthoritative()
 		defer func() { stopRemote() }()
 		machines := map[string]map[string]graph.Node{}
 		for {
@@ -347,7 +347,7 @@ func Run(ctx context.Context, o Options) error {
 			case e, ok := <-remote:
 				if !ok {
 					stopRemote()
-					remote, stopRemote = peers.SubscribeQuiet()
+					remote, stopRemote = peers.SubscribeAuthoritative()
 					machines = map[string]map[string]graph.Node{}
 					continue
 				}
