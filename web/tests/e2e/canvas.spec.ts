@@ -1242,6 +1242,28 @@ test("access folder browser and Connection dialog configure folders and Cloudfla
   await expect(connDialog).toContainText("Restart AgentTree");
 });
 
+test("Connection dialog does not delete an unreadable Cloudflare config on Save", async ({ page }) => {
+  let saves = 0;
+  await page.route("**/api/v1/local/cloudflare", async (route) => {
+    if (route.request().method() !== "GET") saves++;
+    await route.fulfill({
+      json: { machine: "m-local-123", name: "alpha", configured: false, secretSet: false, error: "cloudflare.json holds a secret but other users can read it; run chmod 600 on it" },
+    });
+  });
+  await open(page, [
+    { type: "machines", data: [machine("nA", { self: true, name: "alpha" })] },
+    { type: "snapshot", machine: "nA", data: { nodes: [computer(0)] } },
+  ]);
+  await page.getByRole("button", { name: "Connection", exact: true }).click();
+  const connDialog = page.getByRole("dialog");
+  await expect(connDialog.getByRole("alert")).toContainText("chmod 600");
+  // Saving now would send enabled=false, which removes the file the person is trying to repair.
+  await expect(connDialog.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  await connDialog.getByLabel("Enable Cloudflare connection").check();
+  await expect(connDialog.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
+  expect(saves).toBe(0);
+});
+
 test("right-clicking empty canvas offers node types per online computer and adds one where clicked", async ({ page }) => {
   const seen = writes(page);
   await page.route("**/api/v1/m/nB/nodes", (route) =>
