@@ -68,6 +68,10 @@ func dispatch(args []string) error {
 		return runElevationCommand(true, args[1:])
 	case "unelevate":
 		return runElevationCommand(false, args[1:])
+	case "install":
+		if len(args) == 2 && args[1] == uacFlag {
+			return runUACInstall()
+		}
 	}
 	if len(args) != 1 {
 		fmt.Fprint(os.Stderr, usage)
@@ -333,7 +337,7 @@ func installSelf() error {
 	if err != nil {
 		return err
 	}
-	installed, err := install.Install(exe)
+	installed, err := installBinary(exe, defaultElevationOps(), install.Install)
 	if err != nil {
 		return err
 	}

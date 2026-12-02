@@ -37,12 +37,26 @@ func Path() (string, error) {
 	return proc.LookPath("ffmpeg")
 }
 func bundledPath() (string, error) {
-	base, err := os.UserCacheDir()
+	root, err := runtimeRoot(proc.Elevated(), proc.AdminDir, os.UserCacheDir)
 	if err != nil {
 		return "", err
 	}
 	sum := sha256.Sum256(payload)
-	return unpack(payload, filepath.Join(base, "AgentTree", "ffmpeg", fmt.Sprintf("%x", sum[:8])))
+	return unpack(payload, filepath.Join(root, "ffmpeg", fmt.Sprintf("%x", sum[:8])))
+}
+
+// runtimeRoot is where the bundled runtime unpacks. With administrator rights it is the
+// administrator-only folder: a copy in the user's profile could be swapped between the check
+// in unpack and its start, and would then run elevated.
+func runtimeRoot(elevated bool, adminDir, cacheDir func() (string, error)) (string, error) {
+	if elevated {
+		return adminDir()
+	}
+	base, err := cacheDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(base, "AgentTree"), nil
 }
 func unpack(raw []byte, dir string) (string, error) {
 	mu.Lock()

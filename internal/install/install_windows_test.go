@@ -94,13 +94,15 @@ func startCopy(t *testing.T, path string) {
 	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
 }
 
-func TestReplaceRenamesRunningParentAside(t *testing.T) {
+// In elevated mode "agenttree update" runs the new copy's "install", which repeats itself
+// behind UAC, so the update program running from dst is the grandparent, not the parent.
+func TestReplaceRenamesRunningAncestorAside(t *testing.T) {
 	dir := t.TempDir()
 	dst := filepath.Join(dir, "agenttree.exe")
 	startCopy(t, dst)
-	restore := parentExecutable
-	parentExecutable = func() (string, error) { return dst, nil }
-	t.Cleanup(func() { parentExecutable = restore })
+	restore := ancestorExecutables
+	ancestorExecutables = func() []string { return []string{filepath.Join(t.TempDir(), "agenttree.exe"), dst} }
+	t.Cleanup(func() { ancestorExecutables = restore })
 	tmp := filepath.Join(dir, "new.tmp")
 	if err := os.WriteFile(tmp, []byte("new"), 0700); err != nil {
 		t.Fatal(err)

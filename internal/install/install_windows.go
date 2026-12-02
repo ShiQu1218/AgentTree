@@ -67,6 +67,7 @@ func unregister() error {
 		if _, err := schtasks("/Delete", "/TN", elevatedTask, "/F"); err != nil {
 			return fmt.Errorf("remove the elevated sign-in task (run \"agenttree unelevate\" first): %w", err)
 		}
+		leaveAdminCopy(removeAdminCopy())
 	}
 	if err := clearRunValue(); err != nil {
 		return err
@@ -264,18 +265,25 @@ var startProcess = func(exe string) error {
 // such as the "agenttree update" waiting for this install, keep running.
 func stopRunning(installed string) {
 	endElevatedTask()
-	for _, p := range daemonProcesses(installed, strings.EqualFold) {
-		_ = p.Kill()
+	paths := []string{installed}
+	if admin, err := elevatedTarget(); err == nil {
+		paths = append(paths, admin) // refused unless this process is elevated; endElevatedTask covers that
+	}
+	for _, path := range paths {
+		for _, p := range daemonProcesses(path, strings.EqualFold) {
+			_ = p.Kill()
+		}
 	}
 	_ = os.Remove(installed + ".old") // left by an earlier replace; still locked while that program runs
 }
 
 // replace retries because a process that was just ended holds its file for a moment.
-// Only the parent "agenttree update" is expected to keep running from dst; that program
+// Only the "agenttree update" that started this install is expected to keep running from dst,
+// as its parent or, when the install repeated itself behind UAC, its grandparent; that program
 // cannot be replaced but can be renamed aside. Any other holder, such as a daemon that
 // stopRunning missed, makes replace fail so install never reports a stale success.
 func replace(tmp, dst string) error {
-	aside := parentRunsFrom(dst)
+	aside := ancestorRunsFrom(dst)
 	deadline := time.Now().Add(replaceWait)
 	for {
 		err := os.Rename(tmp, dst)
@@ -299,22 +307,32 @@ func replace(tmp, dst string) error {
 	}
 }
 
-// parentExecutable is replaced in tests.
-var parentExecutable = func() (string, error) {
-	p, err := process.NewProcess(int32(os.Getppid()))
-	if err != nil {
-		return "", err
+// ancestorExecutables lists the programs of this process's parent and grandparent; replaced in tests.
+var ancestorExecutables = func() []string {
+	var exes []string
+	pid := int32(os.Getppid())
+	for range 2 {
+		p, err := process.NewProcess(pid)
+		if err != nil {
+			break
+		}
+		if exe, err := p.Exe(); err == nil {
+			exes = append(exes, exe)
+		}
+		if pid, err = p.Ppid(); err != nil {
+			break
+		}
 	}
-	return p.Exe()
+	return exes
 }
 
-func parentRunsFrom(dst string) bool {
-	exe, err := parentExecutable()
-	if err != nil {
-		return false
+func ancestorRunsFrom(dst string) bool {
+	for _, exe := range ancestorExecutables() {
+		if same, _ := sameFile(exe, dst); same {
+			return true
+		}
 	}
-	same, _ := sameFile(exe, dst)
-	return same
+	return false
 }
 
 // selfExecutable is replaced in tests.

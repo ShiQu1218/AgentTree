@@ -93,3 +93,49 @@ func TestElevationCommandRejectsUnknownArguments(t *testing.T) {
 		t.Fatal("expected an error")
 	}
 }
+
+func TestInstallBinaryRepeatsBehindUACInElevatedMode(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		enabled, elevated bool
+		want              []string
+	}{
+		{"standard mode installs here", false, false, []string{"install"}},
+		{"elevated mode from a standard terminal asks for UAC", true, false, []string{"uac install --uac"}},
+		{"elevated mode from an administrator terminal installs here", true, true, []string{"install"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls []string
+			ops := fakeElevationOps(tc.elevated, &calls)
+			ops.enabled = func() bool { return tc.enabled }
+			plain := func(string) (string, error) {
+				calls = append(calls, "install")
+				return `C:\AgentTree\agenttree.exe`, nil
+			}
+			got, err := installBinary(`C:\Downloads\agenttree.exe`, ops, plain)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != `C:\AgentTree\agenttree.exe` || !slices.Equal(calls, tc.want) {
+				t.Fatalf("installed = %q, calls = %v, want %v", got, calls, tc.want)
+			}
+		})
+	}
+}
+
+func TestInstallBinaryDeclinedPromptFails(t *testing.T) {
+	var calls []string
+	ops := fakeElevationOps(false, &calls)
+	ops.enabled = func() bool { return true }
+	declined := errors.New("the administrator prompt was declined")
+	ops.runAsAdmin = func(...string) error { return declined }
+	if _, err := installBinary(`C:\Downloads\agenttree.exe`, ops, nil); !errors.Is(err, declined) {
+		t.Fatalf("err = %v, want the declined prompt", err)
+	}
+}
+
+func TestInstallCommandAcceptsOnlyUACFlag(t *testing.T) {
+	if err := dispatch([]string{"install", "--bogus"}); err == nil {
+		t.Fatal("expected an error")
+	}
+}

@@ -1,5 +1,5 @@
 // Package install puts the binary in the user's profile and starts it at sign-in.
-// Nothing here needs administrator rights.
+// Only the optional Windows elevated mode needs administrator rights.
 package install
 
 import (
@@ -80,6 +80,9 @@ func Install(exe string) (installed string, err error) {
 	}
 	installed, err = target()
 	if err != nil {
+		return "", err
+	}
+	if err := prepareElevated(exe); err != nil {
 		return "", err
 	}
 	if err := copyFile(exe, installed, func() { stopRunning(installed) }); err != nil {
