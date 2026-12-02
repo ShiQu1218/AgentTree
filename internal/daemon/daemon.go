@@ -142,6 +142,7 @@ func Run(ctx context.Context, o Options) error {
 		return fmt.Errorf("write daemon PID: %w", err)
 	}
 	defer cleanupPID()
+	removeStaleMCPConfigs(o.DataDir)
 	_, d.loopPort, _ = net.SplitHostPort(listener.Addr().String())
 	standaloneCh := make(chan struct{}, 1)
 	var handlerMu sync.RWMutex

@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -29,6 +30,24 @@ func writePID(dir string) (func(), error) {
 			_ = os.Remove(path)
 		}
 	}, nil
+}
+
+// removeStaleMCPConfigs deletes session MCP configs (they embed live grant URLs)
+// left by a daemon that was killed; no session runs yet, so none are in use.
+func removeStaleMCPConfigs(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		log.Printf("scan for stale MCP configs: %v", err)
+		return
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.Type().IsRegular() && strings.HasPrefix(name, "mcp-") && strings.HasSuffix(name, ".json") {
+			if err := os.Remove(filepath.Join(dir, name)); err != nil {
+				log.Printf("remove stale MCP config %s: %v", name, err)
+			}
+		}
+	}
 }
 
 // CheckRunning verifies the PID before the browser is given the loopback token.

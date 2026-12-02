@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ShiQu1218/AgentTree/internal/graph"
@@ -43,5 +44,18 @@ func TestHiddenWindowsFolder(t *testing.T) {
 	}
 	if err = json.Unmarshal(out, &folder); err != nil || len(folder.Entries) != 0 {
 		t.Fatal(string(out), err)
+	}
+}
+
+func TestWorkspaceRejectsRemotePaths(t *testing.T) {
+	rt := &workspaceRuntime{Self: "A"}
+	for _, path := range []string{`\\agenttree-test.invalid\share`, `//agenttree-test.invalid/share`, `\\?\C:\Windows`, `C:\work\CON`} {
+		if _, err := rt.Resolve(context.Background(), Request{Node: graph.Node{Fields: map[string]any{"path": path}}}); err == nil || !strings.Contains(err.Error(), "local folder") {
+			t.Errorf("Resolve(%q) err = %v", path, err)
+		}
+		raw, _ := json.Marshal(map[string]string{"path": path})
+		if _, err := rt.Call(context.Background(), graph.Node{}, "browse", raw); err == nil || !strings.Contains(err.Error(), "local folder") {
+			t.Errorf("browse(%q) err = %v", path, err)
+		}
 	}
 }
