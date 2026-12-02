@@ -118,6 +118,34 @@ func isIdentityHeader(canonical string) bool {
 	return strings.HasPrefix(canonical, "Tailscale-") || strings.HasPrefix(canonical, "Cf-") || strings.HasPrefix(canonical, "X-Forwarded-")
 }
 
+// normalizeResponse keeps what clients parse well-formed: an error page that is not JSON
+// (such as Cloudflare's HTML 502 or 524 page for a hop that timed out) becomes an
+// OpenAI-style error, and an event stream is labelled UTF-8. Other bodies pass through untouched.
+func normalizeResponse(res *http.Response) {
+	mediaType, params, _ := mime.ParseMediaType(res.Header.Get("Content-Type"))
+	if mediaType == "text/event-stream" && params["charset"] == "" {
+		res.Header.Set("Content-Type", "text/event-stream; charset=utf-8")
+	}
+	if res.StatusCode < 400 || mediaType == "application/json" || strings.HasSuffix(mediaType, "+json") {
+		return
+	}
+	_ = res.Body.Close()
+	msg := fmt.Sprintf("The LLM backend answered HTTP %d without a JSON body.", res.StatusCode)
+	if res.StatusCode == http.StatusBadGateway || res.StatusCode == http.StatusGatewayTimeout || res.StatusCode == 524 {
+		msg += " A hop on the way may have timed out: Cloudflare ends a request that sends nothing for about 100 seconds, so send \"stream\": true for long completions."
+	}
+	data, _ := json.Marshal(map[string]any{"error": map[string]any{"message": msg, "type": "upstream_error", "code": "upstream_error"}})
+	data = append(data, '\n')
+	for _, k := range []string{"Content-Encoding", "Content-Length", "Content-Disposition", "Etag", "Last-Modified", "Content-Security-Policy"} {
+		res.Header.Del(k)
+	}
+	res.Header.Set("Content-Type", "application/json")
+	res.Header.Set("Content-Length", strconv.Itoa(len(data)))
+	res.Body = io.NopCloser(bytes.NewReader(data))
+	res.ContentLength = int64(len(data))
+	res.TransferEncoding = nil
+}
+
 // writeError writes an OpenAI-style error body.
 func writeError(w http.ResponseWriter, status int, code, message string) {
 	w.Header().Set("Content-Type", "application/json")
@@ -435,6 +463,7 @@ func (m *Manager) proxy(w http.ResponseWriter, r *http.Request, be backend, keyC
 			for _, k := range strippedIn {
 				res.Header.Del(k)
 			}
+			normalizeResponse(res)
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {

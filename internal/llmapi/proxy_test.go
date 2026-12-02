@@ -635,3 +635,68 @@ func TestRemoteWirePinnedToTunnelPort(t *testing.T) {
 		t.Error("a local wire is not pinned to the tunnel port")
 	}
 }
+
+// fixedLLM answers every request with the given status, Content-Type and body.
+func fixedLLM(t *testing.T, status int, contentType, body string) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if contentType != "" {
+			w.Header().Set("Content-Type", contentType)
+		}
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, body)
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(proxyTransport.CloseIdleConnections)
+	return srv
+}
+
+func TestProxyRewritesNonJSONUpstreamErrors(t *testing.T) {
+	cases := []struct {
+		name        string
+		status      int
+		contentType string
+		body        string
+		rewritten   bool
+	}{
+		{"cloudflare 502 page", http.StatusBadGateway, "text/html; charset=UTF-8", "<!DOCTYPE html><title>502: Bad gateway</title>", true},
+		{"cloudflare 524 page", 524, "text/html", "<html>A timeout occurred</html>", true},
+		{"plain text error", http.StatusInternalServerError, "text/plain", "boom", true},
+		{"no content type", http.StatusServiceUnavailable, "", "busy", true},
+		{"json error kept", http.StatusBadRequest, "application/json; charset=utf-8", `{"error":{"message":"bad","type":"x","code":"y"}}`, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newTestManager(t, "", "")
+			llm := fixedLLM(t, tc.status, tc.contentType, tc.body)
+			base, key := startNode(t, m, "n1", nil, online(refA, llm.URL+"/v1", "m"))
+			res, body := send(t, http.MethodPost, base+"/v1/chat/completions", key, chat("default"))
+			openAIError(t, res, body, tc.status)
+			if tc.rewritten && strings.Contains(string(body), "<") {
+				t.Fatalf("HTML leaked to the client: %s", body)
+			}
+			if !tc.rewritten && string(body) != tc.body {
+				t.Fatalf("JSON error body changed: %s", body)
+			}
+			if tc.rewritten && res.Header.Get("Content-Length") != strconv.Itoa(len(body)) {
+				t.Fatalf("Content-Length = %q, body %d bytes", res.Header.Get("Content-Length"), len(body))
+			}
+		})
+	}
+}
+
+func TestProxyLabelsEventStreamsUTF8(t *testing.T) {
+	const event = "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"繁體中文 🧋\"}}]}\n\n"
+	for _, ct := range []string{"text/event-stream", "text/event-stream; charset=utf-8"} {
+		m := newTestManager(t, "", "")
+		llm := fixedLLM(t, http.StatusOK, ct, event)
+		base, key := startNode(t, m, "n1", nil, online(refA, llm.URL+"/v1", "m"))
+		res, body := send(t, http.MethodPost, base+"/v1/chat/completions", key, chat("default"))
+		if got := res.Header.Get("Content-Type"); got != "text/event-stream; charset=utf-8" {
+			t.Fatalf("Content-Type = %q for upstream %q", got, ct)
+		}
+		if string(body) != event { // the stream itself passes through byte for byte
+			t.Fatalf("body = %q", body)
+		}
+	}
+}
