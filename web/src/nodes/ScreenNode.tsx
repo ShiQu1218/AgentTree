@@ -43,6 +43,9 @@ import {
   type ScaleMode,
 } from "../screen";
 
+// Slightly longer than the host's 3s resend interval, so the hint stays up while input stays blocked.
+const INPUT_BLOCKED_HINT_MS = 5000;
+
 const specialKeyLabels: Record<string, string> = {
   win: text.screenKeyWin,
   altTab: text.screenKeyAltTab,
@@ -92,6 +95,8 @@ function ScreenSession({ data }: { data: NodeData }) {
   const [clipboardDraft, setClipboardDraft] = useState("");
   const [clipboardNotice, setClipboardNotice] = useState<string>();
   const [statusError, setStatusError] = useState<string>();
+  const inputBlockedTimerRef = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(inputBlockedTimerRef.current), []);
   const [protocolError, setProtocolError] = useState<string>();
 
   const faceRef = useRef<HTMLDivElement>(null);
@@ -529,6 +534,14 @@ function ScreenSession({ data }: { data: NodeData }) {
             break;
           }
           case "error": {
+            if (msg.code === "input_blocked") {
+              // Non-fatal: the host keeps the lease and resends this while input stays blocked.
+              const hint = text.screenInputBlocked;
+              setStatusError(hint);
+              window.clearTimeout(inputBlockedTimerRef.current);
+              inputBlockedTimerRef.current = window.setTimeout(() => setStatusError((cur) => (cur === hint ? undefined : cur)), INPUT_BLOCKED_HINT_MS);
+              break;
+            }
             setStatusError(msg.message || msg.code);
             break;
           }
@@ -1181,7 +1194,10 @@ function ScreenSession({ data }: { data: NodeData }) {
         onMouseUp={preventBrowserNavButtons}
         onAuxClick={preventBrowserNavButtons}
         onContextMenu={(e) => {
-          if (isRemoteDesktop) e.preventDefault();
+          if (!isRemoteDesktop) return;
+          // Right-click goes to the remote computer; keep it from opening the canvas node menu.
+          e.preventDefault();
+          e.stopPropagation();
         }}
         onKeyDown={handleKeyDown}
         onKeyUp={handleKeyUp}

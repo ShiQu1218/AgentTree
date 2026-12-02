@@ -252,6 +252,16 @@ test("remote desktop stream metadata+frame pairing, input events, IME, and focus
   await page.mouse.wheel(0, -120);
   await expect.poll(() => received.some((m) => m.type === "wheel" && m.dy === -120)).toBe(true);
 
+  // Right-click goes to the remote computer and must not open the canvas node menu.
+  await page.mouse.click(imgBox.x + imgBox.width / 2, imgBox.y + imgBox.height / 2, { button: "right" });
+  await expect.poll(() => received.filter((m) => m.type === "pointer" && m.button === 2).map((m) => m.kind)).toEqual(["down", "up"]);
+  await expect(page.getByText("Delete node", { exact: true })).toHaveCount(0);
+
+  // UIPI-blocked input (elevated window on the host) shows a hint but keeps control.
+  controlWs!.send(JSON.stringify({ type: "error", code: "input_blocked", message: "blocked" }));
+  await expect(page.getByRole("alert")).toContainText("Task Manager");
+  await expect(page.getByText("Controlling", { exact: true })).toBeVisible();
+
   // Keyboard keydown/keyup and IME composition without duplicate key input
   await page.keyboard.down("ShiftLeft");
   await page.keyboard.press("KeyA");

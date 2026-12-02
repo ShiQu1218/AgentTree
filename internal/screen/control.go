@@ -23,6 +23,9 @@ const (
 	DefaultClipboardPollInterval = 200 * time.Millisecond
 	DefaultMaxPendingEvents      = 256
 	DefaultMaxEventsPerSecond    = 1000
+
+	// inputBlockedNoticeInterval spaces repeated input_blocked notices while an elevated window keeps focus.
+	inputBlockedNoticeInterval = 3 * time.Second
 )
 
 var (
@@ -883,6 +886,8 @@ type controllerLease struct {
 	lastClipboard    string
 	hasBaseline      bool
 	revision         int64
+	// lastBlockedNotice throttles input_blocked notices; only the action loop touches it.
+	lastBlockedNotice time.Time
 }
 
 func newControllerLease(
@@ -1102,6 +1107,14 @@ func (l *controllerLease) executeAction(act controlAction) bool {
 			l.execMu.Unlock()
 			if isSizeMismatch {
 				l.session.sendError("stale_size", err.Error())
+				return true
+			}
+			if errors.Is(err, ErrInputBlocked) {
+				// UIPI drops input while an elevated window has focus; keep the lease so control resumes once it closes.
+				if now := time.Now(); now.Sub(l.lastBlockedNotice) >= inputBlockedNoticeInterval {
+					l.lastBlockedNotice = now
+					l.session.sendError("input_blocked", "An elevated window (such as Task Manager or a UAC prompt) is in the foreground on the remote computer, so Windows blocks remote input. Close it there, or run AgentTree as administrator to control elevated windows.")
+				}
 				return true
 			}
 			l.m.revokeSessionLeaseWithError(l.session, l, "input_failed", err.Error())

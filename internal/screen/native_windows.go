@@ -130,6 +130,9 @@ func (win32Backend) sendInputs(inputs []winInput) error {
 			cbSize,
 		)
 		if sent != uintptr(len(chunk)) {
+			if err == windows.ERROR_ACCESS_DENIED {
+				return fmt.Errorf("%w: SendInput injected %d/%d events", ErrInputBlocked, sent, len(chunk))
+			}
 			if err != nil && err != windows.ERROR_SUCCESS {
 				return fmt.Errorf("SendInput injected %d/%d events: %w", sent, len(chunk), err)
 			}

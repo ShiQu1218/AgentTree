@@ -47,6 +47,10 @@ const (
 
 var ErrDesktopClosed = errors.New("desktop session is closed")
 
+// ErrInputBlocked means Windows UIPI refused injected input, typically because an elevated window
+// such as Task Manager or a UAC prompt is in the foreground and this process runs unelevated.
+var ErrInputBlocked = errors.New("input blocked by an elevated window")
+
 // Frame pairs an encoded JPEG frame with the physical pixel dimensions of its monitor at capture time.
 type Frame struct {
 	JPEG   []byte
