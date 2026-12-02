@@ -568,3 +568,43 @@ func TestShutdownSavesOnlinePeerWithShutdownTime(t *testing.T) {
 		t.Fatalf("after restart lastSeen = %v, want the shutdown time (>= %v)", got, before)
 	}
 }
+
+// A peer busy generating may miss a probe; only offlineAfter misses in a row take it
+// offline, so the streams it carries are not cut by one slow answer.
+func TestPeerStaysOnlineThroughMissedProbes(t *testing.T) {
+	w := newWorld(t)
+	st, _ := store.Open(t.TempDir(), "nB", "host-nB", graph.Builtins())
+	real := server.New(server.Options{Store: st, Ping: 20 * time.Millisecond, Info: func() server.Info {
+		return server.Info{ID: "nB", Name: "host-nB", Version: "test", Protocol: server.Protocol}
+	}})
+	var failInfo atomic.Int64 // probes still to fail
+	w.serve("nB", http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/local/info" && failInfo.Add(-1) >= 0 {
+			http.Error(rw, "busy", http.StatusServiceUnavailable)
+			return
+		}
+		real.ServeHTTP(rw, r)
+	}))
+	m := w.start(fakeWith(machine("nB", 7)), "")
+	ch, cancel := m.Subscribe()
+	defer cancel()
+	next(t, ch, "snapshot", "nB")
+	streams := w.eventRequests("nB")
+
+	failInfo.Store(2) // two misses in a row: still online, stream untouched
+	for deadline := time.Now().Add(2 * time.Second); failInfo.Load() > -3; {
+		if state(m, "nB") != "online" {
+			t.Fatal("peer went offline after fewer than 3 missed probes")
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("probes did not run")
+		}
+		time.Sleep(poll / 4)
+	}
+	if got := w.eventRequests("nB"); got != streams {
+		t.Fatalf("event stream reopened %d times during missed probes", got-streams)
+	}
+
+	failInfo.Store(1 << 30) // a peer that stays silent still goes offline
+	eventually(t, "nB offline", func() bool { return state(m, "nB") == "offline" })
+}

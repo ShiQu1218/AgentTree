@@ -35,6 +35,9 @@ const (
 	headerTimeout    = 5 * time.Second
 	tunnelHeaderWait = 10*time.Minute + 10*time.Second
 	saveInterval     = time.Second
+	// offlineAfter failed probes in a row take an online peer offline. One slow answer from a
+	// peer busy generating must not end every stream it carries.
+	offlineAfter     = 3
 	subscriberBuffer = 256
 	maxInfoBytes     = 64 << 10
 )
@@ -101,6 +104,7 @@ type Mesh struct {
 	peers   map[string]*peer
 	subs    map[chan event.Event]bool // true: the subscriber wants load readings
 	notPeer map[string]bool           // devices already reported as not running AgentTree
+	missed  map[string]int            // failed probes in a row of a peer that is still online
 	// authOnly subscribers receive peer lists only from successful discovery polls,
 	// because they revoke grants for any machine a list leaves out.
 	authOnly   map[chan event.Event]bool
@@ -141,7 +145,7 @@ func New(c Config) *Mesh {
 	if c.Log == nil {
 		c.Log = log.Printf
 	}
-	m := &Mesh{cfg: c, peers: map[string]*peer{}, subs: map[chan event.Event]bool{}, notPeer: map[string]bool{}, authOnly: map[chan event.Event]bool{}}
+	m := &Mesh{cfg: c, peers: map[string]*peer{}, subs: map[chan event.Event]bool{}, notPeer: map[string]bool{}, missed: map[string]int{}, authOnly: map[chan event.Event]bool{}}
 	m.forwardTransport = c.Client.Transport
 	if t, ok := c.Client.Transport.(*http.Transport); ok {
 		forward := t.Clone()
@@ -237,6 +241,12 @@ func (m *Mesh) poll(ctx context.Context) {
 	for id, res := range found {
 		c := res.candidate
 		if res.err != nil {
+			if p := m.peers[id]; p != nil && p.machine.State == server.StateOnline && m.missed[id] < offlineAfter-1 {
+				m.missed[id]++
+				m.cfg.Log("mesh: %s (%s) missed a probe (%d of %d): %v", c.name, id, m.missed[id], offlineAfter, res.err)
+				continue // still listed and not notPeer, so it stays online with its stream
+			}
+			delete(m.missed, id)
 			if !m.notPeer[id] {
 				m.notPeer[id] = true
 				m.cfg.Log("mesh: %s (%s) is not answering as an AgentTree peer: %v", c.name, id, res.err)
@@ -244,6 +254,7 @@ func (m *Mesh) poll(ctx context.Context) {
 			continue
 		}
 		delete(m.notPeer, id)
+		delete(m.missed, id)
 		p := m.peers[id]
 		if p == nil {
 			p = &peer{}
@@ -268,6 +279,11 @@ func (m *Mesh) poll(ctx context.Context) {
 	for id := range m.notPeer {
 		if _, listed := found[id]; !listed {
 			delete(m.notPeer, id)
+		}
+	}
+	for id := range m.missed {
+		if _, listed := found[id]; !listed {
+			delete(m.missed, id)
 		}
 	}
 	for id, p := range m.peers {
