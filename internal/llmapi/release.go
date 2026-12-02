@@ -2,6 +2,8 @@ package llmapi
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -14,18 +16,52 @@ import (
 // never holds up turning an engine off or deleting it.
 const releaseTimeout = 10 * time.Second
 
+// loadRecord is where AgentTree loaded the instance it keeps for an engine, persisted so a
+// restarted daemon can still free it after the engine's wire went offline: Root is the
+// wire's apiRoot, Model the engine's own model it was loaded for ("" for any other model).
+type loadRecord struct {
+	Root  string `json:"root"`
+	Model string `json:"model,omitempty"`
+}
+
+func (m *Manager) loadRecord(engine string) loadRecord {
+	var at loadRecord
+	if raw := m.loadedAt.get(engine); raw != "" {
+		_ = json.Unmarshal([]byte(raw), &at) // unreadable: treated as unknown
+	}
+	return at
+}
+
+func (m *Manager) setLoadRecord(engine string, at loadRecord) error {
+	raw, err := json.Marshal(at)
+	if err != nil {
+		return err
+	}
+	return m.loadedAt.set(engine, string(raw))
+}
+
+// forget drops what AgentTree recorded loading on engine.
+func (m *Manager) forget(engine string) error {
+	return errors.Join(m.loaded.Delete(engine), m.loadedAt.Delete(engine))
+}
+
 // ReleaseEngine unloads the model this computer's llm-api nodes loaded on the LM Studio of
 // engine node nodeID, before that engine stops (turned off or deleted). A model loaded by
 // anyone else stays loaded. Failures are logged only: the engine stops either way.
 func (m *Manager) ReleaseEngine(nodeID string) {
 	m.mu.Lock()
 	engine := m.self + "/" + nodeID
-	root := m.roots[engine]
-	if root == nil {
-		root = m.wireRootLocked(engine)
-	}
 	m.mu.Unlock()
-	if root == nil || m.loaded.get(engine) == "" {
+	if m.loaded.get(engine) == "" {
+		return
+	}
+	root := validAPIBase(m.loadRecord(engine).Root, false, 0)
+	if root == nil { // recorded before roots were kept: try the live wire
+		m.mu.Lock()
+		root = m.wireRootLocked(engine)
+		m.mu.Unlock()
+	}
+	if root == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(m.base, releaseTimeout)
@@ -71,7 +107,7 @@ func (m *Manager) unloadOwn(ctx context.Context, engine string, root *url.URL, o
 		return nil // no REST API to unload with; AgentTree never loads there either
 	}
 	if !c.hasInstance(own) {
-		return m.loaded.Delete(engine) // unloaded already, by hand or by LM Studio
+		return m.forget(engine) // unloaded already, by hand or by LM Studio
 	}
 	if mo, _ := c.find(own); only != "" && mo.id != only {
 		return nil
@@ -89,25 +125,24 @@ func (m *Manager) unloadOwn(ctx context.Context, engine string, root *url.URL, o
 		}
 	}
 	m.mu.Unlock()
-	return m.loaded.Delete(engine)
+	return m.forget(engine)
 }
 
-// unloadSwitchedLocked unloads, in the background, the model AgentTree loaded on an engine whose
-// wire now publishes another model, so a model switch on the canvas frees the old one
-// right away instead of at the next request. The caller holds m.mu.
-func (m *Manager) unloadSwitchedLocked(inst *instance, inputs []resolve.Input) {
+// unloadSwitchedLocked unloads, in the background, the model AgentTree loaded as an
+// engine's own model once that engine publishes another one, so a model switch on the
+// canvas frees the old one right away instead of at the next request. It goes by the
+// persisted record, not the wire, because a switch first takes the engine offline.
+// The caller holds m.mu.
+func (m *Manager) unloadSwitchedLocked(inputs []resolve.Input) {
 	for _, in := range inputs {
-		wb := inst.wires[in.Ref]
-		if wb == nil || !wb.online || wb.apiRoot == "" || wb.upstreamModel == "" {
+		engine, remote := in.Ref.Machine+"/"+in.Ref.Node, in.Ref.Machine != m.self
+		at := m.loadRecord(engine)
+		if at.Model == "" {
 			continue
 		}
-		o := parseOffer(in.Offer, in.Ref.Machine != m.self, m.tunnelPort)
-		if !o.ok || o.model == wb.upstreamModel {
-			continue
-		}
-		root := validAPIBase(wb.apiRoot, in.Ref.Machine != m.self, m.tunnelPort)
-		engine, old := in.Ref.Machine+"/"+in.Ref.Node, wb.upstreamModel
-		if root == nil || m.loaded.get(engine) == "" {
+		o := parseOffer(in.Offer, remote, m.tunnelPort)
+		root := validAPIBase(at.Root, remote, m.tunnelPort)
+		if !o.ok || o.model == at.Model || root == nil {
 			continue
 		}
 		m.wg.Add(1)
@@ -115,8 +150,8 @@ func (m *Manager) unloadSwitchedLocked(inst *instance, inputs []resolve.Input) {
 			defer m.wg.Done()
 			ctx, cancel := context.WithTimeout(m.base, releaseTimeout)
 			defer cancel()
-			if err := m.unloadOwn(ctx, engine, root, old); err != nil {
-				slog.Warn("llm-api could not unload the model it loaded before a switch", "engine", engine, "model", old, "err", err)
+			if err := m.unloadOwn(ctx, engine, root, at.Model); err != nil {
+				slog.Warn("llm-api could not unload the model it loaded before a switch", "engine", engine, "model", at.Model, "err", err)
 			}
 		}()
 	}

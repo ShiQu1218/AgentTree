@@ -25,6 +25,7 @@ const (
 	maxCatalogBytes = 4 << 20
 	loadTimeout     = 10 * time.Minute // a large model from a slow disk
 	loadedFile      = "llm-api-loaded.json"
+	loadedAtFile    = "llm-api-loaded-at.json"
 )
 
 var (
@@ -293,8 +294,14 @@ func (m *Manager) ensureLoaded(ctx context.Context, nodeID string, be backend) e
 	// Recorded before loading: a load that fails or is cut off may still finish in LM Studio.
 	// REST loads are named by their model key.
 	m.mu.Lock()
-	m.roots[be.engine] = be.root // where ReleaseEngine unloads it, even after the wire is gone
+	at := loadRecord{Root: be.wb.apiRoot}
+	if be.upstreamModel == be.wb.upstreamModel {
+		at.Model = be.upstreamModel // the engine's own model: a switch away from it frees it
+	}
 	m.mu.Unlock()
+	if err := m.setLoadRecord(be.engine, at); err != nil {
+		return fmt.Errorf("Could not record the model to load: %w", err)
+	}
 	if err := m.loaded.set(be.engine, mo.id); err != nil {
 		return fmt.Errorf("Could not record the model to load: %w", err)
 	}

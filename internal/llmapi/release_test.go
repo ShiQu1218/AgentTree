@@ -1,10 +1,13 @@
 package llmapi
 
 import (
+	"context"
 	"net/http"
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/ShiQu1218/AgentTree/internal/resolve"
 )
 
 // loadGemma starts node n1 wired to f (the user loaded qwen3-8b by hand) and has it load gemma-3-12b.
@@ -86,7 +89,9 @@ func TestModelSwitchUnloadsTheOldModelItLoaded(t *testing.T) {
 	if got := f.took(); !slices.Equal(got, []string{"load qwen3-8b 0"}) {
 		t.Fatalf("load: %v", got)
 	}
-	startNode(t, m, "n1", nil, withRoot(refA, f.URL, "gemma-3-12b", nil)) // the engine's model changed
+	// Editing the engine's Model restarts it: its offer is empty (Starting) before the new one.
+	startNode(t, m, "n1", nil, resolve.Input{Ref: refA})
+	startNode(t, m, "n1", nil, withRoot(refA, f.URL, "gemma-3-12b", nil))
 	waitActions(t, f, []string{"unload qwen3-8b"})
 
 	// A switch away from a model AgentTree did not load leaves its own model alone.
@@ -112,4 +117,27 @@ func waitActions(t *testing.T, f *fakeLMStudio, want []string) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatalf("actions %v, want %v", got, want)
+}
+
+func TestReleaseEngineAfterARestartWithTheEngineOffline(t *testing.T) {
+	m := newTestManager(t, "", "")
+	f := newFakeLMStudio(t, true, downloaded)
+	loadGemma(t, m, f)
+	dir := m.keys.path[:len(m.keys.path)-len(keyFile)]
+	m.Shutdown()
+
+	m2, err := New(context.Background(), dir, testReserved, func() string { return "" }, func() string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	m2.allowEphemeralPort, m2.self = true, "m1"
+	t.Cleanup(m2.Shutdown)
+	startNode(t, m2, "n1", nil, resolve.Input{Ref: refA}) // turning the engine off empties its offer first
+	m2.ReleaseEngine(refA.Node)
+	if got := f.took(); !slices.Equal(got, []string{"unload gemma-3-12b"}) {
+		t.Fatalf("release after restart: %v", got)
+	}
+	if m2.loaded.get("m1/"+refA.Node) != "" || m2.loadedAt.get("m1/"+refA.Node) != "" {
+		t.Fatal("records kept after the unload")
+	}
 }
