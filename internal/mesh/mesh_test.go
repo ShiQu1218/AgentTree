@@ -320,7 +320,7 @@ func TestNoStreamWithoutSubscriber(t *testing.T) {
 	}
 }
 
-func TestSilentStreamDetected(t *testing.T) {
+func TestSilentStreamReconnectsWithoutGoingOffline(t *testing.T) {
 	w := newWorld(t)
 	st, _ := store.Open(t.TempDir(), "nB", "host-nB", graph.Builtins())
 	real := server.New(server.Options{Store: st, Info: func() server.Info { return server.Info{ID: "nB", Protocol: server.Protocol} }})
@@ -343,16 +343,28 @@ func TestSilentStreamDetected(t *testing.T) {
 	ch, cancel := m.Subscribe()
 	defer cancel()
 	next(t, ch, "snapshot", "nB")
-	// The peer still answers probes, so the next poll (one poll interval later) brings it
-	// back online: offline is a window of a few milliseconds that sampling state() misses.
-	// The machines event that marks it offline is the signal that cannot be missed.
-	start := time.Now()
-	var list []server.Machine
-	for len(list) != 1 || list[0].State != "offline" {
-		_ = json.Unmarshal(next(t, ch, "machines", "").Data, &list)
-	}
-	if took := time.Since(start); took > 2*time.Second { // offlineAfter silent streams of one idle window each
-		t.Fatalf("took %v to notice a silent stream", took)
+	// The peer still answers probes, so each silent stream is replaced by a new one, which
+	// opens with a fresh snapshot, and the peer never shows offline. Run past offlineAfter
+	// (3) silent streams: before the fix the third took the peer offline for a poll.
+	deadline := time.After(10 * time.Second)
+	for reconnects := 0; reconnects < 5; {
+		select {
+		case e := <-ch:
+			switch {
+			case e.Type == "snapshot" && e.Machine == "nB":
+				reconnects++
+			case e.Type == "machines":
+				var list []server.Machine
+				_ = json.Unmarshal(e.Data, &list)
+				for _, mc := range list {
+					if mc.State != "online" {
+						t.Fatalf("after %d reconnect(s) %s shows %s", reconnects, mc.ID, mc.State)
+					}
+				}
+			}
+		case <-deadline:
+			t.Fatalf("silent stream not replaced in time")
+		}
 	}
 }
 
