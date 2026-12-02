@@ -159,21 +159,30 @@ function useLastSeen(machine: NodeData["machine"]): string | null {
   return ago && `${text.lastSeen} ${ago}`;
 }
 
-/** The body of a Computer node. */
-export function ComputerFace({ data }: { data: NodeData }) {
-  const { machine, showDns, update, offline, node, type } = data;
-  const { addFromOutput, canQuickSetupAgent, quickSetupAgent } = useContext(ActionsContext);
-  const hostPort = type?.outputs?.find((p) => p.type === "host")?.name;
+/** The line under a Computer node's title: which computer, its OS and whether it is reachable. */
+export function ComputerMeta({ data }: { data: NodeData }) {
+  const { machine, showDns, update } = data;
   const lastSeen = useLastSeen(machine);
   return (
     <>
-      <p className="sub">
+      <p className="sub node-meta">
         {[machine.self ? text.thisComputer : null, machine.os, stateText[machine.state], lastSeen].filter(Boolean).join(" · ")}
       </p>
       {showDns && <p className="sub mono">{machine.dnsName}</p>}
       {update && <p className="notice">{update === "this" ? text.updateThis : text.updateThat}</p>}
+    </>
+  );
+}
+
+/** The body of a Computer node: the common actions, with permissions folded away. */
+export function ComputerFace({ data }: { data: NodeData }) {
+  const { machine, offline, node, type } = data;
+  const { addFromOutput, canQuickSetupAgent, quickSetupAgent } = useContext(ActionsContext);
+  const hostPort = type?.outputs?.find((p) => p.type === "host")?.name;
+  return (
+    <>
       {!offline && machine.state === "online" && (hostPort || canQuickSetupAgent?.(machine.id)) && (
-        <div className="computer-actions nodrag" onKeyDown={(e) => e.stopPropagation()}>
+        <div className="node-actions computer-actions nodrag" onKeyDown={(e) => e.stopPropagation()}>
           {hostPort && (
             <button
               type="button"
@@ -192,8 +201,13 @@ export function ComputerFace({ data }: { data: NodeData }) {
           )}
         </div>
       )}
-      {machine.self && machine.state === "online" && <ScreenSetting />}
-      {machine.state === "online" && <AccessSetting data={data} />}
+      {machine.state === "online" && (
+        <details className="node-section nodrag" onKeyDown={(e) => e.stopPropagation()}>
+          <summary>{text.sharingAccess}</summary>
+          {machine.self && <ScreenSetting />}
+          <AccessSetting data={data} />
+        </details>
+      )}
     </>
   );
 }

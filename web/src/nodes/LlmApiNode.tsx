@@ -213,7 +213,7 @@ export function LlmApiFace({ data }: { data: NodeData }) {
         )}
         {url ? (
           <div className="llm-command">
-            <code className="mono" data-testid="llm-url">{url}</code>
+            <code className="mono llm-url" data-testid="llm-url" title={url}>{url}</code>
             <CopyButton value={url} label={text.llmCopyUrl} />
           </div>
         ) : <p className="sub">{text.llmNoUrl}</p>}
@@ -237,7 +237,7 @@ export function LlmApiFace({ data }: { data: NodeData }) {
         </ul>
       </div>
 
-      <div className="llm-actions">
+      <div className="node-actions llm-actions">
         {apiKey ? <CopyButton value={apiKey} label={text.llmCopyKey} /> : info && <p className="sub">{text.llmKeyLocalOnly}</p>}
         <button type="button" className="nodrag" aria-expanded={qrOpen} disabled={!url} onKeyDown={keep} onClick={() => setQrOpen(!qrOpen)}>{qrOpen ? text.llmHideQr : text.llmShowQr}</button>
       </div>

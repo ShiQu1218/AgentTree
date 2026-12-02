@@ -148,6 +148,8 @@ test("screen frames update, release object URLs, resize, and clear on lost signa
   await page.evaluate(() => (window as unknown as { __screenState: (supported: boolean | null) => void }).__screenState(null));
   await expect(page.getByText("No signal", { exact: true })).toBeVisible();
 
+  // Screen permissions sit in the computer's folded "Sharing & access" section.
+  await page.getByTestId("node-computer").getByText("Sharing & access", { exact: true }).click();
   await page.getByRole("checkbox", { name: "Allow remote control", exact: true }).check();
   await expect.poll(() => settings.allowScreenControl).toBe(true);
   await page.getByRole("checkbox", { name: "Allow clipboard sharing", exact: true }).check();

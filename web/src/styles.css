@@ -327,301 +327,6 @@ pre {
   border-left: 1px solid var(--border);
 }
 
-/* Nodes */
-
-.node {
-  min-width: 232px;
-  max-width: 300px;
-  padding: 12px 14px 14px;
-  font-size: var(--fs-node);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-card);
-  transition: border-color var(--fast) var(--ease), box-shadow var(--fast) var(--ease);
-}
-
-.react-flow__node:hover .node {
-  border-color: color-mix(in srgb, var(--border) 50%, var(--muted));
-}
-
-.react-flow__node.selected .node {
-  border-color: var(--text);
-  box-shadow: 0 0 0 1px var(--text);
-}
-
-.react-flow__node.offline .node {
-  background: color-mix(in srgb, var(--surface) 55%, var(--bg));
-  border-style: dashed;
-  color: var(--muted);
-}
-
-.node.terminal {
-  width: 100%;
-  height: 100%;
-  min-width: 360px;
-  max-width: none;
-  display: flex;
-  flex-direction: column;
-  padding: 10px 10px 10px;
-}
-
-.terminal-face { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; margin-top: 8px; border-radius: var(--radius-control); }
-.terminal-screen { flex: 1; min-height: 0; position: relative; background: #000; overflow: hidden; }
-.terminal-host { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
-.terminal-host > .xterm { position: absolute; inset: 0; }
-.node.plugin-ui { max-width: none; }
-.plugin-frame { display: block; border: 0; margin-top: 10px; border-radius: var(--radius-control); }
-
-.node header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 22px;
-  font-size: 14px;
-  font-weight: 600;
-  letter-spacing: -0.005em;
-}
-
-.title,
-.title-input {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.title-input {
-  min-height: 0;
-  padding: 1px 6px;
-  font: inherit;
-  color: inherit;
-  background: var(--field);
-  border: 1px solid var(--hue);
-  border-radius: var(--radius-chip);
-}
-
-.sub {
-  margin: 4px 0 0;
-  color: var(--muted);
-  font-size: var(--fs-small);
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-
-.notice {
-  margin: 6px 0 0;
-  color: var(--warn);
-  font-size: var(--fs-small);
-  line-height: 1.45;
-}
-
-.dot {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--off);
-}
-
-.dot.online {
-  background: var(--ok);
-}
-
-.dot.incompatible {
-  background: var(--warn);
-}
-
-/* Ports and wires */
-
-.react-flow__handle {
-  width: 10px;
-  height: 10px;
-  background: var(--surface);
-  border: 1.5px solid var(--wire-host);
-  transition: scale var(--fast) var(--ease), background-color var(--fast) var(--ease);
-}
-
-.react-flow__handle:hover,
-.react-flow__handle.connectingfrom,
-.react-flow__handle.connectingto {
-  scale: 1.3;
-  background: var(--hue);
-  border-color: var(--hue);
-}
-
-.react-flow__edge .react-flow__edge-path {
-  stroke: var(--wire);
-  stroke-width: 1.5;
-}
-
-.react-flow__edge.wire-host .react-flow__edge-path {
-  stroke: var(--wire-host);
-}
-
-.react-flow__edge:hover .react-flow__edge-path {
-  stroke-width: 2.25;
-}
-
-.react-flow__edge:focus-visible .react-flow__edge-path,
-.react-flow__edge.selected .react-flow__edge-path {
-  stroke: var(--text);
-  stroke-width: 2.5;
-}
-
-/* Host wires meet the header, level with the title. Centred, they landed on the
-   first port row of a short node, such as an offline computer. */
-.react-flow__handle.port-host {
-  top: 23px;
-}
-
-/* Ports other than host sit in labelled rows; their handles hang on the node's edge. */
-
-.react-flow__handle:not(.port-host) {
-  border-color: var(--wire);
-}
-
-.react-flow__handle:focus-visible {
-  outline: 2px solid var(--hue);
-  outline-offset: 3px;
-}
-
-.port-row {
-  position: relative;
-  margin-top: 6px;
-  color: var(--muted);
-  font-size: var(--fs-small);
-  line-height: 18px;
-}
-
-.port-row.out {
-  text-align: right;
-}
-
-.port-row .react-flow__handle-left {
-  left: -15px;
-}
-
-.port-row .react-flow__handle-right {
-  right: -15px;
-}
-
-/* Field form */
-
-.fields {
-  display: grid;
-  gap: 8px;
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px solid var(--rule);
-}
-
-.field {
-  display: grid;
-  grid-template-columns: minmax(64px, auto) 1fr;
-  align-items: center;
-  gap: 10px;
-  font-size: var(--fs-small);
-}
-
-.field > span {
-  color: var(--muted);
-}
-
-.field input:not([type="checkbox"]),
-.field select {
-  min-width: 0;
-  width: 100%;
-}
-
-.field input[type="checkbox"] {
-  justify-self: start;
-}
-
-.status {
-  margin: 10px 0 0;
-  color: var(--muted);
-  font-size: var(--fs-small);
-  overflow-wrap: anywhere;
-}
-
-.status::before {
-  content: "";
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  margin: 0 7px 1px 0;
-  border-radius: 50%;
-  background: var(--off);
-}
-
-.status.ok::before { background: var(--ok); }
-.status.starting::before { background: var(--hue); }
-
-.status.error {
-  color: var(--danger);
-}
-
-.status.error::before { background: var(--danger); }
-
-.status.offline-input,
-.status.plugin-missing {
-  color: var(--warn);
-}
-
-.status.offline-input::before,
-.status.plugin-missing::before { background: var(--warn); }
-
-/* Meters */
-
-.meter {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  align-items: baseline;
-  gap: 4px 10px;
-  margin-top: 10px;
-  font-size: var(--fs-small);
-}
-
-.meter-label {
-  color: var(--muted);
-}
-
-.meter-value {
-  text-align: right;
-  font-family: var(--mono);
-  font-variant-numeric: tabular-nums;
-}
-
-.meter-value.missing {
-  color: var(--faint);
-  font-family: var(--font);
-}
-
-.meter-track {
-  grid-column: 1 / -1;
-  height: 4px;
-  overflow: hidden;
-  background: var(--track);
-  border-radius: 2px;
-}
-
-.meter-fill {
-  display: block;
-  height: 100%;
-  background: var(--hue);
-  border-radius: 2px;
-  transition: width 0.4s var(--ease);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .meter-fill,
-  .react-flow__handle,
-  :where(button) {
-    transition: none;
-  }
-}
-
 /* Overlays */
 
 .empty {
@@ -743,19 +448,43 @@ pre {
   margin-bottom: 4px;
 }
 
-.canvas-hint {
+/* Canvas help: a button beside the zoom controls; the hint opens above it. */
+.canvas-help {
   position: fixed;
-  bottom: 18px;
-  left: 50%;
-  width: max-content;
-  max-width: min(620px, calc(100vw - 140px));
-  margin: 0;
-  transform: translateX(-50%);
-  font-size: var(--fs-small);
-  line-height: 1.5;
-  text-align: center;
+  bottom: 15px;
+  left: 56px;
+  z-index: 5;
+}
+
+.canvas-help-button {
+  width: 32px;
+  min-height: 32px;
+  padding: 0;
+  font-weight: 600;
   color: var(--muted);
-  pointer-events: none;
+  border-color: var(--border);
+  border-radius: var(--radius-card);
+}
+
+.canvas-help-button[aria-expanded="true"] {
+  color: var(--text);
+  background: var(--active);
+}
+
+.canvas-hint {
+  position: absolute;
+  bottom: 40px;
+  left: 0;
+  width: min(340px, calc(100vw - 72px));
+  margin: 0;
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-float);
 }
 
 /* Top actions: one plain toolbar, top right. */
@@ -790,190 +519,6 @@ pre {
   color: var(--text);
   background: var(--active);
   border-color: transparent;
-}
-
-/* Path widget, log, folder browser */
-
-.path-widget { display: flex; gap: 6px; min-width: 0; }
-.path-widget input { flex: 1; min-width: 0; }
-.path-widget button, .node-log button { flex: none; }
-
-.display-rows { margin: 0; overflow-wrap: anywhere; }
-.display-rows > div { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; }
-.display-rows dt { color: var(--muted); }
-.display-rows dd { margin: 0; font-variant-numeric: tabular-nums; }
-
-.node-log { margin-top: 10px; font-size: var(--fs-small); }
-.node-log pre {
-  max-height: 180px;
-  margin: 8px 0 0;
-  padding: 8px 10px;
-  overflow: auto;
-  font-size: 11.5px;
-  line-height: 1.5;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  background: var(--raised);
-  border-radius: var(--radius-control);
-}
-
-.folder-dialog {
-  width: 460px;
-  max-width: calc(100vw - 32px);
-  max-height: 80vh;
-  padding: 20px;
-  color: var(--text);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  box-shadow: var(--shadow-dialog);
-}
-.folder-dialog::backdrop { background: var(--backdrop); }
-.folder-dialog p { margin-top: 0; overflow-wrap: anywhere; color: var(--muted); }
-.folder-list { display: grid; gap: 2px; max-height: 40vh; overflow: auto; margin: 10px 0; padding: 4px; background: var(--raised); border-radius: var(--radius-control); }
-.folder-list button { justify-content: flex-start; font-weight: 400; text-align: left; background: transparent; border-color: transparent; }
-.folder-list button:hover:not(:disabled) { background: var(--active); border-color: transparent; }
-.folder-dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
-
-/* Screen node */
-
-.node.screen { width: auto; max-width: none; }
-.screen-face { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
-.screen-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: var(--fs-small); }
-.screen-toolbar button, .screen-clipboard-actions button {
-  min-height: 26px;
-  padding: 2px 8px;
-  font-weight: 400;
-}
-.screen-toolbar button[aria-pressed="true"] {
-  color: var(--on-primary);
-  background: var(--primary);
-  border-color: var(--primary);
-}
-.screen-toolbar button:disabled, .screen-clipboard-actions button:disabled {
-  opacity: 0.6;
-}
-.screen-badge {
-  display: inline-flex;
-  align-items: center;
-  min-height: 22px;
-  padding: 1px 8px;
-  border-radius: 999px;
-  background: var(--active);
-  color: var(--muted);
-  font-weight: 500;
-  white-space: nowrap;
-}
-.screen-badge.granted {
-  background: var(--pill-ok-bg);
-  color: var(--pill-ok-ink);
-}
-.screen-badge.busy, .screen-badge.acquiring {
-  background: var(--pill-warn-bg);
-  color: var(--pill-warn-ink);
-}
-.screen-clipboard-panel {
-  display: grid;
-  gap: 6px;
-  padding: 8px;
-  background: var(--raised);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-control);
-  font-size: var(--fs-small);
-}
-.screen-clipboard-panel textarea {
-  width: 100%;
-  font-family: var(--mono);
-  resize: vertical;
-}
-.screen-clipboard-actions { display: flex; flex-wrap: wrap; gap: 4px; }
-.screen-display { resize: both; overflow: hidden; width: 480px; height: 300px; min-width: 240px; min-height: 160px; position: relative; background: #0b0d10; border-radius: var(--radius-control); }
-.screen-display:focus-within { outline: 2px solid var(--hue); outline-offset: 1px; }
-.screen-display img { width: 100%; height: calc(100% - 24px); object-fit: contain; display: block; user-select: none; }
-.screen-display video { width: 100%; height: calc(100% - 24px); object-fit: contain; display: block; }
-.screen-display canvas { width: 100%; height: calc(100% - 24px); object-fit: contain; display: block; }
-.screen-display.scale-original canvas { max-width: none; max-height: none; }
-.screen-display.scale-original video { max-width: none; max-height: none; }
-.screen-video-stats { position: absolute; bottom: 22px; left: 8px; padding: 1px 4px; border-radius: 3px; background: #0b0d10cc; color: #fff; font-family: var(--mono); font-size: 11px; pointer-events: none; }
-.screen-toolbar select { min-height: 26px; padding: 2px 6px; }
-.screen-toolbar input { width: 70px; min-height: 26px; }
-.screen-display.scale-original { overflow: auto; }
-.screen-display.scale-original img { object-fit: none; max-width: none; max-height: none; }
-.screen-display img.screen-remote-cursor { display: none; position: absolute; width: auto; height: auto; max-width: none; max-height: none; object-fit: fill; pointer-events: none; }
-.screen-ime-input {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 1px;
-  height: 1px;
-  min-height: 0;
-  padding: 0;
-  border: 0;
-  opacity: 0;
-  pointer-events: none;
-  resize: none;
-  overflow: hidden;
-}
-.screen-face:fullscreen, .screen-face.fullscreen {
-  width: 100vw;
-  height: 100vh;
-  padding: 8px;
-  background: var(--surface);
-}
-.screen-face:fullscreen .screen-display, .screen-face.fullscreen .screen-display {
-  flex: 1;
-  width: 100% !important;
-  height: auto !important;
-  resize: none;
-}
-.screen-display > .sub { position: absolute; bottom: 3px; left: 8px; margin: 0; color: #c3c7cf; pointer-events: none; }
-.screen-setting { margin-top: 10px; }
-.screen-setting label { display: flex; align-items: center; gap: 8px; min-height: 22px; }
-
-/* Computer and agent */
-
-.computer-actions, .agent-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-
-/* Help, errors and the manual-entry switch sit under a field, across both columns. */
-.field > .field-help,
-.field > .field-error,
-.field > .link-button {
-  grid-column: 1 / -1;
-}
-
-.field-help summary {
-  cursor: pointer;
-  color: var(--muted);
-}
-
-.field-help p {
-  margin: 4px 0 0;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
-.field-error {
-  margin: 0;
-  color: var(--danger);
-  overflow-wrap: anywhere;
-}
-
-.link-button {
-  justify-self: start;
-  min-height: 0;
-  padding: 0;
-  font: inherit;
-  color: var(--hue);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-  background: none;
-  border: 0;
-  cursor: pointer;
-}
-
-.link-button:hover:not(:disabled) {
-  background: none;
-  color: var(--text);
 }
 
 /* Dialogs: plugins and connection settings share one panel. */
@@ -1056,43 +601,9 @@ pre {
 .add-computer .path-widget button { align-self: stretch; }
 .add-computer > button { justify-self: end; }
 
-/* LLM API node */
-
-.llm-api { display: grid; gap: 10px; margin-top: 10px; font-size: var(--fs-small); }
-.llm-api button { min-height: 26px; padding: 2px 9px; font-weight: 500; }
-.llm-api select, .llm-api input:not([type="checkbox"]) { min-height: 26px; padding: 2px 8px; }
-.llm-api button[aria-pressed="true"], .llm-api button[aria-expanded="true"] { color: var(--on-primary); background: var(--primary); border-color: var(--primary); }
-.llm-api button.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, var(--surface)); }
-.llm-api button.danger:hover:not(:disabled) { background: var(--pill-danger-bg); }
-.llm-head, .llm-actions, .llm-modes { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.llm-head label, .llm-settings label { display: flex; align-items: center; gap: 6px; }
-.llm-settings summary { cursor: pointer; color: var(--muted); }
-.llm-settings label { margin-top: 8px; }
-.llm-settings label select, .llm-settings label input:not([type="checkbox"]) { flex: 1; min-width: 0; }
-.llm-running { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; color: var(--muted); }
-.llm-badge { display: inline-flex; align-items: center; padding: 0 7px; min-height: 18px; font-size: 11px; font-weight: 500; color: var(--muted); background: var(--active); border-radius: 999px; white-space: nowrap; }
-.llm-endpoint { display: grid; gap: 6px; }
-.llm-command { display: flex; align-items: center; gap: 6px; }
-.llm-command code { flex: 1; min-width: 0; padding: 4px 8px; overflow-wrap: anywhere; user-select: all; background: var(--raised); border-radius: var(--radius-chip); }
-.llm-curl { font-size: 11px; }
-.llm-models ul { margin: 6px 0 0; padding: 0; list-style: none; display: grid; gap: 2px; }
-.llm-api .llm-model { display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: 100%; min-height: 28px; font-weight: 400; text-align: left; background: transparent; border-color: transparent; }
-.llm-api .llm-model:hover:not(:disabled) { background: var(--raised); border-color: transparent; }
-.llm-api .llm-model[aria-pressed="true"] { color: var(--text); background: var(--active); border-color: transparent; }
-.llm-api .llm-model:disabled { color: var(--text); background: transparent; border-color: transparent; cursor: default; }
-.llm-key { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
-.llm-key input { flex: 1; min-width: 80px; }
-.llm-key .notice { flex-basis: 100%; margin: 0; }
-.llm-hint { margin-top: 6px; }
-.llm-hint p { margin: 0 0 4px; }
-.llm-qr { display: grid; gap: 8px; justify-items: start; }
-.llm-qr p { margin: 0; }
-.qr-code { width: 168px; height: 168px; padding: 8px; background: #fff; border-radius: var(--radius-control); }
-
 /* Phone: the toolbar and brand stay clear of each other; the hint gives way to the canvas. */
 @media (max-width: 640px) {
   .brand-sub { display: none; }
-  .canvas-hint { display: none; }
   .top-actions { top: 16px; right: 16px; }
   .add-computer { top: 62px; }
 }
