@@ -292,6 +292,9 @@ func (m *Manager) ensureLoaded(ctx context.Context, nodeID string, be backend) e
 	}
 	// Recorded before loading: a load that fails or is cut off may still finish in LM Studio.
 	// REST loads are named by their model key.
+	m.mu.Lock()
+	m.roots[be.engine] = be.root // where ReleaseEngine unloads it, even after the wire is gone
+	m.mu.Unlock()
 	if err := m.loaded.set(be.engine, mo.id); err != nil {
 		return fmt.Errorf("Could not record the model to load: %w", err)
 	}
