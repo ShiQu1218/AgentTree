@@ -19,17 +19,29 @@ type fakeElevation struct {
 	failCreate bool
 }
 
+// selfContent is what the fake running program holds; EnableElevatedMode copies it.
+const selfContent = "agenttree self"
+
 func useFakeElevation(t *testing.T, f *fakeElevation) string {
 	t.Helper()
 	local := t.TempDir()
 	t.Setenv("LOCALAPPDATA", local)
 	installed := filepath.Join(local, "AgentTree", "agenttree.exe")
+	self := filepath.Join(local, "Downloads", "agenttree.exe")
+	if err := os.MkdirAll(filepath.Dir(self), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(self, []byte(selfContent), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	restore := []func(){}
 	swap := func(apply, undo func()) { apply(); restore = append(restore, undo) }
 	oldSchtasks, oldElevated, oldSID := schtasks, processElevated, currentUserSID
 	oldSet, oldClear, oldKill, oldExists, oldStart := setRunValue, clearRunValue, killAllDaemons, installedExists, startProcess
-	oldAdd, oldRemove := addToShell, removeFromShell
+	oldAdd, oldRemove, oldAdminDir, oldSelf := addToShell, removeFromShell, adminDir, selfExecutable
 	swap(func() {
+		adminDir = func() (string, error) { return filepath.Join(local, "Program Files", "AgentTree"), nil }
+		selfExecutable = func() (string, error) { return self, nil }
 		schtasks = func(args ...string) ([]byte, error) {
 			f.calls = append(f.calls, "schtasks "+strings.Join(args, " "))
 			switch args[0] {
@@ -56,13 +68,19 @@ func useFakeElevation(t *testing.T, f *fakeElevation) string {
 		currentUserSID = func() (string, error) { return "S-1-5-21-1-2-3-1001", nil }
 		setRunValue = func(p string) error { f.calls = append(f.calls, "run-set"); f.runValue = p; return nil }
 		clearRunValue = func() error { f.calls = append(f.calls, "run-clear"); f.runValue = ""; return nil }
-		killAllDaemons = func(string) { f.calls = append(f.calls, "kill") }
+		killAllDaemons = func(path string) {
+			if strings.Contains(path, "Program Files") {
+				f.calls = append(f.calls, "kill-admin")
+				return
+			}
+			f.calls = append(f.calls, "kill")
+		}
 		installedExists = func(string) bool { return true }
 		startProcess = func(string) error { f.calls = append(f.calls, "start-standard"); return nil }
 		addToShell = func(string) {}
 		removeFromShell = func() {}
 	}, func() {
-		addToShell, removeFromShell = oldAdd, oldRemove
+		addToShell, removeFromShell, adminDir, selfExecutable = oldAdd, oldRemove, oldAdminDir, oldSelf
 		schtasks, processElevated, currentUserSID = oldSchtasks, oldElevated, oldSID
 		setRunValue, clearRunValue, killAllDaemons, installedExists, startProcess = oldSet, oldClear, oldKill, oldExists, oldStart
 	})
@@ -115,7 +133,8 @@ func TestEnableElevatedModeRegistersTaskAndReplacesRunEntry(t *testing.T) {
 		"<LogonType>InteractiveToken</LogonType>",
 		"<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>",
 		"<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>",
-		"<Command>" + installed + "</Command>",
+		"<Command>" + adminCopy(installed) + "</Command>",
+		"<WorkingDirectory>" + filepath.Dir(adminCopy(installed)) + "</WorkingDirectory>",
 		"<Arguments>run</Arguments>",
 		"<SecurityDescriptor>D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;FRFX;;;S-1-5-21-1-2-3-1001)</SecurityDescriptor>",
 	} {
@@ -257,5 +276,112 @@ func TestTaskXMLGrantsUserRunAndEndOnly(t *testing.T) {
 	want := "<SecurityDescriptor>D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;FRFX;;;S-1-5-21-9&lt;&amp;&gt;)</SecurityDescriptor>"
 	if !strings.Contains(got, want) {
 		t.Fatalf("security descriptor missing or not escaped:\n%s", got)
+	}
+}
+
+// adminCopy is where the fake places the administrator-only copy for an installed path.
+func adminCopy(installed string) string {
+	return filepath.Join(filepath.Dir(filepath.Dir(installed)), "Program Files", "AgentTree", "agenttree.exe")
+}
+
+func TestEnableElevatedModeCopiesRunningProgramToAdminFolder(t *testing.T) {
+	f := &fakeElevation{elevated: true, runValue: "set"}
+	installed := useFakeElevation(t, f)
+
+	if err := EnableElevatedMode(); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := os.ReadFile(adminCopy(installed)); err != nil || string(raw) != selfContent {
+		t.Fatalf("admin copy = %q, %v", raw, err)
+	}
+	if strings.Contains(f.createXML, "<Command>"+installed+"</Command>") {
+		t.Fatal("the task must never run the copy in the user's profile")
+	}
+}
+
+func TestDisableElevatedModeRemovesAdminFolder(t *testing.T) {
+	f := &fakeElevation{elevated: true, taskExists: true}
+	installed := useFakeElevation(t, f)
+	admin := filepath.Dir(adminCopy(installed))
+	if err := os.MkdirAll(filepath.Join(admin, "plugins", "demo"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(adminCopy(installed), []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := DisableElevatedMode(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(admin); !os.IsNotExist(err) {
+		t.Fatalf("admin folder still there: %v", err)
+	}
+	if !callsContain(f.calls, "schtasks /Delete /TN AgentTree /F", "kill-admin") {
+		t.Fatalf("the elevated daemon must end before its folder goes: %v", f.calls)
+	}
+}
+
+func TestUnregisterRemovesAdminFolder(t *testing.T) {
+	f := &fakeElevation{elevated: true, taskExists: true, runValue: "set"}
+	installed := useFakeElevation(t, f)
+	if err := os.MkdirAll(filepath.Dir(adminCopy(installed)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := unregister(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Dir(adminCopy(installed))); !os.IsNotExist(err) {
+		t.Fatalf("admin folder still there: %v", err)
+	}
+}
+
+// An install from before the administrator-only copy existed runs the profile copy; the next
+// install or update moves the task to the administrator-only copy.
+func TestInstallInElevatedModeRefreshesAdminCopyAndMovesTask(t *testing.T) {
+	f := &fakeElevation{elevated: true, taskExists: true}
+	installed := useFakeElevation(t, f)
+	exe := filepath.Join(t.TempDir(), "agenttree.exe")
+	if err := os.WriteFile(exe, []byte("new version"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := Install(exe); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := os.ReadFile(adminCopy(installed)); err != nil || string(raw) != "new version" {
+		t.Fatalf("admin copy = %q, %v", raw, err)
+	}
+	if !strings.Contains(f.createXML, "<Command>"+adminCopy(installed)+"</Command>") {
+		t.Fatalf("task was not moved to the admin copy: %s", f.createXML)
+	}
+	if !f.taskExists || f.runValue != "" || !callsContain(f.calls, "schtasks /Run /TN AgentTree") {
+		t.Fatalf("install must keep elevated mode: task = %v, run entry = %q, calls = %v", f.taskExists, f.runValue, f.calls)
+	}
+}
+
+func TestInstallInElevatedModeNeedsAdministratorRights(t *testing.T) {
+	f := &fakeElevation{taskExists: true}
+	installed := useFakeElevation(t, f)
+	exe := filepath.Join(t.TempDir(), "agenttree.exe")
+	if err := os.WriteFile(exe, []byte("new version"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := Install(exe); !errors.Is(err, ErrInstallNeedsAdmin) {
+		t.Fatalf("err = %v, want ErrInstallNeedsAdmin", err)
+	}
+	if _, err := os.Stat(installed); !os.IsNotExist(err) {
+		t.Fatalf("nothing may be installed without rights: %v", err)
+	}
+}
+
+func TestStartDetachedUsesElevatedTaskForAdminCopy(t *testing.T) {
+	f := &fakeElevation{taskExists: true}
+	installed := useFakeElevation(t, f)
+	if err := StartDetached(adminCopy(installed)); err != nil {
+		t.Fatal(err)
+	}
+	if !callsContain(f.calls, "schtasks /Run /TN AgentTree") || callsContain(f.calls, "start-standard") {
+		t.Fatalf("calls = %v", f.calls)
 	}
 }

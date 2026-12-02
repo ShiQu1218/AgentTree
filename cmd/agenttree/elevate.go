@@ -11,11 +11,12 @@ import (
 	"github.com/ShiQu1218/AgentTree/internal/install"
 )
 
-// uacFlag marks the copy of "agenttree elevate" or "unelevate" that a UAC prompt started.
+// uacFlag marks the copy of "agenttree elevate", "unelevate" or "install" that a UAC prompt started.
 // It has no console, so its errors go to the log instead.
 const uacFlag = "--uac"
 
 type elevationOps struct {
+	enabled         func() bool
 	elevated        func() bool
 	canElevate      func() error
 	enable          func() error
@@ -29,6 +30,7 @@ type elevationOps struct {
 
 func defaultElevationOps() elevationOps {
 	return elevationOps{
+		enabled:    install.ElevatedModeEnabled,
 		elevated:   install.ProcessElevated,
 		canElevate: install.CanElevate,
 		enable:     install.EnableElevatedMode,
@@ -158,4 +160,32 @@ func uninstallElevated(ops elevationOps) error {
 		return fmt.Errorf("turn off elevated mode before uninstalling: %w", err)
 	}
 	return nil
+}
+
+// installBinary installs exe. In elevated mode only administrators may change the install
+// folder, so without administrator rights the install repeats itself behind a UAC prompt;
+// elevated mode stays on. The caller, running unelevated, then opens the canvas.
+func installBinary(exe string, ops elevationOps, plain func(string) (string, error)) (string, error) {
+	if !ops.enabled() || ops.elevated() {
+		return plain(exe)
+	}
+	fmt.Fprintln(ops.out, "Elevated mode is on; approve the administrator prompt to install.")
+	if err := ops.runAsAdmin("install", uacFlag); err != nil {
+		dir, _ := daemon.DefaultDataDir()
+		return "", fmt.Errorf("%w (%w); see %s", install.ErrInstallNeedsAdmin, err, filepath.Join(dir, logFile))
+	}
+	return ops.installed()
+}
+
+// runUACInstall is "agenttree install --uac": the copy a UAC prompt started. It has no
+// console, so its errors go to the log.
+func runUACInstall() error {
+	exe, err := os.Executable()
+	if err == nil {
+		_, err = install.Install(exe)
+	}
+	if err != nil {
+		logElevationError(fmt.Errorf("install: %w", err))
+	}
+	return err
 }

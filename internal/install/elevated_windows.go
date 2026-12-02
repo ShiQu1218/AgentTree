@@ -56,6 +56,7 @@ var (
 			time.Sleep(100 * time.Millisecond)
 		}
 	}
+	adminDir        = proc.AdminDir
 	installedExists = func(path string) bool {
 		info, err := os.Stat(path)
 		return err == nil && !info.IsDir()
@@ -113,24 +114,13 @@ func EnableElevatedMode() error {
 	if !installedExists(installed) {
 		return errors.New("AgentTree is not installed yet; run \"agenttree install\" first")
 	}
-	sid, err := currentUserSID()
+	// The program the UAC prompt approved, not the profile copy another program could have changed.
+	self, err := selfExecutable()
 	if err != nil {
 		return err
 	}
-	file, err := os.CreateTemp("", "agenttree-task-*.xml")
-	if err != nil {
-		return fmt.Errorf("write the sign-in task: %w", err)
-	}
-	defer os.Remove(file.Name())
-	_, err = file.Write(utf16File(taskXML(installed, sid)))
-	if closeErr := file.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return fmt.Errorf("write the sign-in task: %w", err)
-	}
-	if _, err := schtasks("/Create", "/TN", elevatedTask, "/XML", file.Name(), "/F"); err != nil {
-		return fmt.Errorf("register the elevated sign-in task: %w", err)
+	if err := writeElevatedTask(self); err != nil {
+		return err
 	}
 	if err := clearRunValue(); err != nil {
 		return err
@@ -163,6 +153,88 @@ func DisableElevatedMode() error {
 		}
 	}
 	killAllDaemons(installed)
+	if err := removeAdminCopy(); err != nil {
+		return fmt.Errorf("elevated mode is off, but %w", err)
+	}
+	return nil
+}
+
+// elevatedTarget is the copy the elevated task runs. Any program running as the user may start
+// the task, so it must only run code such a program cannot change: the copy in the user's
+// profile could be replaced, or its whole folder renamed away and recreated, so the task runs
+// a copy in an administrator-only folder instead.
+func elevatedTarget() (string, error) {
+	dir, err := adminDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "agenttree.exe"), nil
+}
+
+// writeElevatedTask copies src to the administrator-only folder and registers the elevated
+// task to run that copy, replacing an earlier task, including one that ran the profile copy.
+func writeElevatedTask(src string) error {
+	dst, err := elevatedTarget()
+	if err != nil {
+		return err
+	}
+	sid, err := currentUserSID()
+	if err != nil {
+		return err
+	}
+	// Windows will not replace a running program; end the elevated daemon first.
+	stop := func() { endElevatedTask(); killAllDaemons(dst) }
+	if err := copyFile(src, dst, stop); err != nil {
+		return fmt.Errorf("copy AgentTree to %s: %w", filepath.Dir(dst), err)
+	}
+	file, err := os.CreateTemp("", "agenttree-task-*.xml")
+	if err != nil {
+		return fmt.Errorf("write the sign-in task: %w", err)
+	}
+	defer os.Remove(file.Name())
+	_, err = file.Write(utf16File(taskXML(dst, sid)))
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return fmt.Errorf("write the sign-in task: %w", err)
+	}
+	if _, err := schtasks("/Create", "/TN", elevatedTask, "/XML", file.Name(), "/F"); err != nil {
+		return fmt.Errorf("register the elevated sign-in task: %w", err)
+	}
+	return nil
+}
+
+// prepareElevated keeps elevated mode on across an install: the administrator-only copy gets
+// the new version, and an install from before that copy existed moves its task to it.
+func prepareElevated(exe string) error {
+	if !ElevatedModeEnabled() {
+		return nil
+	}
+	if !processElevated() {
+		return ErrInstallNeedsAdmin
+	}
+	return writeElevatedTask(exe)
+}
+
+// removeAdminCopy ends the elevated daemon and deletes the administrator-only folder with the
+// copy, its bundled ffmpeg and the plugins installed while elevated mode was on.
+func removeAdminCopy() error {
+	dst, err := elevatedTarget()
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(dst)
+	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	killAllDaemons(dst)
+	if err := removeBinary(dst); err != nil {
+		return fmt.Errorf("remove %s: %w", dst, err)
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		return fmt.Errorf("remove %s: %w", dir, err)
+	}
 	return nil
 }
 
@@ -181,16 +253,19 @@ func endElevatedTask() {
 	}
 }
 
-// startsElevated reports whether exe is the installed binary and elevated mode is on.
+// startsElevated reports whether exe is the installed binary or its administrator-only copy
+// and elevated mode is on.
 func startsElevated(exe string) bool {
-	installed, err := target()
-	if err != nil {
-		return false
+	for _, get := range []func() (string, error){target, elevatedTarget} {
+		path, err := get()
+		if err != nil {
+			continue
+		}
+		if same, _ := sameFile(exe, path); same || strings.EqualFold(filepath.Clean(exe), filepath.Clean(path)) {
+			return ElevatedModeEnabled()
+		}
 	}
-	if same, _ := sameFile(exe, installed); !same && !strings.EqualFold(filepath.Clean(exe), filepath.Clean(installed)) {
-		return false
-	}
-	return ElevatedModeEnabled()
+	return false
 }
 
 // RunAsAdmin starts exe with args through a UAC prompt and waits for it to finish.

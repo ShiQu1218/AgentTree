@@ -19,3 +19,8 @@ var ErrNeedsAdmin = errors.New("changing elevated mode needs administrator right
 // ErrNotAdminAccount means the signed-in Windows account is not an administrator, so elevating
 // would run AgentTree as a different user with a different profile.
 var ErrNotAdminAccount = errors.New("elevated mode needs a Windows account that is a member of Administrators")
+
+// ErrInstallNeedsAdmin is returned when an install runs without administrator rights while
+// elevated mode is on: only an administrator may refresh the copy the elevated task runs.
+var ErrInstallNeedsAdmin = errors.New("elevated mode is on, so installing or updating AgentTree needs administrator rights; " +
+	"approve the administrator prompt, or turn elevated mode off first with \"agenttree unelevate\"")

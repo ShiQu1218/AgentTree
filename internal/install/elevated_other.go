@@ -32,3 +32,6 @@ func StartUnelevated(string) error { return errElevationUnsupported }
 
 // SpawnDetached always fails outside Windows.
 func SpawnDetached(string, ...string) error { return errElevationUnsupported }
+
+// prepareElevated has nothing to do outside Windows.
+func prepareElevated(string) error { return nil }

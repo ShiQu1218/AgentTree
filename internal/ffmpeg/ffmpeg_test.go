@@ -3,6 +3,7 @@ package ffmpeg
 import (
 	"archive/zip"
 	"bytes"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -66,5 +67,26 @@ func TestEmbeddedRuntimeWhenPresent(t *testing.T) {
 		if !bytes.Contains(out, []byte(want)) {
 			t.Fatalf("runtime missing %s", want)
 		}
+	}
+}
+
+func TestRuntimeRootUsesAdminFolderWhenElevated(t *testing.T) {
+	admin := func() (string, error) { return `C:\Program Files\AgentTree`, nil }
+	cache := func() (string, error) { return `C:\Users\me\AppData\Local`, nil }
+	for _, tc := range []struct {
+		elevated bool
+		want     string
+	}{
+		{true, `C:\Program Files\AgentTree`},
+		{false, filepath.Join(`C:\Users\me\AppData\Local`, "AgentTree")},
+	} {
+		got, err := runtimeRoot(tc.elevated, admin, cache)
+		if err != nil || got != tc.want {
+			t.Fatalf("elevated=%v: root = %q, %v, want %q", tc.elevated, got, err, tc.want)
+		}
+	}
+	failing := func() (string, error) { return "", errors.New("no Program Files") }
+	if _, err := runtimeRoot(true, failing, cache); err == nil {
+		t.Fatal("an elevated process must not fall back to the user's profile")
 	}
 }
