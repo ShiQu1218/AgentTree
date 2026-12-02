@@ -23,6 +23,14 @@ export const BUILTIN_TYPES: Record<string, NodeType> = {
   "screen-view": { name: "screen-view", title: "Screen view", face: "screen", inputs: [{ name: "screen", type: "screen" }], outputs: [], fields: [{ name: "enabled", widget: "toggle", label: "Enabled", default: true }] },
   workspace: { name: "workspace", title: "Workspace", inputs: [{ name: "host", type: "host" }], outputs: [{ name: "workspace", type: "workspace" }], fields: [{ name: "path", widget: "path", label: "Folder" }] },
   terminal: { name: "terminal", title: "Terminal", face: "terminal", inputs: [{ name: "session", type: "session" }], outputs: [], fields: [] },
+  "llm-api": { name: "llm-api", title: "LLM API", face: "llm-api", inputs: [{ name: "host", type: "host" }, { name: "llm", type: "llm", many: true }], outputs: [], fields: [
+    { name: "enabled", widget: "toggle", label: "Enabled", default: false, loopbackOnly: true },
+    { name: "access", widget: "select", label: "Access", default: "tailnet", options: ["tailnet", "lan", "cloudflare", "local"], loopbackOnly: true },
+    { name: "port", widget: "number", label: "Port", default: 7720, loopbackOnly: true },
+    { name: "publicUrl", widget: "text", label: "Public URL", default: "", loopbackOnly: true },
+    { name: "allowCors", widget: "toggle", label: "Allow CORS", default: false, loopbackOnly: true },
+    { name: "defaultModel", widget: "text", label: "Default model", default: "" },
+  ] },
   status: { name: "status", title: "Status view", face: "status", inputs: [{ name: "status", type: "status" }], outputs: [], fields: [] },
 };
 

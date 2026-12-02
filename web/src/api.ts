@@ -57,6 +57,8 @@ export interface FieldDef {
   help?: string;
   /** Names a program to run; only that computer's own canvas may set it. */
   local?: boolean;
+  /** Controls network exposure; only this computer's own canvas may set it, with no exception. */
+  loopbackOnly?: boolean;
 }
 
 export interface NodeType {

@@ -5,6 +5,7 @@ import { text } from "../i18n";
 import { ComputerFace } from "./ComputerNode";
 import { AgentFace } from "./AgentNode";
 import { Fields } from "./Fields";
+import { LlmApiFace } from "./LlmApiNode";
 import { LoadFace } from "./LoadNode";
 import { ActionsContext, Title } from "./Title";
 import { NodeLog } from "./NodeLog";
@@ -21,6 +22,7 @@ import { PluginsContext } from "../Plugins";
 const faces: Record<string, ComponentType<{ data: NodeData }>> = {
   agent: AgentFace,
   computer: ComputerFace,
+  "llm-api": LlmApiFace,
   load: LoadFace,
   screen: ScreenFace,
   terminal: TerminalFace,

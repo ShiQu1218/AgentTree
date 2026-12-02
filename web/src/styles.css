@@ -627,3 +627,37 @@ button:disabled { cursor: default; }
   border: 1px solid var(--border);
   border-radius: 6px;
 }
+
+.llm-api { display: grid; gap: 8px; margin-top: 8px; font-size: 12px; }
+.llm-api button, .llm-api select, .llm-api input:not([type="checkbox"]) {
+  padding: 3px 8px;
+  font: inherit;
+  color: inherit;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+}
+.llm-api button { cursor: pointer; }
+.llm-api button:disabled, .llm-api select:disabled, .llm-api input:disabled { cursor: not-allowed; opacity: 0.6; }
+.llm-api button[aria-pressed="true"], .llm-api button[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
+.llm-api button.danger { border-color: var(--danger); color: var(--danger); }
+.llm-head, .llm-actions, .llm-modes { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.llm-head label, .llm-settings label { display: flex; align-items: center; gap: 6px; }
+.llm-settings label { margin-top: 6px; }
+.llm-settings label select, .llm-settings label input:not([type="checkbox"]) { flex: 1; min-width: 0; }
+.llm-running { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; color: var(--muted); }
+.llm-badge { padding: 0 6px; font-size: 11px; color: var(--muted); border: 1px solid var(--border); border-radius: 8px; }
+.llm-endpoint { display: grid; gap: 4px; }
+.llm-command { display: flex; align-items: center; gap: 6px; }
+.llm-command code { flex: 1; min-width: 0; overflow-wrap: anywhere; user-select: all; }
+.llm-curl { font-size: 11px; }
+.llm-models ul { margin: 2px 0 0; padding: 0; list-style: none; display: grid; gap: 3px; }
+.llm-model { display: flex; align-items: center; gap: 6px; width: 100%; text-align: left; }
+.llm-key { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+.llm-key input { flex: 1; min-width: 80px; }
+.llm-key .notice { flex-basis: 100%; margin: 0; }
+.llm-hint { margin-top: 6px; }
+.llm-hint p { margin: 0 0 4px; }
+.llm-qr { display: grid; gap: 6px; justify-items: start; }
+.llm-qr p { margin: 0; }
+.qr-code { width: 168px; height: 168px; border-radius: 4px; }
