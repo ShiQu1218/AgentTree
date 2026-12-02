@@ -129,14 +129,23 @@ func (win32Backend) sendInputs(inputs []winInput) error {
 			uintptr(unsafe.Pointer(&chunk[0])),
 			cbSize,
 		)
-		if sent != uintptr(len(chunk)) {
-			if err != nil && err != windows.ERROR_SUCCESS {
-				return fmt.Errorf("SendInput injected %d/%d events: %w", sent, len(chunk), err)
-			}
-			return fmt.Errorf("SendInput injected %d/%d events", sent, len(chunk))
+		if err := classifySendInputError(sent, uintptr(len(chunk)), err); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+// classifySendInputError turns a short SendInput count into an error. UIPI blocking reports either
+// ERROR_ACCESS_DENIED or no error at all, so both mean ErrInputBlocked; any other Win32 error is a real failure.
+func classifySendInputError(sent, total uintptr, err error) error {
+	if sent == total {
+		return nil
+	}
+	if err == nil || err == windows.ERROR_SUCCESS || err == windows.ERROR_ACCESS_DENIED {
+		return fmt.Errorf("%w: SendInput injected %d/%d events", ErrInputBlocked, sent, total)
+	}
+	return fmt.Errorf("SendInput injected %d/%d events: %w", sent, total, err)
 }
 
 func (win32Backend) openClipboard(hwnd uintptr) error {

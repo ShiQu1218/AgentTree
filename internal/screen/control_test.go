@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"strings"
 	"sync"
@@ -960,5 +961,55 @@ func TestControlClipboardDisableWinsRaceWithEnable(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("clipboard was not shared after re-enable")
+	}
+}
+
+func TestControlBlockedInputKeepsLeaseAndThrottlesNotice(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	m, err := New(ctx, t.TempDir(), true, Capture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := newFakeDesktop()
+	m.SetNative(nil, func() (DesktopSession, error) { return d, nil })
+	tr := true
+	_ = m.UpdateSettings(SettingsPatch{AllowScreenControl: &tr})
+	s, err := m.OpenControl(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	_ = readControlMsg(t, s)
+	_ = s.HandleJSON([]byte(`{"type":"acquire"}`))
+	_ = readControlMsg(t, s)
+
+	// An elevated foreground window (e.g. Task Manager) makes SendInput fail under UIPI.
+	d.mu.Lock()
+	d.applyErr = fmt.Errorf("%w: SendInput injected 0/1 events", ErrInputBlocked)
+	d.mu.Unlock()
+	_ = s.HandleJSON([]byte(`{"type":"key","code":"KeyA","down":true}`))
+	if msg := readControlMsg(t, s); msg.Type != "error" || msg.Code != "input_blocked" {
+		t.Fatalf("expected input_blocked, got %+v", msg)
+	}
+	_ = s.HandleJSON([]byte(`{"type":"key","code":"KeyA","down":false}`))
+	select {
+	case msg := <-s.Messages():
+		t.Fatalf("repeated blocked input must not flood notices, got %+v", msg)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	// Once the elevated window is gone, input flows again on the same lease.
+	d.mu.Lock()
+	d.applyErr = nil
+	d.mu.Unlock()
+	_ = s.HandleJSON([]byte(`{"type":"key","code":"KeyB","down":true}`))
+	select {
+	case in := <-d.appliedNotify:
+		if in.Code != "KeyB" {
+			t.Fatalf("unexpected input %+v", in)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("lease was dropped after blocked input")
 	}
 }

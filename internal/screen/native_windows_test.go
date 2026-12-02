@@ -152,3 +152,27 @@ func TestDesktopClipboardWindowInitFailureRestoresThreadState(t *testing.T) {
 		t.Fatalf("DPI awareness not restored on null HWND failure: %+v", tb2.dpiContexts)
 	}
 }
+
+func TestClassifySendInputError(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		sent, total uintptr
+		err         error
+		wantErr     bool
+		wantBlocked bool
+	}{
+		{"all sent", 3, 3, windows.ERROR_SUCCESS, false, false},
+		{"access denied", 0, 1, windows.ERROR_ACCESS_DENIED, true, true},
+		{"silent UIPI block", 0, 1, windows.ERROR_SUCCESS, true, true},
+		{"nil error short count", 1, 2, nil, true, true},
+		{"other win32 error", 0, 1, windows.ERROR_INVALID_PARAMETER, true, false},
+	} {
+		err := classifySendInputError(tc.sent, tc.total, tc.err)
+		if (err != nil) != tc.wantErr || errors.Is(err, ErrInputBlocked) != tc.wantBlocked {
+			t.Errorf("%s: got %v", tc.name, err)
+		}
+		if tc.name == "other win32 error" && !errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
+			t.Errorf("%s: lost wrapped error: %v", tc.name, err)
+		}
+	}
+}
