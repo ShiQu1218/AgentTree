@@ -27,14 +27,16 @@ const (
 	defaultPort   = 7720
 	minPort       = 1024
 	maxPort       = 65535
-	lanCacheTTL   = 10 * time.Second
 	fallbackModel = "llm"     // exposed name for a backend that never published a model
 	defaultAlias  = "default" // model name meaning the node's default; never a wire's exposed ID
 )
 
 // Endpoint is one URL a client may use to reach a node.
 type Endpoint struct {
-	Mode  string `json:"mode"`
+	Mode string `json:"mode"`
+	// Kind is a stable ID the UI translates: local, tailnetIp, tailnetDns, tailscaleServe,
+	// lan or public. Label is its English fallback for kinds the UI does not know.
+	Kind  string `json:"kind"`
 	Label string `json:"label"`
 	URL   string `json:"url"`
 	HTTPS bool   `json:"https"`
@@ -131,10 +133,6 @@ type Manager struct {
 	mu        sync.Mutex
 	instances map[string]*instance
 	closed    bool
-
-	lanMu  sync.Mutex
-	lanAt  time.Time
-	lanIPs []string
 }
 
 // New loads the API keys in dir. reservedPorts are the daemon's own ports, which a node may not take.
@@ -448,11 +446,9 @@ func (m *Manager) Remove(nodeID string) {
 	}
 }
 
-// NotifyNetworkChange re-reads LAN and Tailscale addresses and rebinds nodes whose addresses moved.
+// NotifyNetworkChange refreshes every node, so the next Resolve rebinds listeners whose
+// address moved or whose Serve loop died (run.failed).
 func (m *Manager) NotifyNetworkChange() {
-	m.lanMu.Lock()
-	m.lanAt = time.Time{}
-	m.lanMu.Unlock()
 	m.mu.Lock()
 	ids := make([]string, 0, len(m.instances))
 	for id := range m.instances {
@@ -475,25 +471,6 @@ func (m *Manager) Shutdown() {
 	m.mu.Unlock()
 	m.stopBase()
 	m.wg.Wait()
-}
-
-// cachedLANIPs is lanIPv4s, refreshed at most every lanCacheTTL for Host checks.
-func (m *Manager) cachedLANIPs() []string {
-	m.lanMu.Lock()
-	defer m.lanMu.Unlock()
-	if time.Since(m.lanAt) >= lanCacheTTL {
-		m.lanIPs, m.lanAt = lanIPv4s(m.tailnetIP()), time.Now()
-	}
-	return m.lanIPs
-}
-
-// freshLANIPs bypasses the cache (U4) and refills it.
-func (m *Manager) freshLANIPs() []string {
-	ips := lanIPv4s(m.tailnetIP())
-	m.lanMu.Lock()
-	m.lanIPs, m.lanAt = ips, time.Now()
-	m.lanMu.Unlock()
-	return ips
 }
 
 // Call answers "info" and "regenerate". Only this computer's own canvas sees or rotates the key (S1).
@@ -529,7 +506,7 @@ func (m *Manager) info(ctx context.Context, node graph.Node) (NodeInfo, error) {
 	tailIP, tailDNS := m.tailnetIP(), strings.TrimSuffix(m.tailnetDNS(), ".")
 	var lan []string
 	if cfg.access == accessLAN {
-		lan = m.freshLANIPs()
+		lan = lanIPv4s(tailIP)
 	}
 	ni := NodeInfo{Enabled: cfg.enabled, Access: cfg.access, Port: cfg.port, ListenAddrs: []string{}, Models: []ModelInfo{}}
 	if loopback := auth.IsLoopbackContext(ctx); loopback {
@@ -664,9 +641,6 @@ func (m *Manager) hostPolicy(nodeID string) hostPolicy {
 	p := hostPolicy{access: cfg.access, port: port, publicHost: publicHostname(cfg.publicURL)}
 	if cfg.access == accessTailnet || cfg.access == accessLAN {
 		p.tailnetIP, p.tailnetDNS = m.tailnetIP(), m.tailnetDNS()
-	}
-	if cfg.access == accessLAN {
-		p.lanIPs = m.cachedLANIPs
 	}
 	return p
 }

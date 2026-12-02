@@ -101,6 +101,8 @@ type nicAddr struct {
 var cgnat = netip.MustParsePrefix("100.64.0.0/10")
 
 // filterAndSortLANIPs keeps the private LAN IPv4s, ordered with the default-route address first.
+// The default-route address is kept whatever its adapter is called: a Hyper-V external switch
+// puts the physical NIC's address on a "vEthernet (...)" adapter.
 func filterAndSortLANIPs(nics []nicAddr, defaultIP, excludeIP string) []string {
 	var addrs []netip.Addr
 	for _, n := range nics {
@@ -108,7 +110,7 @@ func filterAndSortLANIPs(nics []nicAddr, defaultIP, excludeIP string) []string {
 		if err != nil || !a.Is4() || a.IsLoopback() || a.IsLinkLocalUnicast() || a.IsUnspecified() || cgnat.Contains(a) {
 			continue
 		}
-		if isVirtualInterface(n.name) || n.ip == excludeIP || slices.Contains(addrs, a) {
+		if (isVirtualInterface(n.name) && n.ip != defaultIP) || n.ip == excludeIP || slices.Contains(addrs, a) {
 			continue
 		}
 		addrs = append(addrs, a)
@@ -160,28 +162,28 @@ func apiURL(scheme, host string, port int) string {
 // buildEndpoints lists the URLs a client may use for this node, and picks the one to show first.
 func buildEndpoints(c config, port int, tailnetIP, tailnetDNS string, lanIPs []string) ([]Endpoint, string) {
 	local := apiURL("http", "127.0.0.1", port)
-	eps := []Endpoint{{Mode: accessLocal, Label: "This computer", URL: local}}
+	eps := []Endpoint{{Mode: accessLocal, Kind: "local", Label: "This computer", URL: local}}
 	primary := local
 	tailnetEndpoints := func() {
 		if tailnetIP != "" {
-			eps = append(eps, Endpoint{Mode: accessTailnet, Label: "Tailnet address", URL: apiURL("http", tailnetIP, port)})
+			eps = append(eps, Endpoint{Mode: accessTailnet, Kind: "tailnetIp", Label: "Tailnet address", URL: apiURL("http", tailnetIP, port)})
 		}
 		if tailnetDNS != "" {
-			eps = append(eps, Endpoint{Mode: accessTailnet, Label: "Tailnet name", URL: apiURL("http", tailnetDNS, port)})
+			eps = append(eps, Endpoint{Mode: accessTailnet, Kind: "tailnetDns", Label: "Tailnet name", URL: apiURL("http", tailnetDNS, port)})
 		}
 	}
 	switch c.access {
 	case accessTailnet:
 		tailnetEndpoints()
 		if tailnetDNS != "" {
-			eps = append(eps, Endpoint{Mode: accessTailnet, Label: "Tailscale Serve HTTPS", URL: apiURL("https", tailnetDNS, tailscaleServePort), HTTPS: true})
+			eps = append(eps, Endpoint{Mode: accessTailnet, Kind: "tailscaleServe", Label: "Tailscale Serve HTTPS", URL: apiURL("https", tailnetDNS, tailscaleServePort), HTTPS: true})
 			primary = apiURL("http", tailnetDNS, port)
 		} else if tailnetIP != "" {
 			primary = apiURL("http", tailnetIP, port)
 		}
 	case accessLAN:
 		for _, ip := range lanIPs {
-			eps = append(eps, Endpoint{Mode: accessLAN, Label: "Local network", URL: apiURL("http", ip, port)})
+			eps = append(eps, Endpoint{Mode: accessLAN, Kind: "lan", Label: "Local network", URL: apiURL("http", ip, port)})
 		}
 		tailnetEndpoints()
 		if len(lanIPs) > 0 {
@@ -189,7 +191,7 @@ func buildEndpoints(c config, port int, tailnetIP, tailnetDNS string, lanIPs []s
 		}
 	}
 	if c.publicURL != "" {
-		eps = append(eps, Endpoint{Mode: "public", Label: "Public URL", URL: c.publicURL, HTTPS: strings.HasPrefix(c.publicURL, "https://")})
+		eps = append(eps, Endpoint{Mode: "public", Kind: "public", Label: "Public URL", URL: c.publicURL, HTTPS: strings.HasPrefix(c.publicURL, "https://")})
 		primary = c.publicURL
 	}
 	return eps, primary
@@ -202,7 +204,6 @@ type hostPolicy struct {
 	tailnetIP  string
 	tailnetDNS string
 	publicHost string
-	lanIPs     func() []string // lan mode only; cached by the caller
 }
 
 // hostAllowed guards the listener against DNS rebinding: a page on another site can point its
@@ -227,11 +228,18 @@ func hostAllowed(r *http.Request, p hostPolicy) (bool, string) {
 			return true, ""
 		}
 	}
-	if p.access == accessLAN && onPort && p.lanIPs != nil && slices.Contains(p.lanIPs(), host) {
+	// A DNS rebinding attack needs a host name, so in lan mode any IP literal on our port is safe.
+	if p.access == accessLAN && onPort && isIPLiteral(host) {
 		return true, ""
 	}
 	if p.access == accessCloudflare && (strings.HasSuffix(host, ".trycloudflare.com") || r.Header.Get("Cf-Ray") != "") {
 		return false, "Set Public URL on the LLM API node to https://" + host + " to accept requests through this Cloudflare tunnel."
 	}
 	return false, "This address is not accepted. Use one of the URLs shown on the LLM API node."
+}
+
+// isIPLiteral reports whether host (as net.SplitHostPort returns it) is an IP address.
+func isIPLiteral(host string) bool {
+	_, err := netip.ParseAddr(host)
+	return err == nil
 }

@@ -134,10 +134,43 @@ func TestVirtualNICFilterAndDefaultRouteOrder(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Fatalf("filterAndSortLANIPs = %v, want %v", got, want)
 	}
+	// A Hyper-V external switch carries the physical NIC's address on a vEthernet adapter.
+	nics = append(nics, nicAddr{"vEthernet (External Switch)", "192.168.0.42"})
+	got = filterAndSortLANIPs(nics, "192.168.0.42", "10.0.0.7")
+	want = []string{"192.168.0.42", "10.0.0.5", "10.0.0.9", "192.168.1.20"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("filterAndSortLANIPs with vEthernet default = %v, want %v", got, want)
+	}
+	for _, defaultIP := range []string{"169.254.1.2", "100.100.1.1", "127.0.0.1"} {
+		if got := filterAndSortLANIPs([]nicAddr{{"vEthernet", defaultIP}}, defaultIP, ""); len(got) != 0 {
+			t.Errorf("default %s kept: %v", defaultIP, got)
+		}
+	}
 	for name, virtual := range map[string]bool{"vEthernet (Default Switch)": true, "docker0": true, "br-abc": true, "virbr0": true, "vboxnet0": true, "vmnet8": true, "utun3": true, "Tailscale": true, "zt5u4": true, "eth0": false, "Wi-Fi": false, "Ethernet 2": false, "en0": false} {
 		if isVirtualInterface(name) != virtual {
 			t.Errorf("isVirtualInterface(%q) = %v", name, !virtual)
 		}
+	}
+}
+
+func TestBuildEndpointsKinds(t *testing.T) {
+	kinds := func(eps []Endpoint) []string {
+		out := make([]string, len(eps))
+		for i, e := range eps {
+			if e.Label == "" {
+				t.Errorf("endpoint %s has no fallback label", e.URL)
+			}
+			out[i] = e.Kind
+		}
+		return out
+	}
+	eps, _ := buildEndpoints(config{access: accessTailnet, publicURL: "https://llm.example.com/v1"}, 7720, "100.1.2.3", "box.ts.net", nil)
+	if got, want := kinds(eps), []string{"local", "tailnetIp", "tailnetDns", "tailscaleServe", "public"}; !slices.Equal(got, want) {
+		t.Fatalf("tailnet kinds = %v, want %v", got, want)
+	}
+	eps, primary := buildEndpoints(config{access: accessLAN}, 7720, "", "", []string{"192.168.1.20", "10.0.0.5"})
+	if got, want := kinds(eps), []string{"local", "lan", "lan"}; !slices.Equal(got, want) || primary != "http://192.168.1.20:7720/v1" {
+		t.Fatalf("lan kinds = %v (want %v), primary %q", got, want, primary)
 	}
 }
 
@@ -337,7 +370,7 @@ func TestCallInfoAndRegenerateLoopbackRestriction(t *testing.T) {
 }
 
 func TestHostAllowed(t *testing.T) {
-	p := hostPolicy{access: "tailnet", port: 7720, tailnetIP: "100.101.102.103", tailnetDNS: "box.tail1.ts.net", publicHost: "llm.example.com", lanIPs: func() []string { return []string{"192.168.1.20"} }}
+	p := hostPolicy{access: "tailnet", port: 7720, tailnetIP: "100.101.102.103", tailnetDNS: "box.tail1.ts.net", publicHost: "llm.example.com"}
 	check := func(p hostPolicy, host string, want bool) {
 		t.Helper()
 		r := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
@@ -358,8 +391,19 @@ func TestHostAllowed(t *testing.T) {
 	check(p, "127.0.0.1:7721", false)
 
 	p.access = "lan"
+	// Any IP literal on the listener's port is safe: DNS rebinding needs a host name.
 	check(p, "192.168.1.20:7720", true)
-	check(p, "192.168.1.21:7720", false)
+	check(p, "10.1.2.3:7720", true)
+	check(p, "[fe80::1]:7720", true)
+	check(p, "[2001:db8::5]:7720", true)
+	check(p, "100.101.102.103:7720", true)
+	check(p, "box.tail1.ts.net", true)
+	check(p, "192.168.1.20:7721", false)
+	check(p, "192.168.1.20", false)
+	check(p, "[2001:db8::5]:7721", false)
+	check(p, "evil.example:7720", false)
+	check(p, "my-pc.local:7720", false)
+	check(p, "llm.example.com", true)
 
 	p.access, p.publicHost = "cloudflare", ""
 	check(p, "100.101.102.103:7720", false)

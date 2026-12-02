@@ -2,6 +2,9 @@
 
 export interface LlmEndpoint {
   mode: string;
+  /** Stable ID the face translates: local, tailnetIp, tailnetDns, tailscaleServe, lan or public. */
+  kind: string;
+  /** English fallback for a kind the face does not know. */
   label: string;
   url: string;
   https: boolean;

@@ -17,6 +17,15 @@ const accessLabels: Record<string, string> = {
   local: text.llmAccessLocal,
 };
 
+const endpointLabels: Record<string, string> = {
+  local: text.llmEndpointLocal,
+  tailnetIp: text.llmEndpointTailnetIp,
+  tailnetDns: text.llmEndpointTailnetDns,
+  tailscaleServe: text.llmEndpointTailscaleServe,
+  lan: text.llmEndpointLan,
+  public: text.llmEndpointPublic,
+};
+
 /** Keeps typing in the face from deleting or moving the node. */
 function keep(e: KeyboardEvent) {
   e.stopPropagation();
@@ -199,7 +208,7 @@ export function LlmApiFace({ data }: { data: NodeData }) {
       <div className="llm-endpoint">
         {info && info.endpoints.length > 1 && (
           <select className="nodrag" aria-label={text.llmEndpoint} value={url} onChange={(e) => setPickedUrl(e.target.value)} onKeyDown={keep}>
-            {info.endpoints.map((e) => <option key={e.url} value={e.url}>{e.label}</option>)}
+            {info.endpoints.map((e) => <option key={e.url} value={e.url}>{endpointLabels[e.kind] ?? e.label}</option>)}
           </select>
         )}
         {url ? (

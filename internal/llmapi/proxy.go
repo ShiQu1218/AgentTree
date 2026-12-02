@@ -318,8 +318,10 @@ func (m *Manager) forward(w http.ResponseWriter, r *http.Request, nodeID string,
 	mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	var body []byte
 	model := ""
+	isMultipart := strings.HasPrefix(mediaType, "multipart/")
 	switch {
-	case mediaType == "application/json":
+	case !isMultipart:
+		// Any non-multipart body is read as JSON, so `curl -d` works without -H.
 		obj, status, msg := readJSON(w, r)
 		if status != 0 {
 			writeError(w, status, codeFor(status), msg)
@@ -403,6 +405,7 @@ func (m *Manager) proxy(w http.ResponseWriter, r *http.Request, be backend, keyC
 		out.TransferEncoding = nil
 		out.Header.Del("Content-Length")
 		out.Header.Del("Transfer-Encoding")
+		out.Header.Set("Content-Type", "application/json")
 	}
 	w.Header().Set("X-Accel-Buffering", "no")
 	basePath := strings.TrimSuffix(be.target.Path, "/")

@@ -439,6 +439,20 @@ func TestProxyModelsDefaultHotSwapContentLengthAndMultipart(t *testing.T) {
 		t.Fatalf("audio upstream got %s %q", s.path, s.contentType)
 	}
 
+	// A JSON route reads any non-multipart body as JSON (curl -d sends form-urlencoded).
+	res, body = send(t, http.MethodPost, base+"/v1/chat/completions", key, chat("default"), withHeader("Content-Type", "application/x-www-form-urlencoded"))
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("form-urlencoded JSON = %d %s", res.StatusCode, body)
+	}
+	if s := next(t, gotA); s.contentType != "application/json" || !strings.Contains(string(s.body), `"messages"`) {
+		t.Fatalf("upstream got %q %s", s.contentType, s.body)
+	}
+	res, body = send(t, http.MethodPost, base+"/v1/chat/completions", key, strings.NewReader("not json"), withHeader("Content-Type", "text/plain"))
+	openAIError(t, res, body, http.StatusBadRequest)
+	res, body = send(t, http.MethodPost, base+"/v1/chat/completions", key, strings.NewReader("--x--"), withHeader("Content-Type", "multipart/form-data; boundary=x"))
+	openAIError(t, res, body, http.StatusUnsupportedMediaType)
+	none(t, gotA)
+
 	// Oversized JSON is refused whole.
 	big := `{"model":"default","x":"` + strings.Repeat("a", maxJSONBody) + `"}`
 	res, body = send(t, http.MethodPost, base+"/v1/chat/completions", key, strings.NewReader(big))
