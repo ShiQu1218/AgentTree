@@ -138,17 +138,21 @@ function KeyRow({ data, info, onKey }: { data: NodeData; info: LlmInfo; onKey: (
   return (
     <div className="llm-key">
       <span>{text.llmApiKey}</span>
-      <input className="mono nodrag" readOnly aria-label={text.llmApiKey} type={shown ? "text" : "password"} value={info.apiKey ?? ""} onKeyDown={keep} />
-      <button type="button" className="nodrag" aria-pressed={shown} onKeyDown={keep} onClick={() => setShown(!shown)}>{shown ? text.llmHideKey : text.llmShowKey}</button>
-      {confirming ? (
-        <>
-          <button type="button" className="nodrag danger" onKeyDown={keep} onClick={() => void regenerate()}>{text.llmRegenerateConfirm}</button>
-          <button type="button" className="nodrag" onKeyDown={keep} onClick={() => setConfirming(false)}>{text.cancel}</button>
-          <p className="notice">{text.llmRegenerateWarning}</p>
-        </>
-      ) : (
-        <button type="button" className="nodrag" disabled={data.offline} onKeyDown={keep} onClick={() => setConfirming(true)}>{text.llmRegenerate}</button>
-      )}
+      <div className="llm-key-value">
+        <input className="mono nodrag" readOnly aria-label={text.llmApiKey} type={shown ? "text" : "password"} value={info.apiKey ?? ""} onKeyDown={keep} />
+        <button type="button" className="nodrag" aria-pressed={shown} onKeyDown={keep} onClick={() => setShown(!shown)}>{shown ? text.llmHideKey : text.llmShowKey}</button>
+      </div>
+      <div className="llm-key-actions">
+        {confirming ? (
+          <>
+            <button type="button" className="nodrag danger" onKeyDown={keep} onClick={() => void regenerate()}>{text.llmRegenerateConfirm}</button>
+            <button type="button" className="nodrag" onKeyDown={keep} onClick={() => setConfirming(false)}>{text.cancel}</button>
+            <p className="notice">{text.llmRegenerateWarning}</p>
+          </>
+        ) : (
+          <button type="button" className="nodrag" disabled={data.offline} onKeyDown={keep} onClick={() => setConfirming(true)}>{text.llmRegenerate}</button>
+        )}
+      </div>
       {error && <p className="notice" role="alert">{text.llmRegenerateFailed}</p>}
     </div>
   );
@@ -246,23 +250,29 @@ export function LlmApiFace({ data }: { data: NodeData }) {
       <details className="llm-settings nodrag" onKeyDown={keep}>
         <summary>{text.llmSettings}</summary>
         {!own && <p className="sub">{text.llmLocalOnly}</p>}
-        <label>{text.llmAccess}
-          <select className="nodrag" aria-label={text.llmAccess} value={String(value("access"))} disabled={!own} onChange={(e) => set("access", e.target.value)}>
-            {Object.entries(accessLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-          </select>
-        </label>
-        <label>{text.llmPort}<CommitInput numeric label={text.llmPort} value={Number(value("port"))} disabled={!own} onCommit={(next) => set("port", next)} /></label>
-        <label>{text.llmPublicUrl}<CommitInput label={text.llmPublicUrl} value={String(value("publicUrl") ?? "")} disabled={!own} onCommit={(next) => set("publicUrl", next)} /></label>
-        <label><input type="checkbox" aria-label={text.llmAllowCors} checked={value("allowCors") === true} disabled={!own} onChange={(e) => set("allowCors", e.target.checked)} />{text.llmAllowCors}</label>
-        {apiKey && info && <KeyRow data={data} info={info} onKey={(key) => setInfo((prev) => prev && { ...prev, apiKey: key })} />}
-        {info && <Hints info={info} />}
-        {curlShown && (
-          <div className="llm-hint">
-            <p className="sub">{text.llmCurl}</p>
-            <div className="llm-command">
-              <code className="mono llm-curl">{curlShown}</code>
-              <CopyButton value={curlCopied} label={text.llmCopyCommand} />
-            </div>
+        <div className="llm-form">
+          <label>{text.llmAccess}
+            <select className="nodrag" aria-label={text.llmAccess} value={String(value("access"))} disabled={!own} onChange={(e) => set("access", e.target.value)}>
+              {Object.entries(accessLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+            </select>
+          </label>
+          <label>{text.llmPort}<CommitInput numeric label={text.llmPort} value={Number(value("port"))} disabled={!own} onCommit={(next) => set("port", next)} /></label>
+          <label>{text.llmPublicUrl}<CommitInput label={text.llmPublicUrl} value={String(value("publicUrl") ?? "")} disabled={!own} onCommit={(next) => set("publicUrl", next)} /></label>
+          <label className="llm-check"><input type="checkbox" aria-label={text.llmAllowCors} checked={value("allowCors") === true} disabled={!own} onChange={(e) => set("allowCors", e.target.checked)} />{text.llmAllowCors}</label>
+          {apiKey && info && <KeyRow data={data} info={info} onKey={(key) => setInfo((prev) => prev && { ...prev, apiKey: key })} />}
+        </div>
+        {(info || curlShown) && (
+          <div className="llm-setup">
+            {info && <Hints info={info} />}
+            {curlShown && (
+              <div className="llm-hint">
+                <p className="sub">{text.llmCurl}</p>
+                <div className="llm-command">
+                  <code className="mono llm-curl">{curlShown}</code>
+                  <CopyButton value={curlCopied} label={text.llmCopyCommand} />
+                </div>
+              </div>
+            )}
           </div>
         )}
       </details>

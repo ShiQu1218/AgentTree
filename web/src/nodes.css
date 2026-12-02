@@ -340,7 +340,7 @@
   width: 460px;
   max-width: calc(100vw - 32px);
   max-height: 80vh;
-  padding: 20px;
+  padding: 0;
   color: var(--text);
   background: var(--surface);
   border: 1px solid var(--border);
@@ -348,11 +348,16 @@
   box-shadow: var(--shadow-dialog);
 }
 .folder-dialog::backdrop { background: var(--backdrop); }
-.folder-dialog p { margin-top: 0; overflow-wrap: anywhere; color: var(--muted); }
-.folder-list { display: grid; gap: 2px; max-height: 40vh; overflow: auto; margin: 10px 0; padding: 4px; background: var(--raised); border-radius: var(--radius-control); }
+/* A picker: the shared dialog header (its line is the current folder) and footer, centred. */
+.folder-dialog[open] { display: flex; flex-direction: column; }
+.folder-dialog .dialog-head p { font-family: var(--mono); font-size: 12px; }
+.folder-dialog > p, .folder-dialog > button { margin: 12px 24px 0; }
+.folder-dialog > button { align-self: flex-start; }
+.folder-dialog > p { color: var(--muted); }
+.folder-dialog > p[role="alert"] { color: var(--danger); }
+.folder-list { display: grid; gap: 2px; min-height: 0; max-height: 40vh; overflow: auto; margin: 8px 24px 20px; padding: 4px; background: var(--raised); border-radius: var(--radius-control); }
 .folder-list button { justify-content: flex-start; font-weight: 400; text-align: left; background: transparent; border-color: transparent; }
 .folder-list button:hover:not(:disabled) { background: var(--active); border-color: transparent; }
-.folder-dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 
 /* Screen node */
 
@@ -568,9 +573,7 @@
 .llm-api .node-actions > button { min-height: 30px; }
 .llm-url { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .llm-endpoint .notice { margin: 0; padding: 6px 8px; color: var(--pill-warn-ink); background: var(--pill-warn-bg); border-radius: var(--radius-control); }
-.llm-head label, .llm-settings label { display: flex; align-items: center; gap: 6px; }
-.llm-settings label { margin-top: 8px; }
-.llm-settings label select, .llm-settings label input:not([type="checkbox"]) { flex: 1; min-width: 0; }
+.llm-head label { display: flex; align-items: center; gap: 6px; }
 .llm-running { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; color: var(--muted); }
 .llm-badge { display: inline-flex; align-items: center; padding: 0 7px; min-height: 18px; font-size: 11px; font-weight: 500; color: var(--muted); background: var(--active); border-radius: 999px; white-space: nowrap; }
 .llm-endpoint, .llm-models, .llm-settings { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
@@ -583,11 +586,20 @@
 .llm-api .llm-model:hover:not(:disabled) { background: var(--raised); border-color: transparent; }
 .llm-api .llm-model[aria-pressed="true"] { color: var(--text); background: var(--active); border-color: transparent; }
 .llm-api .llm-model:disabled { color: var(--text); background: transparent; border-color: transparent; cursor: default; }
-.llm-key { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
-.llm-key input { flex: 1; min-width: 80px; }
-.llm-key .notice { flex-basis: 100%; margin: 0; }
-.llm-hint { margin-top: 6px; }
-.llm-hint p { margin: 0 0 4px; }
+/* Settings: one label column for every row, like the node's own fields; controls fill the second. */
+.llm-form { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 10px; margin-top: 10px; font-size: var(--fs-node); }
+.llm-form > label, .llm-key { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; color: var(--muted); }
+.llm-form select, .llm-form input:not([type="checkbox"]) { width: 100%; min-width: 0; color: var(--text); }
+.llm-form > .llm-check { display: flex; grid-column: 2; gap: 8px; color: var(--text); }
+.llm-key-value { display: flex; gap: 6px; min-width: 0; }
+.llm-key-value input { flex: 1; }
+.llm-key-actions { display: flex; flex-wrap: wrap; align-items: center; grid-column: 2; gap: 6px; }
+.llm-key-actions .notice, .llm-key > .notice { flex-basis: 100%; grid-column: 2; margin: 0; }
+/* Setup help sits apart from the settings: each hint is a line of text, then its command at full width. */
+.llm-setup { display: grid; gap: 12px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--rule); }
+.llm-hint p { margin: 0 0 6px; }
+.llm-setup .llm-command:has(.llm-curl) { flex-direction: column; align-items: stretch; }
+.llm-setup .llm-command:has(.llm-curl) > button { align-self: flex-end; }
 .llm-qr { display: grid; gap: 8px; justify-items: start; }
 .llm-qr p { margin: 0; }
 .qr-code { width: 168px; height: 168px; padding: 8px; background: #fff; border-radius: var(--radius-control); }

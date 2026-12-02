@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { callNode, type Folder } from "../api";
+import { DialogHeader } from "../DialogHeader";
 import { text } from "../i18n";
 import type { WidgetProps } from "./Fields";
 import { Box } from "./Box";
@@ -39,7 +40,7 @@ export function FolderBrowser({ initialPath, disabled, browse, onSelect, close }
     return () => { active = false; };
   }, [path, browse]);
   return createPortal(
-    <dialog ref={dialog} className="folder-dialog nodrag nowheel" aria-label={text.browse} onCancel={(e) => { e.preventDefault(); dismiss(); }} onKeyDown={(e) => {
+    <dialog ref={dialog} className="folder-dialog nodrag nowheel" aria-labelledby="folder-dialog-title" onCancel={(e) => { e.preventDefault(); dismiss(); }} onKeyDown={(e) => {
       e.stopPropagation();
       if (e.key !== "Tab") return;
       const buttons = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"));
@@ -48,7 +49,7 @@ export function FolderBrowser({ initialPath, disabled, browse, onSelect, close }
       if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); }
       if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
     }}>
-      <p className="mono">{folder?.path ?? path}</p>
+      <DialogHeader id="folder-dialog-title" title={text.browse} description={folder?.path ?? path} onClose={dismiss} />
       {loading ? <p role="status">{text.loading}</p> : error ? <>
         <p role="alert">{text.browseFailed}</p>
         {/* The saved folder may be gone; without this only Cancel would work. */}
@@ -57,9 +58,9 @@ export function FolderBrowser({ initialPath, disabled, browse, onSelect, close }
         <button type="button" disabled={!folder.parent || folder.parent === folder.path} onClick={() => setPath(folder.parent!)}>{text.parentFolder}</button>
         <div className="folder-list nowheel">{folder.entries.filter((entry) => entry.dir).map((entry) => <button type="button" key={entry.name} onClick={() => setPath(folder.path === "/" && /^[a-z]:$/i.test(entry.name) ? `${entry.name}\\` : `${folder.path.replace(/[\\/]$/, "")}${/^(?:[a-z]:\\|\\\\)/i.test(folder.path) ? "\\" : "/"}${entry.name}`)}>{entry.name}</button>)}</div>
       </>}
-      <footer>
-        <button type="button" disabled={loading || error || !folder || disabled} onClick={() => { if (folder) onSelect(folder.path); dismiss(); }}>{text.useFolder}</button>
+      <footer className="sheet-foot">
         <button type="button" onClick={dismiss}>{text.cancel}</button>
+        <button type="button" className="primary" disabled={loading || error || !folder || disabled} onClick={() => { if (folder) onSelect(folder.path); dismiss(); }}>{text.useFolder}</button>
       </footer>
     </dialog>, document.body,
   );

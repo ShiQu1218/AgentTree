@@ -216,24 +216,21 @@ pre {
 
 /* The one primary action in a group: near-black ink, white label. */
 .quick-action,
-.plugins-panel form button:not([type="button"]),
-.connection-actions button:not([type="button"]) {
+button.primary {
   color: var(--on-primary);
   background: var(--primary);
   border-color: var(--primary);
 }
 
 .quick-action:hover:not(:disabled),
-.plugins-panel form button:not([type="button"]):hover:not(:disabled),
-.connection-actions button:not([type="button"]):hover:not(:disabled) {
+button.primary:hover:not(:disabled) {
   color: var(--on-primary);
   background: color-mix(in srgb, var(--primary) 86%, var(--bg));
   border-color: color-mix(in srgb, var(--primary) 86%, var(--bg));
 }
 
 .quick-action:disabled,
-.plugins-panel form button:not([type="button"]):disabled,
-.connection-actions button:not([type="button"]):disabled {
+button.primary:disabled {
   color: var(--faint);
   background: var(--raised);
   border-color: var(--border);
@@ -513,85 +510,205 @@ pre {
   border-color: transparent;
 }
 
-/* Dialogs: plugins and connection settings share one panel. */
+/*
+ * Settings surfaces. Plugins and Connection open as a sheet docked to the right edge, so the
+ * canvas they configure stays in view and a long form scrolls between a fixed header and footer.
+ * Every dialog and the first-run card share one header (title, one line, close) and one footer
+ * (actions right-aligned, the primary last).
+ */
 
-.plugins-panel {
-  width: min(560px, calc(100vw - 24px));
-  max-height: calc(100vh - 32px);
-  overflow: auto;
-  padding: 24px;
+.sheet {
+  width: min(480px, 100vw);
+  max-width: 100vw;
+  height: 100dvh;
+  max-height: 100dvh;
+  margin: 0 0 0 auto;
+  padding: 0;
   color: var(--text);
   background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 12px;
+  border: 0;
+  border-left: 1px solid var(--border);
   box-shadow: var(--shadow-dialog);
 }
-.plugins-panel::backdrop { background: var(--backdrop); }
-.plugins-panel[open] { animation: rise 160ms var(--ease); }
-@keyframes rise {
-  from { opacity: 0; transform: translateY(6px); }
+.sheet[open] {
+  display: flex;
+  flex-direction: column;
+  animation: slide-in 180ms var(--ease);
+}
+.sheet::backdrop { background: var(--backdrop); }
+@keyframes slide-in {
+  from { opacity: 0; transform: translateX(16px); }
   to { opacity: 1; transform: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .plugins-panel[open] { animation: none; }
+  .sheet[open] { animation: none; }
 }
-.plugins-panel h2 { margin: 0 0 16px; font-size: var(--fs-title); font-weight: 600; letter-spacing: -0.01em; }
-.plugins-panel h3 { margin: 20px 0 4px; font-size: 15px; font-weight: 600; }
-.plugins-panel h4 { margin: 16px 0 8px; font-size: 13px; font-weight: 600; }
-.plugins-panel p { margin: 8px 0; }
-.plugins-panel .sub { margin-top: 0; font-size: 13px; }
-.plugins-panel label { display: grid; gap: 6px; margin: 14px 0; font-size: 13px; font-weight: 500; }
-.plugins-panel label.checkbox-row { display: flex; align-items: center; gap: 10px; font-weight: 400; }
-.plugins-panel label.checkbox-row input { width: auto; }
-.plugins-panel input:not([type="checkbox"]), .plugins-panel select { width: 100%; min-height: var(--control-h-lg); padding: 5px 10px; font-weight: 400; }
-.plugins-panel button, .plugins-button, .connection-button { min-height: 32px; margin: 4px 4px 4px 0; padding: 4px 12px; }
-.plugins-panel button:disabled { opacity: 0.65; }
-.plugins-panel dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 12px 0 16px; padding: 12px 14px; background: var(--raised); border-radius: var(--radius-card); font-size: 13px; }
-.plugins-panel dt { color: var(--muted); }
-.plugins-panel dd { margin: 0; }
-.plugins-panel dd, .plugins-panel li p { overflow-wrap: anywhere; white-space: pre-wrap; }
-.plugins-panel ul { margin: 12px 0; padding: 0; list-style: none; }
-.plugins-panel ul:empty { display: none; }
-.plugins-panel li { padding: 12px 0; border-top: 1px solid var(--rule); }
-.plugins-panel li:last-child { border-bottom: 1px solid var(--rule); }
-.plugins-panel li strong { font-weight: 600; }
-.plugins-panel li p { margin: 4px 0 8px; font-size: 12px; color: var(--muted); }
-.plugins-panel li p[role="alert"], .plugins-panel > p[role="alert"] { color: var(--danger); }
-.plugins-panel li button { min-height: 28px; font-size: 13px; }
-.plugins-panel form { margin-top: 8px; }
-.plugins-panel > button:last-child { display: flex; margin: 16px 0 0 auto; }
-.connection-panel h2 { margin-bottom: 20px; }
-.connection-panel label[for="connection-machine-id"] { display: block; margin: 0 0 6px; font-size: 13px; font-weight: 500; }
-.connection-machine { margin: 0 0 8px; }
-.connection-machine .path-widget button { margin: 0; min-height: var(--control-h-lg); }
-.connection-panel form { padding-top: 4px; border-top: 1px solid var(--rule); }
-.connection-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
-.connection-actions button { margin: 0; }
-.peer-card { margin: 8px 0; padding: 4px 14px; border: 1px solid var(--border); border-radius: var(--radius-card); }
 
-/* First-run card: how to add another computer. */
+.dialog-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 20px 24px 16px;
+  border-bottom: 1px solid var(--rule);
+}
+.dialog-head > div { flex: 1; min-width: 0; }
+.dialog-head h2 { margin: 0; font-size: var(--fs-title); font-weight: 600; line-height: 1.3; letter-spacing: -0.01em; }
+.dialog-head p { margin: 4px 0 0; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.dialog-close {
+  flex: none;
+  width: 30px;
+  min-height: 30px;
+  margin: -3px -8px 0 0;
+  padding: 0;
+  color: var(--muted);
+  background: transparent;
+  border-color: transparent;
+}
+.dialog-close:hover:not(:disabled) { color: var(--text); background: var(--active); border-color: transparent; }
+.dialog-close:disabled { background: transparent; border-color: transparent; }
 
+.sheet-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 24px 24px;
+}
+
+.sheet-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 14px 24px;
+  border-top: 1px solid var(--rule);
+}
+.sheet-foot button { min-height: 32px; padding: 4px 14px; }
+.foot-messages { flex: 1 1 200px; min-width: 0; font-size: 13px; }
+.foot-messages:empty { display: none; }
+.foot-messages p { margin: 0; }
+.foot-messages .saved { color: var(--ok); }
+
+/* Sections: a 15px title, an optional line of help, then the content. A rule splits them. */
+.sheet-section { padding: 20px 0 4px; }
+.sheet-section + .sheet-section { margin-top: 12px; border-top: 1px solid var(--rule); }
+.sheet-section h3 { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.35; }
+.sheet-section h4 { margin: 0; font-size: 13px; font-weight: 600; }
+.section-title { display: flex; align-items: center; gap: 8px; }
+.section-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.section-help { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
+.sheet-section > .section-head + *,
+.sheet-section > h3 + .form-field { margin-top: 14px; }
+
+/* The optional section reads one step quieter: muted title, its fields only once it is turned on. */
+.sheet-section.secondary h3 { color: var(--muted); font-weight: 500; }
+.sheet-section.secondary .section-head { margin-top: 22px; }
+
+/* Fields: label above, 6px, the control; 14px between fields. */
+.sheet label:not(.check-row):not(.inline-field),
+.form-field > label,
+.form-field > span {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.form-field { display: grid; gap: 6px; }
+.form-field > label,
+.form-field > span { display: block; }
+.sheet form > label:not(.check-row),
+.field-stack > label { margin-top: 14px; }
+.field-stack { margin-top: 2px; }
+.field-note { margin: 0; font-size: 12px; color: var(--muted); }
+.sheet input:not([type="checkbox"]),
+.sheet select { width: 100%; min-height: var(--control-h-lg); padding: 5px 10px; font-weight: 400; }
+.check-row { display: flex; align-items: center; gap: 10px; min-height: 28px; margin-top: 12px; font-size: 13px; }
+.check-row + .check-row { margin-top: 4px; }
+.inline-field { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; color: var(--muted); }
+.sheet .inline-field select { width: auto; min-width: 180px; min-height: 30px; color: var(--text); }
+
+/* A value and its action share one border, inner corners square. */
+.joined { display: flex; min-width: 0; }
+.joined > input,
+.joined > code { flex: 1; min-width: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.joined > button { flex: none; margin-left: -1px; min-height: var(--control-h-lg); border-top-left-radius: 0; border-bottom-left-radius: 0; }
+
+.form-actions,
+.row-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.form-actions { margin-top: 16px; }
+.form-actions button { min-height: 32px; padding: 4px 14px; }
+.row-actions button { min-height: 28px; padding: 2px 10px; font-size: 13px; }
+
+/* A quiet destructive action: red text, no fill until hovered. */
+button.danger { color: var(--danger); background: transparent; border-color: transparent; }
+button.danger:hover:not(:disabled) { color: var(--danger); background: var(--pill-danger-bg); border-color: transparent; }
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 18px;
+  padding: 0 7px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--muted);
+  background: var(--active);
+  border-radius: 999px;
+  white-space: nowrap;
+  vertical-align: 2px;
+}
+
+/* Plugins: installed list rows. */
+.plugin-list { margin: 12px 0 0; padding: 0; list-style: none; }
+.plugin-row { display: flex; align-items: center; gap: 16px; padding: 12px 0; border-top: 1px solid var(--rule); }
+.plugin-row:last-child { border-bottom: 1px solid var(--rule); }
+.plugin-main { flex: 1; min-width: 0; }
+.plugin-main p { margin: 0; }
+.plugin-name { font-size: 14px; }
+.plugin-name strong { font-weight: 600; }
+.plugin-main .plugin-source { display: flex; gap: 6px; margin-top: 2px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.plugin-source > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.plugin-source > span:only-child { white-space: normal; }
+.plugin-source .mono { flex: none; color: var(--faint); }
+.plugin-main p[role="alert"] { margin-top: 4px; font-size: 12px; color: var(--danger); }
+.plugin-row .row-actions { flex: none; flex-wrap: nowrap; gap: 4px; }
+.empty-note { margin: 12px 0 0; padding: 14px 12px; font-size: 13px; color: var(--muted); background: var(--raised); border-radius: var(--radius-card); }
+
+.warning { margin: 10px 0 0; padding: 10px 12px; font-size: 13px; color: var(--pill-warn-ink); background: var(--pill-warn-bg); border-radius: var(--radius-control); }
+.summary { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; margin: 14px 0 0; padding: 12px 14px; font-size: 13px; background: var(--raised); border-radius: var(--radius-card); }
+.summary dt { color: var(--muted); }
+.summary dd { margin: 0; overflow-wrap: anywhere; }
+
+.sheet-status { margin: 16px 0 0; font-size: 13px; color: var(--muted); }
+.sheet-error { margin: 16px 0 0; font-size: 13px; color: var(--danger); }
+.foot-messages .sheet-error { margin: 0; }
+.result-list { margin: 12px 0 0; padding: 0; list-style: none; font-size: 13px; }
+.result-list:empty { display: none; }
+.result-list li { padding: 6px 0; overflow-wrap: anywhere; border-top: 1px solid var(--rule); }
+
+/* Connection: each Cloudflare peer is one bordered group with its Remove at the foot. */
+.peer-card { display: grid; gap: 14px; margin: 12px 0 0; padding: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-card); }
+.peer-card .row-actions { margin-top: -2px; }
+
+/* First-run card: how to add another computer. Same header as the dialogs. */
 .add-computer {
   position: fixed;
   top: 62px;
   left: 16px;
   z-index: 5;
-  display: grid;
-  gap: 10px;
-  width: min(440px, calc(100vw - 32px));
-  padding: 16px;
+  width: min(460px, calc(100vw - 32px));
   font-size: 13px;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
 }
-.add-computer h2 { margin: 0; font-size: 15px; font-weight: 600; }
-.add-computer > * { min-width: 0; }
-.add-computer p { margin: 0; color: var(--muted); }
-.add-computer > div > span { display: block; margin-bottom: 6px; font-size: var(--fs-small); font-weight: 500; }
-.add-computer code { flex: 1; min-width: 0; overflow-wrap: anywhere; padding: 6px 10px; font-size: 11.5px; line-height: 1.5; background: var(--raised); border: 1px solid var(--border); border-radius: var(--radius-control); }
-.add-computer .path-widget button { align-self: stretch; }
-.add-computer > button { justify-self: end; }
+.add-computer .dialog-head { padding: 14px 16px 12px; }
+.add-computer .dialog-head h2 { font-size: 15px; }
+.add-computer-body { display: grid; gap: 12px; padding: 14px 16px 16px; }
+.add-computer .form-field > span { font-size: var(--fs-small); color: var(--muted); }
+.add-computer code { padding: 6px 10px; overflow-wrap: anywhere; font-size: 11.5px; line-height: 1.5; background: var(--raised); border: 1px solid var(--border); border-radius: var(--radius-control); }
+.add-computer .joined > button { align-self: stretch; min-height: 0; }
+.add-computer-foot { margin: 0; padding: 10px 16px; font-size: var(--fs-small); color: var(--muted); border-top: 1px solid var(--rule); }
 
 /* Phone: the toolbar and brand stay clear of each other; the hint gives way to the canvas. */
 @media (max-width: 640px) {
@@ -599,3 +716,4 @@ pre {
   .top-actions { top: 16px; right: 16px; }
   .add-computer { top: 62px; }
 }
+.sheet input.mono:placeholder-shown { font-family: var(--font); }
