@@ -35,22 +35,36 @@ func VideoSize(w, h int, o VideoOptions) (int, int) {
 	return max(2, int(float64(w)*scale)/2*2), max(2, int(float64(h)*scale)/2*2)
 }
 
+// videoBitrate targets about 0.1 bit per pixel per frame: ~12 Mbps at 1080p60, ~50 Mbps at 4K60.
+func videoBitrate(w, h, fps int) int {
+	return min(50_000_000, max(2_000_000, w*h*fps/10))
+}
+
 // videoArgs builds the ffmpeg command line; output is the ddagrab (DXGI) output index to capture.
 func videoArgs(sw, sh, w, h, output int, o VideoOptions, lowLatency bool) []string {
 	filter := fmt.Sprintf("setpts=N/(%d*TB)", o.FPS)
-	// Native-size frames stay on the GPU. CPU scaling is the compatibility path for smaller streams.
+	// Native-size frames stay on the GPU. CPU scaling is the compatibility path for smaller streams:
+	// scale_d3d11 cannot feed NVENC because NVIDIA rejects its D3D11_BIND_VIDEO_ENCODER output textures.
 	if sw != w || sh != h {
 		filter = fmt.Sprintf("hwdownload,format=bgra,scale=%d:%d,format=nv12,", w, h) + filter
 	}
-	source := fmt.Sprintf("ddagrab=framerate=%d:draw_mouse=0:dup_frames=1", o.FPS)
-	if output > 0 {
-		source = fmt.Sprintf("ddagrab=output_idx=%d:framerate=%d:draw_mouse=0:dup_frames=1", output, o.FPS)
-	}
-	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-f", "lavfi", "-i", source, "-vf", filter, "-an", "-c:v", "h264_nvenc", "-preset", "p1", "-tune", "ull", "-profile:v", "main", "-level:v", "5.2", "-bf", "0", "-rc-lookahead", "0", "-b:v", "40M", "-maxrate", "60M", "-flush_packets", "1"}
+	// The direct stream encodes only changed frames; the MSE player needs a steady frame rate.
+	dup := 1
 	if lowLatency {
-		return append(args, "-zerolatency", "1", "-delay", "0", "-aud", "1", "-g", strconv.Itoa(max(1, o.FPS/4)), "-bufsize", strconv.Itoa(40_000_000/o.FPS), "-f", "h264", "pipe:1")
+		dup = 0
 	}
-	return append(args, "-g", strconv.Itoa(o.FPS), "-bufsize", "2M", "-movflags", "+empty_moov+default_base_moof+frag_every_frame", "-f", "mp4", "pipe:1")
+	source := fmt.Sprintf("ddagrab=framerate=%d:draw_mouse=0:dup_frames=%d", o.FPS, dup)
+	if output > 0 {
+		source = fmt.Sprintf("ddagrab=output_idx=%d:framerate=%d:draw_mouse=0:dup_frames=%d", output, o.FPS, dup)
+	}
+	rate := videoBitrate(w, h, o.FPS)
+	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-f", "lavfi", "-i", source, "-vf", filter, "-an", "-c:v", "h264_nvenc", "-preset", "p1", "-tune", "ull", "-profile:v", "main", "-level:v", "5.2", "-bf", "0", "-rc-lookahead", "0", "-b:v", strconv.Itoa(rate), "-flush_packets", "1"}
+	if lowLatency {
+		// FLV frames every packet with its length, so ReadAVC emits a frame without waiting for the next.
+		// A VBV of four frames bounds IDR spikes that would otherwise stall the TCP stream.
+		return append(args, "-maxrate", strconv.Itoa(rate), "-bufsize", strconv.Itoa(rate/o.FPS*4), "-zerolatency", "1", "-delay", "0", "-g", strconv.Itoa(o.FPS*2), "-fps_mode", "passthrough", "-flvflags", "no_duration_filesize", "-f", "flv", "pipe:1")
+	}
+	return append(args, "-maxrate", strconv.Itoa(rate*3/2), "-g", strconv.Itoa(o.FPS), "-bufsize", "2M", "-movflags", "+empty_moov+default_base_moof+frag_every_frame", "-f", "mp4", "pipe:1")
 }
 func ffmpegPath() (string, error) {
 	return ffmpeg.Path()

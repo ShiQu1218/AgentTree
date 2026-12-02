@@ -71,7 +71,7 @@ function ScreenSession({ data }: { data: NodeData }) {
 
   const [image, setImage] = useState<string>();
   const [hardware,setHardware]=useState(false);
-  const [videoDraft,setVideoDraft]=useState<VideoProfile>({width:3840,height:2160,fps:60});
+  const [videoDraft,setVideoDraft]=useState<VideoProfile>({width:1920,height:1080,fps:60});
   const [videoProfile,setVideoProfile]=useState(videoDraft);
   const [videoGeneration,setVideoGeneration]=useState(0);
   const videoRef=useRef<HTMLVideoElement>(null);
