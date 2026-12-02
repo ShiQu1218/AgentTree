@@ -33,7 +33,12 @@ type KeyStore struct {
 // LoadKeys reads the key file in dir. A missing file is an empty store; on Unix a file
 // that other users can read is refused.
 func LoadKeys(dir string) (*KeyStore, error) {
-	ks := &KeyStore{path: filepath.Join(dir, keyFile), keys: map[string]string{}}
+	return loadStore(dir, keyFile)
+}
+
+// loadStore reads a 0600 string map file; the key file and the loaded-model record share it.
+func loadStore(dir, file string) (*KeyStore, error) {
+	ks := &KeyStore{path: filepath.Join(dir, file), keys: map[string]string{}}
 	info, err := os.Stat(ks.path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return ks, nil
@@ -90,6 +95,26 @@ func (ks *KeyStore) Delete(nodeID string) error {
 	return nil
 }
 
+// get returns the stored value of id, "" when there is none.
+func (ks *KeyStore) get(id string) string {
+	ks.mu.Lock()
+	defer ks.mu.Unlock()
+	return ks.keys[id]
+}
+
+// set stores value under id.
+func (ks *KeyStore) set(id, value string) error {
+	ks.mu.Lock()
+	defer ks.mu.Unlock()
+	next := maps.Clone(ks.keys)
+	next[id] = value
+	if err := ks.write(next); err != nil {
+		return err
+	}
+	ks.keys = next
+	return nil
+}
+
 // Verify reports whether token is the node's current key, in constant time.
 func (ks *KeyStore) Verify(nodeID, token string) bool {
 	ks.mu.Lock()
@@ -119,7 +144,7 @@ func (ks *KeyStore) write(keys map[string]string) error {
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(ks.path), keyFile+".*.tmp")
+	tmp, err := os.CreateTemp(filepath.Dir(ks.path), filepath.Base(ks.path)+".*.tmp")
 	if err != nil {
 		return err
 	}

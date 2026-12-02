@@ -221,6 +221,7 @@ func (m *Manager) serve(w http.ResponseWriter, r *http.Request, nodeID string, l
 			methodNotAllowed(w, "GET, HEAD")
 			return
 		}
+		m.refreshCatalogs(r.Context(), nodeID)
 		m.models(w, nodeID, strings.TrimPrefix(p, "/v1/models"))
 		return
 	}
@@ -291,6 +292,9 @@ func (m *Manager) models(w http.ResponseWriter, nodeID, id string) {
 				list = append(list, modelObject{ID: wb.exposedID, Object: "model", OwnedBy: ref.Machine + "/" + ref.Node})
 			}
 		}
+		for _, e := range inst.catalogModels() {
+			list = append(list, modelObject{ID: e.id, Object: "model", OwnedBy: e.wb.ref.Machine + "/" + e.wb.ref.Node})
+		}
 	}
 	m.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
@@ -313,6 +317,10 @@ type backend struct {
 	ctx           context.Context
 	target        *url.URL
 	upstreamModel string
+	wb            *wiredBackend // read its catalog fields only under m.mu
+	root          *url.URL      // the wire's apiRoot; nil when it has none
+	engine        string        // "<machine>/<node>" of the wire's source
+	contextLength int
 }
 
 // pick resolves a client's model name; "default" or empty means the node's default.
@@ -324,6 +332,7 @@ func (m *Manager) pick(nodeID, model string) (backend, int, string) {
 		return backend{}, http.StatusServiceUnavailable, "This LLM API node is not running."
 	}
 	var wb *wiredBackend
+	upstream := ""
 	if model == "" || model == defaultAlias {
 		if wb = inst.defaultWire(); wb == nil {
 			return backend{}, http.StatusServiceUnavailable, "No default model is online. Wire an LLM, or check the Default model setting."
@@ -332,6 +341,13 @@ func (m *Manager) pick(nodeID, model string) (backend, int, string) {
 		for _, ref := range inst.order {
 			if inst.wires[ref].exposedID == model {
 				wb = inst.wires[ref]
+			}
+		}
+		if wb == nil {
+			for _, e := range inst.catalogModels() {
+				if e.id == model {
+					wb, upstream = e.wb, model
+				}
 			}
 		}
 		if wb == nil {
@@ -345,7 +361,15 @@ func (m *Manager) pick(nodeID, model string) (backend, int, string) {
 	if target == nil {
 		return backend{}, http.StatusBadGateway, "The backend address is not allowed."
 	}
-	return backend{ctx: wb.ctx, target: target, upstreamModel: wb.upstreamModel}, 0, ""
+	if upstream == "" {
+		upstream = wb.upstreamModel
+	}
+	var root *url.URL
+	if wb.apiRoot != "" {
+		root = validAPIBase(wb.apiRoot, wb.ref.Machine != m.self, m.tunnelPort)
+	}
+	return backend{ctx: wb.ctx, target: target, upstreamModel: upstream, wb: wb, root: root,
+		engine: wb.ref.Machine + "/" + wb.ref.Node, contextLength: wb.contextLength}, 0, ""
 }
 
 // forward sends a POST to its backend. JSON bodies are read whole to route and rewrite
@@ -368,6 +392,10 @@ func (m *Manager) forward(w http.ResponseWriter, r *http.Request, nodeID string,
 			return
 		}
 		be, status, msg := m.pick(nodeID, model)
+		if status == http.StatusNotFound { // maybe downloaded since the catalog was fetched
+			m.refreshCatalogs(r.Context(), nodeID)
+			be, status, msg = m.pick(nodeID, model)
+		}
 		if status != 0 {
 			writeError(w, status, codeFor(status), msg)
 			return
@@ -375,15 +403,17 @@ func (m *Manager) forward(w http.ResponseWriter, r *http.Request, nodeID string,
 		if be.upstreamModel != "" {
 			obj["model"], _ = json.Marshal(be.upstreamModel)
 		}
+		var stream bool
+		_ = json.Unmarshal(obj["stream"], &stream)
 		body, _ = json.Marshal(obj)
-		m.proxy(w, r, be, keyCtx, body)
+		m.proxy(w, r, nodeID, be, keyCtx, body, stream)
 	case multipartOK && mediaType == "multipart/form-data":
 		be, status, msg := m.pick(nodeID, defaultAlias)
 		if status != 0 {
 			writeError(w, status, codeFor(status), msg)
 			return
 		}
-		m.proxy(w, r, be, keyCtx, nil)
+		m.proxy(w, r, nodeID, be, keyCtx, nil, false)
 	default:
 		writeError(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "Send the request as application/json.")
 	}
@@ -428,11 +458,26 @@ func codeFor(status int) string {
 
 // proxy streams the request to be. It ends when the client leaves, the key is regenerated,
 // or the wire goes away (unwired, offline, new apiBase). body replaces a JSON body when non-nil.
-func (m *Manager) proxy(w http.ResponseWriter, r *http.Request, be backend, keyCtx context.Context, body []byte) {
+// The model is loaded first when it is not; stream keeps a streaming client's connection
+// alive meanwhile and whenever the backend is silent.
+func (m *Manager) proxy(w http.ResponseWriter, r *http.Request, nodeID string, be backend, keyCtx context.Context, body []byte, stream bool) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	defer context.AfterFunc(keyCtx, cancel)()
 	defer context.AfterFunc(be.ctx, cancel)()
+	w.Header().Set("X-Accel-Buffering", "no")
+	if stream {
+		kw := newKeepAliveWriter(w)
+		defer kw.finish()
+		w = kw
+	}
+	if err := m.ensureLoaded(ctx, nodeID, be); err != nil {
+		if ctx.Err() == nil {
+			slog.Warn("llm-api could not load a model", "model", be.upstreamModel, "err", err)
+			writeError(w, http.StatusServiceUnavailable, "model_unavailable", err.Error())
+		}
+		return
+	}
 
 	out := r.Clone(ctx)
 	if body != nil {
@@ -443,7 +488,6 @@ func (m *Manager) proxy(w http.ResponseWriter, r *http.Request, be backend, keyC
 		out.Header.Del("Transfer-Encoding")
 		out.Header.Set("Content-Type", "application/json")
 	}
-	w.Header().Set("X-Accel-Buffering", "no")
 	basePath := strings.TrimSuffix(be.target.Path, "/")
 	rp := &httputil.ReverseProxy{
 		Transport:     proxyTransport,

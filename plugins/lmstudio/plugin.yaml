@@ -1,5 +1,5 @@
 name: lmstudio
-version: 0.2.3
+version: 0.3.0
 nodes:
   - type: lmstudio.engine
     title: LM Studio
@@ -16,22 +16,19 @@ nodes:
         default: lms
         local: true
         help: 'Keep "lms" if it runs in a terminal. Otherwise enter its full path: usually C:\Users\<you>\.lmstudio\bin\lms.exe on Windows, /Users/<you>/.lmstudio/bin/lms on macOS or /home/<you>/.lmstudio/bin/lms on Linux. LM Studio creates it on first launch; running "lms bootstrap" once adds it to PATH. Then turn Enabled off and on.'
-      - {name: model, widget: select, label: Model, options: {call: models}}
-      - {name: context, widget: number, label: Context, default: 64000}
+      - {name: model, widget: select, label: Model, help: 'The model an llm-api node uses for "default". It lists every downloaded model and loads one when it is asked for.', options: {call: models}}
+      - {name: context, widget: number, label: Context, default: 64000, help: "Context length an llm-api node loads models with; LM Studio caps it at each model's maximum."}
     process:
       start: "{field.cli} server start --bind 127.0.0.1 --port 1234"
       stop: "{field.cli} server stop"
       health: http://127.0.0.1:1234/v1/models
-      # "lms load" takes the modelKey; the default id/name/path pick would choose the file path.
+      # The modelKey, which LM Studio's REST API loads by; the default id/name/path pick would choose the file path.
       models: {command: "{field.cli} ls --llm --json", value: modelKey}
-      # A model the user already loaded (same identifier) is reused instead of failing with "already exists".
-      loaded: {command: "{field.cli} ps --json", value: identifier, match: "{field.model}"}
-      load: "{field.cli} load {field.model} --identifier {field.model} --context-length {field.context} -y"
-      # Frees only a model this node loaded: on Enabled off, and before loading a different model.
-      unload: "{field.cli} unload {field.model}"
+      # No load here: an llm-api node loads models on demand through apiRoot (LM Studio's
+      # REST API) and keeps at most one it loaded itself, so two loaders never stack models.
       # shortcut: LM Studio's model metadata is an array; add live rows when the process schema can select a model.
       offer:
-        llm: {apiBase: {$tunnel: "http://127.0.0.1:1234/v1"}, apiRoot: {$tunnel: "http://127.0.0.1:1234"}, model: "{field.model}"}
+        llm: {apiBase: {$tunnel: "http://127.0.0.1:1234/v1"}, apiRoot: {$tunnel: "http://127.0.0.1:1234"}, model: "{field.model}", contextLength: "{field.context}"}
         status:
           rows:
             - {label: Model, value: "{field.model}"}

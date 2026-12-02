@@ -88,6 +88,10 @@ type wiredBackend struct {
 	upstreamModel string // last known, kept while offline (ruling R3)
 	exposedID     string
 	online        bool
+	apiRoot       string    // server root of a backend that lists more models; "" if none
+	contextLength int       // context length to load models with; 0 = the server's default
+	catalog       lmCatalog // what apiRoot listed last
+	catalogAt     time.Time // when catalog was last fetched
 }
 
 // run is one set of listeners serving a node.
@@ -119,6 +123,8 @@ type Manager struct {
 	base       context.Context
 	stopBase   context.CancelFunc
 	keys       *KeyStore
+	loaded     *KeyStore // per LM Studio engine ("<machine>/<node>"): the instance AgentTree loaded there
+	loadLocks  map[string]chan struct{} // per engine; guarded by mu
 	reserved   []int
 	tailnetIP  func() string
 	tailnetDNS func() string
@@ -141,9 +147,13 @@ func New(ctx context.Context, dir string, reservedPorts []int, tailnetIP, tailne
 	if err != nil {
 		return nil, err
 	}
+	loaded, err := loadStore(dir, loadedFile)
+	if err != nil {
+		return nil, err
+	}
 	base, stop := context.WithCancel(ctx)
 	return &Manager{
-		base: base, stopBase: stop, keys: keys, reserved: slices.Clone(reservedPorts),
+		base: base, stopBase: stop, keys: keys, loaded: loaded, loadLocks: map[string]chan struct{}{}, reserved: slices.Clone(reservedPorts),
 		tailnetIP: tailnetIP, tailnetDNS: tailnetDNS, instances: map[string]*instance{},
 	}, nil
 }
@@ -332,22 +342,43 @@ func listenAddrs(rn *run) []string {
 	return out
 }
 
-// parseOffer reads an llm offer after tunnel delivery: {"apiBase": "<url>", "model": "<name>"}.
-func parseOffer(raw json.RawMessage, remote bool, tunnelPort int) (apiBase, model string, ok bool) {
+// llmOffer is an llm offer after tunnel delivery:
+// {"apiBase": "<url>", "apiRoot": "<url>", "model": "<name>", "contextLength": <n>}.
+type llmOffer struct {
+	apiBase, apiRoot, model string // apiRoot is "" when missing or not allowed
+	contextLength           int
+	ok                      bool
+}
+
+func parseOffer(raw json.RawMessage, remote bool, tunnelPort int) llmOffer {
 	if len(raw) == 0 {
-		return "", "", false
+		return llmOffer{}
 	}
 	var o struct {
-		APIBase any    `json:"apiBase"`
-		Model   string `json:"model"`
+		APIBase       any    `json:"apiBase"`
+		APIRoot       any    `json:"apiRoot"`
+		Model         string `json:"model"`
+		ContextLength any    `json:"contextLength"` // a template expands it to text
 	}
 	if json.Unmarshal(raw, &o) != nil {
-		return "", "", false
+		return llmOffer{}
 	}
-	base, _ := o.APIBase.(string) // an undelivered {"$tunnel": ...} is not reachable from here
+	out := llmOffer{model: o.Model}
+	out.apiBase, _ = o.APIBase.(string) // an undelivered {"$tunnel": ...} is not reachable from here
+	if root, _ := o.APIRoot.(string); validAPIBase(root, remote, tunnelPort) != nil {
+		out.apiRoot = root
+	}
+	switch v := o.ContextLength.(type) {
+	case float64:
+		out.contextLength = int(v)
+	case string:
+		out.contextLength, _ = strconv.Atoi(strings.TrimSpace(v))
+	}
+	out.contextLength = max(out.contextLength, 0)
 	// A backend outside loopback, on the daemon's control API, or (remote) outside a tunnel
 	// route counts as offline (SSRF).
-	return base, o.Model, validAPIBase(base, remote, tunnelPort) != nil
+	out.ok = validAPIBase(out.apiBase, remote, tunnelPort) != nil
+	return out
 }
 
 // reconcileWires keeps the context of every unchanged online wire and cancels the rest (B3).
@@ -364,7 +395,9 @@ func (inst *instance) reconcileWires(base context.Context, self string, tunnelPo
 			w.ctx, w.cancel = context.WithCancel(base)
 			w.cancel() // offline until it publishes
 		}
-		apiBase, model, ok := parseOffer(in.Offer, in.Ref.Machine != self, tunnelPort)
+		o := parseOffer(in.Offer, in.Ref.Machine != self, tunnelPort)
+		apiBase, apiRoot, model, ok := o.apiBase, o.apiRoot, o.model, o.ok
+		w.contextLength = o.contextLength
 		switch {
 		case ok && (!w.online || w.apiBase != apiBase):
 			w.cancel()
@@ -373,6 +406,9 @@ func (inst *instance) reconcileWires(base context.Context, self string, tunnelPo
 			w.cancel()
 		}
 		w.online = ok
+		if !ok || w.apiRoot != apiRoot {
+			w.apiRoot, w.catalog, w.catalogAt = apiRoot, lmCatalog{}, time.Time{}
+		}
 		if ok {
 			w.apiBase, w.upstreamModel = apiBase, model
 		} else if model != "" { // a refused apiBase still names its model
