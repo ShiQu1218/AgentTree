@@ -9,7 +9,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func start(cmd *exec.Cmd, _ bool) (func(time.Duration) error, int, error) {
+func start(cmd *exec.Cmd, _ bool) (func(time.Duration, <-chan struct{}) error, int, error) {
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
 		return nil, 0, err
@@ -25,7 +25,7 @@ func start(cmd *exec.Cmd, _ bool) (func(time.Duration) error, int, error) {
 		windows.CloseHandle(job)
 		return nil, 0, err
 	}
-	fail := func(err error) (func(time.Duration) error, int, error) {
+	fail := func(err error) (func(time.Duration, <-chan struct{}) error, int, error) {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 		windows.CloseHandle(job)
@@ -66,11 +66,11 @@ func start(cmd *exec.Cmd, _ bool) (func(time.Duration) error, int, error) {
 	if !found {
 		return fail(errors.New("cannot find suspended process thread"))
 	}
-	return func(grace time.Duration) error {
+	return func(grace time.Duration, done <-chan struct{}) error {
 		if grace > 0 {
 			// shortcut: headless children cannot receive Ctrl-Break; add program-specific shutdown when needed.
 			_ = windows.GenerateConsoleCtrlEvent(windows.CTRL_BREAK_EVENT, uint32(cmd.Process.Pid))
-			time.Sleep(grace)
+			waitGrace(grace, done)
 		}
 		return windows.CloseHandle(job)
 	}, cmd.Process.Pid, nil

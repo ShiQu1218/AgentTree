@@ -28,7 +28,7 @@ type Process struct {
 	done    chan struct{}
 	cleaned chan struct{}
 	err     error
-	stop    func(time.Duration) error
+	stop    func(time.Duration, <-chan struct{}) error
 	once    sync.Once
 	stopErr error
 	stopped chan struct{}
@@ -82,7 +82,17 @@ func Start(ctx context.Context, s Spec) (*Process, error) {
 func (p *Process) PID() int    { return p.pid }
 func (p *Process) Wait() error { <-p.cleaned; return p.err }
 func (p *Process) Stop(grace time.Duration) error {
-	p.once.Do(func() { p.stopErr = p.stop(grace); close(p.stopped) })
+	p.once.Do(func() { p.stopErr = p.stop(grace, p.done); close(p.stopped) })
 	<-p.done
 	return p.stopErr
+}
+
+// waitGrace waits up to grace for done, so an exited process is not waited on.
+func waitGrace(grace time.Duration, done <-chan struct{}) {
+	timer := time.NewTimer(grace)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+	}
 }
