@@ -43,7 +43,8 @@ describe("buildCurlCommand", () => {
 
   test("single quotes in values cannot break out of the shell argument", () => {
     const cmd = buildCurlCommand(URL, "k", "it's");
-    expect(cmd).not.toContain("it's");
+    // The model sits inside the JSON body, which is one quoted shell argument: ... it'\''s ...
+    expect(cmd).toContain(`-d '{"model":"it'\\''s","messages":[{"role":"user","content":"Hello"}]}'`);
   });
 });
 

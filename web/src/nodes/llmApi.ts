@@ -39,7 +39,7 @@ export function buildQrPayload(url: string, apiKey: string, mode: QrMode): strin
   return mode === "url" ? url : JSON.stringify({ url, apiKey, model: "default" });
 }
 
-const shellQuote = (value: string) => `'${value.replaceAll("'", "'\''")}'`;
+const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 
 /** A copy-paste smoke test for the endpoint (POSIX shell quoting). */
 export function buildCurlCommand(url: string, apiKey: string, model: string): string {

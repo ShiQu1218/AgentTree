@@ -180,7 +180,9 @@ export function LlmApiFace({ data }: { data: NodeData }) {
   const canPickModel = !offline && (models.length > 1 || stale);
   const apiKey = own ? info?.apiKey : undefined;
   const enabledLabel = fieldLabel({ name: "enabled", label: "Enabled" });
-  const curl = url ? buildCurlCommand(url, apiKey ?? KEY_PLACEHOLDER, "default") : "";
+  // The shown command never carries the key; only the copied one does, so the Show/Hide mask is not bypassed.
+  const curlShown = url ? buildCurlCommand(url, KEY_PLACEHOLDER, "default") : "";
+  const curlCopied = url ? buildCurlCommand(url, apiKey ?? KEY_PLACEHOLDER, "default") : "";
 
   return (
     <div className="llm-api nodrag" onKeyDown={keep}>
@@ -243,14 +245,14 @@ export function LlmApiFace({ data }: { data: NodeData }) {
         <label>{text.llmPort}<CommitInput numeric label={text.llmPort} value={Number(value("port"))} disabled={!own} onCommit={(next) => set("port", next)} /></label>
         <label>{text.llmPublicUrl}<CommitInput label={text.llmPublicUrl} value={String(value("publicUrl") ?? "")} disabled={!own} onCommit={(next) => set("publicUrl", next)} /></label>
         <label><input type="checkbox" aria-label={text.llmAllowCors} checked={value("allowCors") === true} disabled={!own} onChange={(e) => set("allowCors", e.target.checked)} />{text.llmAllowCors}</label>
-        {apiKey && info && <KeyRow data={data} info={info} onKey={(key) => setInfo({ ...info, apiKey: key })} />}
+        {apiKey && info && <KeyRow data={data} info={info} onKey={(key) => setInfo((prev) => prev && { ...prev, apiKey: key })} />}
         {info && <Hints info={info} />}
-        {curl && (
+        {curlShown && (
           <div className="llm-hint">
             <p className="sub">{text.llmCurl}</p>
             <div className="llm-command">
-              <code className="mono llm-curl">{curl}</code>
-              <CopyButton value={curl} label={text.llmCopyCommand} />
+              <code className="mono llm-curl">{curlShown}</code>
+              <CopyButton value={curlCopied} label={text.llmCopyCommand} />
             </div>
           </div>
         )}
