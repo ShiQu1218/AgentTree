@@ -30,6 +30,13 @@ const twoMachines = [
   { type: "snapshot", machine: "nB", data: { nodes: [computer(220), load("nB", 220)] } },
 ];
 
+/** Waits until the initial fit-view has stopped moving the canvas; a move closes any open menu. */
+async function settled(page: Page): Promise<void> {
+  const transform = () => page.locator(".react-flow__viewport").evaluate((el) => getComputedStyle(el).transform);
+  let last = "";
+  await expect.poll(async () => { const now = await transform(); const still = now === last; last = now; return still; }, { intervals: [100] }).toBe(true);
+}
+
 /** Permissions sit in a folded section at the foot of a Computer node; this unfolds it. */
 async function openSharing(node: Locator): Promise<void> {
   await node.getByText("Sharing & access", { exact: true }).click();
@@ -647,6 +654,7 @@ test.describe("in Traditional Chinese", () => {
 
   test("the add menu is translated", async ({ page }) => {
     await open(page, twoMachines);
+    await settled(page);
     await dragFromHostHandle(page, "nB", emptySpot);
     await expect(page.getByRole("menuitem", { name: "負載" })).toBeVisible();
   });
@@ -654,6 +662,7 @@ test.describe("in Traditional Chinese", () => {
   test("the add-node filter narrows on committed IME text, not on the composition", async ({ page }) => {
     await open(page, twoMachines);
     await expect(page.getByTestId("node-computer")).toHaveCount(2);
+    await settled(page);
     await page.mouse.click(emptySpot.x, emptySpot.y, { button: "right" });
     const menu = page.getByRole("menu");
     const filter = menu.getByRole("textbox", { name: "篩選" });
