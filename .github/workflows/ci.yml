@@ -16,6 +16,16 @@ jobs:
       - run: GOOS=windows GOARCH=amd64 go build ./...
       - run: GOOS=linux GOARCH=amd64 go build ./...
       - run: GOOS=linux GOARCH=arm64 go build ./...
+  # Windows-only code paths (8.3 names, junctions, the registry PATH) otherwise
+  # fail first in the release workflow, after the tag is already pushed.
+  go-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+      - run: go test ./...
   web:
     runs-on: ubuntu-latest
     defaults:
