@@ -511,20 +511,39 @@ test("typing in the add-node menu narrows it", async ({ page }) => {
   await page.mouse.click(emptySpot.x, emptySpot.y, { button: "right" });
   const menu = page.getByRole("menu", { name: "Add a node" });
   await expect(menu.getByRole("menuitem", { name: "Load" }).first()).toBeVisible();
+  const filter = menu.getByRole("textbox", { name: "Filter" });
+  await expect(filter).toBeFocused();
   await page.keyboard.type("term");
-  await expect(menu.getByRole("status")).toHaveText("Filter: term");
+  await expect(filter).toHaveValue("term");
   await expect(menu.getByRole("menuitem")).toHaveText(["Terminal", "Terminal"]);
-  await expect(menu.getByRole("menuitem").first()).toBeFocused();
   await page.keyboard.type("x");
   await expect(menu).toContainText("Nothing matches.");
   await page.keyboard.press("Backspace");
   await expect(menu.getByRole("menuitem")).toHaveCount(2);
+  // Typing on an item goes back to the filter.
+  await page.keyboard.press("ArrowDown");
+  await expect(menu.getByRole("menuitem").first()).toBeFocused();
+  await page.keyboard.type("x");
+  await expect(filter).toBeFocused();
+  await expect(filter).toHaveValue("termx");
+  await page.keyboard.press("Backspace");
   // Escape clears the filter first, then closes the menu.
   await page.keyboard.press("Escape");
-  await expect(menu.getByRole("status")).toHaveCount(0);
+  await expect(filter).toHaveValue("");
   await expect(menu.getByRole("menuitem", { name: "Load" }).first()).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("menu")).toHaveCount(0);
+});
+
+test("Enter in the add-node filter adds the first match", async ({ page }) => {
+  await open(page, twoMachines);
+  const seen = writes(page);
+  await expect(page.getByTestId("node-computer")).toHaveCount(2);
+  await page.mouse.click(emptySpot.x, emptySpot.y, { button: "right" });
+  await page.keyboard.type("term");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => seen.length).toBe(1);
+  expect(seen[0].postDataJSON()).toMatchObject({ type: "terminal" });
 });
 
 test("an offline computer says when it was last seen", async ({ page }) => {
@@ -615,6 +634,27 @@ test.describe("in Traditional Chinese", () => {
     await open(page, twoMachines);
     await dragFromHostHandle(page, "nB", emptySpot);
     await expect(page.getByRole("menuitem", { name: "負載" })).toBeVisible();
+  });
+
+  test("the add-node filter narrows on committed IME text, not on the composition", async ({ page }) => {
+    await open(page, twoMachines);
+    await expect(page.getByTestId("node-computer")).toHaveCount(2);
+    await page.mouse.click(emptySpot.x, emptySpot.y, { button: "right" });
+    const menu = page.getByRole("menu");
+    const filter = menu.getByRole("textbox", { name: "篩選" });
+    await expect(filter).toBeFocused();
+    const cdp = await page.context().newCDPSession(page);
+    // Zhuyin keys in progress: shown in the box, but the menu is not narrowed by them.
+    await cdp.send("Input.imeSetComposition", { text: "ㄓㄨㄥ", selectionStart: 3, selectionEnd: 3 });
+    await expect(filter).toHaveValue("ㄓㄨㄥ");
+    await expect(menu.getByRole("menuitem", { name: "負載" }).first()).toBeVisible();
+    // Enter that commits a composition is not a menu command.
+    await filter.dispatchEvent("keydown", { key: "Enter", isComposing: true, bubbles: true });
+    await filter.dispatchEvent("keydown", { key: "Escape", isComposing: true, bubbles: true });
+    await expect(filter).toHaveValue("ㄓㄨㄥ");
+    await cdp.send("Input.insertText", { text: "終端" });
+    await expect(filter).toHaveValue("終端");
+    await expect(menu.getByRole("menuitem")).toHaveText(["終端機", "終端機"]);
   });
 });
 
@@ -1098,6 +1138,8 @@ test("keyboard-only rename and add navigate menu choices", async ({ page }) => {
   expect(seen[0].postDataJSON()).toEqual({ title: "Renamed" });
   await page.locator('[data-id="nB/computer"] .react-flow__handle.source').focus();
   await page.keyboard.press("Enter");
+  await expect(page.getByRole("textbox", { name: "Filter" })).toBeFocused();
+  await page.keyboard.press("ArrowDown");
   await expect(page.getByRole("menuitem").first()).toBeFocused();
   await page.keyboard.press("ArrowDown");
   await expect(page.getByRole("menuitem", { name: "Engine" })).toBeFocused();

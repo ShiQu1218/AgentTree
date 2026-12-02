@@ -615,3 +615,15 @@ button:disabled { cursor: default; }
 .add-computer > button { justify-self: end; }
 /* Below the canvas hint area, so it never covers an error bar. */
 .bar.undo { top: auto; bottom: 56px; }
+
+.menu-filter {
+  box-sizing: border-box;
+  width: 100%;
+  margin-bottom: 4px;
+  padding: 4px 10px;
+  font: inherit;
+  color: inherit;
+  background: var(--track);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
