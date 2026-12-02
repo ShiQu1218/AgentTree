@@ -198,6 +198,12 @@ export function screenSettings(allow?: boolean | Partial<ScreenSettings>): Promi
   return request(body === undefined ? "GET" : "PATCH", "/api/v1/local/screen/settings", body);
 }
 
+/** Windows elevated mode: AgentTree runs with administrator rights so remote control reaches elevated windows. */
+export interface ElevationStatus { supported: boolean; enabled: boolean; running: boolean }
+export function elevation(enabled?: boolean): Promise<ElevationStatus> {
+  return request(enabled === undefined ? "GET" : "POST", "/api/v1/local/elevation", enabled === undefined ? undefined : { enabled });
+}
+
 export interface AccessSettings { allowAccess: "on" | "folders" | "off"; folders: string[]; allowRemotePluginInstall: boolean }
 export function accessSettings(machine: string, settings?: AccessSettings): Promise<AccessSettings> {
   return request(settings === undefined ? "GET" : "PATCH", settings === undefined ? `/api/v1/m/${encodeURIComponent(machine)}/access/settings` : "/api/v1/local/access/settings", settings);

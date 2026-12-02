@@ -45,6 +45,17 @@ curl -fsSL https://github.com/ShiQu1218/AgentTree/releases/latest/download/insta
 - 拖曳節點可移動位置，雙擊名稱可重新命名，選取後按 Delete 可刪除。
 - 關機的電腦會留在畫布上並以灰色顯示，保留最後已知的節點。
 
+## 系統管理員模式（Windows，選用）
+
+被控端聚焦在工作管理員或系統管理員終端機等提升權限的視窗時，Windows 會擋下遠端輸入。若也要控制這些視窗，請在那台電腦開啟系統管理員模式：
+
+```sh
+agenttree elevate     # 會跳出 UAC；之後 AgentTree 以系統管理員權限執行，登入時也以此方式啟動
+agenttree unelevate   # 回到預設：不使用系統管理員權限
+```
+
+也可以在那台電腦本機畫布上電腦節點的**分享與存取**中切換，UAC 提示會出現在那台電腦上；其他電腦永遠無法替它開啟。此模式需要屬於 Administrators 群組的 Windows 帳號。AgentTree 會把登入時自動啟動的項目換成一個排程工作，在你的登入工作階段中以你完整的系統管理員權杖執行，因此設定檔、資料夾、Tailscale 與各種工具都不變，`install`／`update` 也會保留此模式。開啟期間 AgentTree 啟動的終端機與代理同樣具有系統管理員權限，且 `%LOCALAPPDATA%\AgentTree` 中的執行檔會在登入時以提升權限執行，所以請只在你願意讓自己執行的任何程式取得系統管理員權限的電腦上開啟。安全桌面上的 UAC 提示仍無法遠端控制。
+
 ## 移除
 
 ```sh

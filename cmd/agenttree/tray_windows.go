@@ -75,6 +75,8 @@ var (
 	procGetCursorPos        = user32.NewProc("GetCursorPos")
 	procRegisterWindowMsgW  = user32.NewProc("RegisterWindowMessageW")
 	procShellNotifyIconW    = shell32.NewProc("Shell_NotifyIconW")
+
+	procChangeWindowMessageFilterEx = user32.NewProc("ChangeWindowMessageFilterEx")
 )
 
 type wndClassExW struct {
@@ -251,6 +253,9 @@ func (c *trayController) init() bool {
 	if hwnd == 0 {
 		return false
 	}
+	// In elevated mode UIPI drops messages from standard processes; let "agenttree stop" still close it.
+	const msgfltAllow = 1
+	procChangeWindowMessageFilterEx.Call(hwnd, wmClose, msgfltAllow, 0)
 
 	hIcon, custom := createTrayIcon()
 	msgPtr, _ := syscall.UTF16PtrFromString("TaskbarCreated")

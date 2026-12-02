@@ -17,6 +17,7 @@ import (
 	"github.com/ShiQu1218/AgentTree/internal/auth"
 	"github.com/ShiQu1218/AgentTree/internal/event"
 	"github.com/ShiQu1218/AgentTree/internal/graph"
+	"github.com/ShiQu1218/AgentTree/internal/install"
 	"github.com/ShiQu1218/AgentTree/internal/plugin"
 	"github.com/ShiQu1218/AgentTree/internal/screen"
 	"github.com/ShiQu1218/AgentTree/internal/session"
@@ -67,6 +68,10 @@ type Options struct {
 	DataDir         string           // plugin assets; empty disables UI serving
 	InstallPlugin   func(context.Context, string, string, bool) (plugin.Info, error)
 	UninstallPlugin func(string) error
+	// Elevation reports the Windows elevated mode; nil: unavailable.
+	Elevation func() install.ElevationStatus
+	// SetElevation starts turning elevated mode on or off behind a UAC prompt on this computer.
+	SetElevation func(enabled bool) error
 }
 
 type server struct{ o Options }
@@ -114,6 +119,8 @@ func New(o Options) http.Handler {
 	mux.HandleFunc("POST /api/v1/local/browse", s.localBrowse)
 	mux.HandleFunc("GET /api/v1/local/cloudflare", s.cloudflareSettings)
 	mux.HandleFunc("PUT /api/v1/local/cloudflare", s.cloudflareSettings)
+	mux.HandleFunc("GET /api/v1/local/elevation", s.elevation)
+	mux.HandleFunc("POST /api/v1/local/elevation", s.elevation)
 	mux.HandleFunc("GET /api/v1/local/sessions/{id}/ws", s.sessionWS)
 	s.canvasRoutes(mux)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {

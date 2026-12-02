@@ -46,6 +46,9 @@ Usage:
   agenttree start      run in the background
   agenttree stop       stop the background service
   agenttree restart    restart the background service
+  agenttree elevate    Windows: run with administrator rights so remote control
+                       reaches elevated windows such as Task Manager (asks for UAC)
+  agenttree unelevate  Windows: run without administrator rights again (the default)
   agenttree version    print the version
 `
 
@@ -59,6 +62,12 @@ func main() {
 func dispatch(args []string) error {
 	if len(args) == 0 {
 		return quickLaunch()
+	}
+	switch args[0] {
+	case "elevate":
+		return runElevationCommand(true, args[1:])
+	case "unelevate":
+		return runElevationCommand(false, args[1:])
 	}
 	if len(args) != 1 {
 		fmt.Fprint(os.Stderr, usage)
@@ -88,6 +97,11 @@ func dispatch(args []string) error {
 	case "update":
 		return updateSelf()
 	case "uninstall":
+		if install.ElevatedModeEnabled() {
+			if err := uninstallElevated(defaultElevationOps()); err != nil {
+				return err
+			}
+		}
 		if err := install.Uninstall(); err != nil {
 			return err
 		}
@@ -275,6 +289,8 @@ func runDaemon() error {
 		},
 		InstallPlugin:   p.installPlugin,
 		UninstallPlugin: p.uninstallPlugin,
+		Elevation:       install.ElevationState,
+		SetElevation:    requestElevation,
 	})
 }
 

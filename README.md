@@ -43,6 +43,17 @@ On Linux the program runs as a systemd user service, so it stops when you sign o
 - Drag a node to move it, double-click its name to rename it, and select it and press Delete to remove it.
 - A computer that is switched off stays on the canvas, greyed out, with its last known nodes.
 
+## Administrator mode (Windows, optional)
+
+Windows blocks remote input while an elevated window such as Task Manager or an Administrator terminal has focus. To control those windows too, turn on administrator mode on that computer:
+
+```sh
+agenttree elevate     # asks for UAC; AgentTree then runs, and starts at sign-in, with administrator rights
+agenttree unelevate   # back to the default: no administrator rights
+```
+
+You can also switch it in the computer's **Sharing & access** section on that computer's own canvas; the UAC prompt appears on that computer. Peers can never turn it on. It needs a Windows account that is a member of Administrators. AgentTree replaces its start-at-sign-in entry with a scheduled task that runs in your session with your full administrator token, so your profile, data folder, Tailscale and tools stay the same, and `install`/`update` keep the mode. While it is on, the terminals and agents AgentTree starts also run as administrator, and the binary in `%LOCALAPPDATA%\AgentTree` runs elevated at sign-in, so only turn it on where you would trust any program you run with administrator rights. UAC prompts on the secure desktop still cannot be controlled remotely.
+
 ## Uninstall
 
 ```sh
