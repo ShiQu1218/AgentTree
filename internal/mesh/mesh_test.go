@@ -343,14 +343,16 @@ func TestSilentStreamDetected(t *testing.T) {
 	ch, cancel := m.Subscribe()
 	defer cancel()
 	next(t, ch, "snapshot", "nB")
+	// The peer still answers probes, so the next poll (one poll interval later) brings it
+	// back online: offline is a window of a few milliseconds that sampling state() misses.
+	// The machines event that marks it offline is the signal that cannot be missed.
 	start := time.Now()
-	eventually(t, "nB offline", func() bool { return state(m, "nB") == "offline" })
-	if time.Since(start) > 2*time.Second { // offlineAfter silent streams of one idle window each
-		t.Fatalf("took %v to notice a silent stream", time.Since(start))
-	}
 	var list []server.Machine
 	for len(list) != 1 || list[0].State != "offline" {
 		_ = json.Unmarshal(next(t, ch, "machines", "").Data, &list)
+	}
+	if took := time.Since(start); took > 2*time.Second { // offlineAfter silent streams of one idle window each
+		t.Fatalf("took %v to notice a silent stream", took)
 	}
 }
 
