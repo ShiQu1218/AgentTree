@@ -660,6 +660,7 @@ func TestProxyRewritesNonJSONUpstreamErrors(t *testing.T) {
 		rewritten   bool
 	}{
 		{"cloudflare 502 page", http.StatusBadGateway, "text/html; charset=UTF-8", "<!DOCTYPE html><title>502: Bad gateway</title>", true},
+		{"gateway timeout page", http.StatusGatewayTimeout, "text/html", "<html>504</html>", true},
 		{"cloudflare 524 page", 524, "text/html", "<html>A timeout occurred</html>", true},
 		{"plain text error", http.StatusInternalServerError, "text/plain", "boom", true},
 		{"no content type", http.StatusServiceUnavailable, "", "busy", true},
@@ -671,7 +672,11 @@ func TestProxyRewritesNonJSONUpstreamErrors(t *testing.T) {
 			llm := fixedLLM(t, tc.status, tc.contentType, tc.body)
 			base, key := startNode(t, m, "n1", nil, online(refA, llm.URL+"/v1", "m"))
 			res, body := send(t, http.MethodPost, base+"/v1/chat/completions", key, chat("default"))
-			openAIError(t, res, body, tc.status)
+			want := tc.status
+			if want == http.StatusBadGateway || want == http.StatusGatewayTimeout || want == 524 {
+				want = http.StatusServiceUnavailable // Cloudflare would hide a 502/504 body
+			}
+			openAIError(t, res, body, want)
 			if tc.rewritten && strings.Contains(string(body), "<") {
 				t.Fatalf("HTML leaked to the client: %s", body)
 			}
