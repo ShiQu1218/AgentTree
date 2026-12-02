@@ -30,6 +30,9 @@ type Processes struct {
 	logs     *Logs
 	runtimes map[*processRuntime]bool
 	closed   bool
+	// Release, when set, frees what other nodes loaded on an engine before it is turned off
+	// or deleted (an llm-api node's LM Studio model); it returns within a bounded time.
+	Release func(nodeID string)
 }
 
 func NewProcesses(ctx context.Context, engine *resolve.Engine, logs *Logs) *Processes {
@@ -52,7 +55,7 @@ func (k *Processes) Runtime(_ Manifest, n NodeSpec, dir string) (resolve.Runtime
 		}
 	}
 	life, cancel := context.WithCancel(k.ctx)
-	rt := &processRuntime{spec: spec, typ: n.Type, dir: dir, logs: k.logs, emit: k.emit, nodes: map[string]*processNode{}, healthTimeout: spec.startTimeout, life: life, cancel: cancel, closedDone: make(chan struct{})}
+	rt := &processRuntime{release: k.Release, spec: spec, typ: n.Type, dir: dir, logs: k.logs, emit: k.emit, nodes: map[string]*processNode{}, healthTimeout: spec.startTimeout, life: life, cancel: cancel, closedDone: make(chan struct{})}
 	k.runtimes[rt] = true
 	go func() { <-life.Done(); rt.close() }()
 	return rt, nil
@@ -93,6 +96,7 @@ func (k *Processes) Close() error {
 
 type processRuntime struct {
 	mu            sync.Mutex
+	release       func(nodeID string)
 	spec          processSpec
 	typ           graph.Type
 	dir           string
@@ -202,6 +206,8 @@ func (p *processRuntime) Remove(id string) {
 	p.mu.Unlock()
 	if n != nil {
 		<-n.done
+		p.releaseNode(id)
+		p.unload(n, id)
 		p.stop(n, id)
 		n.calls.Wait()
 	}
@@ -251,6 +257,13 @@ func (p *processRuntime) stop(n *processNode, id string) {
 	n.writer = nil
 }
 
+// releaseNode lets other nodes free what they loaded on this engine while it still runs.
+func (p *processRuntime) releaseNode(id string) {
+	if p.release != nil {
+		p.release(id)
+	}
+}
+
 // unload frees the model this node loaded itself; a model it only adopted is never touched.
 func (p *processRuntime) unload(n *processNode, id string) {
 	if len(n.unload) == 0 {
@@ -278,6 +291,7 @@ func (p *processRuntime) apply(ctx context.Context, n *processNode, r resolve.Re
 		}
 	}
 	if !enabled {
+		p.releaseNode(r.Node.ID)
 		p.unload(n, r.Node.ID)
 		p.stop(n, r.Node.ID)
 		p.publish(n, r.Node.ID, generation, resolve.Result{Status: resolve.Status{State: resolve.StateOK, Message: "Off"}})

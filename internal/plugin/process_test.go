@@ -13,8 +13,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -587,5 +589,55 @@ func TestProcessUnloadValidation(t *testing.T) {
 	spec, err := parseProcess(map[string]any{"start": "tool", "health": "http://127.0.0.1/", "load": "tool load", "unload": "tool unload m"}, graph.Type{})
 	if err != nil || len(spec.commands["unload"]) != 3 {
 		t.Fatalf("valid unload: %v %v", spec.commands, err)
+	}
+}
+
+func TestProcessReleasesBeforeStoppingOnOffAndRemove(t *testing.T) {
+	binary := fakeEngine(t)
+	for _, how := range []string{"off", "remove"} {
+		t.Run(how, func(t *testing.T) {
+			_, p, r, base, pidFile, _, _ := processFixture(t, binary)
+			dir := t.TempDir()
+			psFile, unloadFile := filepath.Join(dir, "ps.json"), filepath.Join(dir, "unload.log")
+			if err := os.WriteFile(psFile, []byte(`[]`), 0600); err != nil {
+				t.Fatal(err)
+			}
+			p.spec.commands["loaded"] = []string{binary, "json", psFile}
+			p.spec.loaded = listSpec{value: "identifier", match: "{field.model}"}
+			p.spec.commands["load"] = []string{binary, "load", filepath.Join(dir, "load.json"), "{field.model}"}
+			p.spec.commands["unload"] = []string{binary, "unload", unloadFile, "{field.model}"}
+			var mu sync.Mutex
+			var released []string
+			serving := true
+			p.release = func(id string) {
+				res, err := http.Get(base + "/v1/models")
+				mu.Lock()
+				defer mu.Unlock()
+				released = append(released, id)
+				serving = serving && err == nil
+				if err == nil {
+					res.Body.Close()
+				}
+			}
+			waitProcess(t, p, r, resolve.StateOK, "")
+			pid := readPID(t, pidFile)
+			if how == "off" {
+				r.Node.Fields = map[string]any{"enabled": false, "model": "first"}
+				waitProcess(t, p, r, resolve.StateOK, "Off")
+			} else {
+				p.Remove(r.Node.ID)
+			}
+			if processAlive(pid) {
+				t.Fatal("engine survived")
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if !slices.Equal(released, []string{"one"}) || !serving {
+				t.Fatalf("released %v, engine serving while releasing %v", released, serving)
+			}
+			if raw, _ := os.ReadFile(unloadFile); strings.TrimSpace(string(raw)) != "first" {
+				t.Fatalf("own model unload = %q", raw)
+			}
+		})
 	}
 }

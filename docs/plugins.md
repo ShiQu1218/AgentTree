@@ -177,7 +177,10 @@ process:
   for any of them. With LM Studio's REST API (0.4+) it loads a model that is not
   loaded, with the offer's optional `contextLength`, after unloading the model
   it loaded there itself before; a model loaded by anyone else is never
-  unloaded. Older LM Studio only lists, and its just-in-time loading loads.
+  unloaded. It also unloads that model when the engine node is turned off or
+  deleted (before the engine stops LM Studio's server, on the same computer
+  only) and when the engine's Model changes away from it. Older LM Studio only
+  lists, and its just-in-time loading loads.
   The bundled `lmstudio` plugin therefore has no `load`, so the two never stack.
 - `models` must print a JSON list of strings or of objects with `id`, `name`
   or `path` (or the key named by `value`).
@@ -186,7 +189,7 @@ process:
   afterwards (for example "already exists" for a model loaded by hand).
   `list` and `value` work as in `models`.
 - With `unload`, AgentTree frees the model it loaded when Enabled is turned
-  off, and before loading another model when the expanded `unload` command
+  off or the node is deleted, and before loading another model when the expanded `unload` command
   changes (for example a new Model field). A model AgentTree did not load
   itself (one `loaded` showed was already there, or one `load` reported as
   existing) is never unloaded. A failed unload is logged and does not stop the node.

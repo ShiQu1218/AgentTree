@@ -123,8 +123,9 @@ type Manager struct {
 	base       context.Context
 	stopBase   context.CancelFunc
 	keys       *KeyStore
-	loaded     *KeyStore // per LM Studio engine ("<machine>/<node>"): the instance AgentTree loaded there
+	loaded     *KeyStore                // per LM Studio engine ("<machine>/<node>"): the instance AgentTree loaded there
 	loadLocks  map[string]chan struct{} // per engine; guarded by mu
+	loadedAt   *KeyStore                // per engine: the loadRecord of what loaded holds
 	reserved   []int
 	tailnetIP  func() string
 	tailnetDNS func() string
@@ -151,9 +152,13 @@ func New(ctx context.Context, dir string, reservedPorts []int, tailnetIP, tailne
 	if err != nil {
 		return nil, err
 	}
+	loadedAt, err := loadStore(dir, loadedAtFile)
+	if err != nil {
+		return nil, err
+	}
 	base, stop := context.WithCancel(ctx)
 	return &Manager{
-		base: base, stopBase: stop, keys: keys, loaded: loaded, loadLocks: map[string]chan struct{}{}, reserved: slices.Clone(reservedPorts),
+		base: base, stopBase: stop, keys: keys, loaded: loaded, loadLocks: map[string]chan struct{}{}, loadedAt: loadedAt, reserved: slices.Clone(reservedPorts),
 		tailnetIP: tailnetIP, tailnetDNS: tailnetDNS, instances: map[string]*instance{},
 	}, nil
 }
@@ -198,6 +203,7 @@ func (m *Manager) Resolve(_ context.Context, r resolve.Request) (resolve.Result,
 		return statusResult(resolve.StateError, "The LLM API is shutting down."), nil
 	}
 	inst := m.instanceLocked(r.Node.ID)
+	m.unloadSwitchedLocked(r.Inputs[llmPort])
 	inst.reconcileWires(m.base, m.self, m.tunnelPort, r.Inputs[llmPort])
 	inst.cfg = cfg
 	fail := func(msg string) (resolve.Result, error) {

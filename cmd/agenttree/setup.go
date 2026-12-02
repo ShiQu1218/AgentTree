@@ -27,6 +27,7 @@ func (p *providers) setup(ctx context.Context, c daemon.Core) error {
 	p.backends = plugin.NewBackends(ctx, c.Engine)
 	p.backends.Sessions = c.Sessions
 	processes := plugin.NewProcesses(ctx, c.Engine, p.backends.Logs)
+	processes.Release = c.ReleaseEngine
 	pty := plugin.NewPTYs(c.Sessions, c.Engine, c.Self)
 	pty.DataDir = c.DataDir
 	pty.Access = access.NewConsumer(c.DataDir, c.Self, c.Store)
