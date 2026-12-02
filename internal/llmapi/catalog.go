@@ -253,34 +253,80 @@ func (m *Manager) engineLock(ctx context.Context, engine string) (func(), error)
 // model already loaded, by anyone, is used as it is. Otherwise the model this node's
 // manager loaded there last is unloaded first, so AgentTree keeps at most one model
 // loaded per LM Studio. Without REST v1 it does nothing and LM Studio's just-in-time
-// loading, if on, loads the model.
-func (m *Manager) ensureLoaded(ctx context.Context, nodeID string, be backend) error {
+// loading, if on, loads the model. On success the request counts as in progress on its
+// model until it calls the returned func, and that model is never unloaded meanwhile:
+// a switch waits for it, up to busyTimeout, and then fails with errModelBusy.
+func (m *Manager) ensureLoaded(ctx context.Context, nodeID string, be backend) (func(), error) {
 	if be.root == nil || be.upstreamModel == "" {
-		return nil
+		return m.use(be), nil
 	}
 	m.mu.Lock()
 	fresh, rest := time.Since(be.wb.catalogAt) < catalogTTL, be.wb.catalog.rest
 	mo, known := be.wb.catalog.find(be.upstreamModel)
+	if fresh && (!rest || known && len(mo.loaded) > 0) && !m.unloading[be.engine] {
+		defer m.mu.Unlock()
+		return m.useLocked(be.engine, be.upstreamModel), nil
+	}
 	m.mu.Unlock()
-	if fresh && (!rest || known && len(mo.loaded) > 0) {
-		return nil
+	// The wait for a busy model happens without the engine lock, so requests for the
+	// model still loaded keep flowing; each try lists the models again under the lock.
+	busy := time.NewTimer(busyTimeout)
+	defer busy.Stop()
+	for {
+		unlock, err := m.engineLock(ctx, be.engine)
+		if err != nil {
+			return nil, err
+		}
+		idle, err := m.loadLocked(ctx, nodeID, be)
+		if err == nil && idle == nil {
+			done := m.use(be) // counted under the lock, so no switch on this engine misses it
+			unlock()
+			return done, nil
+		}
+		unlock()
+		if err != nil {
+			return nil, err
+		}
+		select {
+		case <-idle:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-busy.C:
+			return nil, errModelBusy
+		}
 	}
-	unlock, err := m.engineLock(ctx, be.engine)
-	if err != nil {
-		return err
-	}
-	defer unlock()
+}
+
+// loadLocked is ensureLoaded's work under the engine lock. A non-nil channel means the
+// model it must unload is still in use: nothing was done, and the channel closes when a
+// request ends.
+func (m *Manager) loadLocked(ctx context.Context, nodeID string, be backend) (<-chan struct{}, error) {
 	c, err := m.fetchInto(ctx, nodeID, be.wb, be.root)
 	if err != nil || !c.rest {
-		return nil // no REST API to manage loads with: forward as before
+		return nil, nil // no REST API to manage loads with: forward as before
 	}
-	mo, known = c.find(be.upstreamModel)
+	mo, known := c.find(be.upstreamModel)
 	if known && len(mo.loaded) > 0 {
-		return nil
+		return nil, nil
 	}
 	if !known {
-		return nil // not a downloaded chat model; let LM Studio answer
+		return nil, nil // not a downloaded chat model; let LM Studio answer
 	}
+	if own := m.loaded.get(be.engine); own != "" && c.hasInstance(own) {
+		if idle := m.claimIdle(be.engine, c, own); idle != nil {
+			return idle, nil
+		}
+		defer func() {
+			m.mu.Lock()
+			delete(m.unloading, be.engine)
+			m.mu.Unlock()
+		}()
+	}
+	return nil, m.switchLocked(ctx, be, c, mo)
+}
+
+// switchLocked unloads the model AgentTree loaded on be's engine, if any, and loads mo.
+func (m *Manager) switchLocked(ctx context.Context, be backend, c lmCatalog, mo lmModel) error {
 	// A client that gives up must not abort a load another retry would start over.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), loadTimeout)
 	defer cancel()

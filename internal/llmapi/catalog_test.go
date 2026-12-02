@@ -34,6 +34,7 @@ type fakeLMStudio struct {
 	got   chan seen
 	lists atomic.Int32
 	delay time.Duration // how long a load takes
+	gate  chan struct{} // when set, a stream sends its first event and waits for it to close
 
 	mu      sync.Mutex
 	models  []string        // downloaded chat models, in list order
@@ -105,6 +106,18 @@ func (f *fakeLMStudio) serve(v1 bool) func(http.ResponseWriter, *http.Request) {
 			f.got <- seen{method: r.Method, path: r.URL.Path, body: body}
 			if strings.Contains(string(body), `"stream":true`) {
 				w.Header().Set("Content-Type", "text/event-stream")
+				if gate := f.gate; gate != nil {
+					_, _ = io.WriteString(w, "data: {}\n\n")
+					w.(http.Flusher).Flush()
+					f.mu.Unlock()
+					<-gate
+					f.mu.Lock()
+					var obj struct{ Model string }
+					_ = json.Unmarshal(body, &obj)
+					f.actions = append(f.actions, "stream end "+obj.Model)
+					_, _ = io.WriteString(w, "data: [DONE]\n\n")
+					return
+				}
 				_, _ = io.WriteString(w, "data: {}\n\ndata: [DONE]\n\n")
 				return
 			}

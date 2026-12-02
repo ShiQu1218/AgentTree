@@ -471,13 +471,19 @@ func (m *Manager) proxy(w http.ResponseWriter, r *http.Request, nodeID string, b
 		defer kw.finish()
 		w = kw
 	}
-	if err := m.ensureLoaded(ctx, nodeID, be); err != nil {
+	done, err := m.ensureLoaded(ctx, nodeID, be)
+	if err != nil {
 		if ctx.Err() == nil {
+			code := "model_unavailable"
+			if errors.Is(err, errModelBusy) {
+				code = "model_busy"
+			}
 			slog.Warn("llm-api could not load a model", "model", be.upstreamModel, "err", err)
-			writeError(w, http.StatusServiceUnavailable, "model_unavailable", err.Error())
+			writeError(w, http.StatusServiceUnavailable, code, err.Error())
 		}
 		return
 	}
+	defer done()
 
 	out := r.Clone(ctx)
 	if body != nil {
