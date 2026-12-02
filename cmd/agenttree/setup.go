@@ -41,7 +41,7 @@ func (p *providers) setup(ctx context.Context, c daemon.Core) error {
 	processes := plugin.NewProcesses(ctx, c.Engine, p.backends.Logs)
 	processes.Release = c.ReleaseEngine
 	pty := plugin.NewPTYs(c.Sessions, c.Engine, c.Self)
-	pty.DataDir = c.DataDir
+	pty.DataDir = root // its MCP configs name commands that agent CLIs run, elevated in elevated mode
 	pty.Access = access.NewConsumer(c.DataDir, c.Self, c.Store)
 	p.ready = func(origin string) {
 		pty.Access.SetOrigin(origin)
