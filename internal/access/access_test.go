@@ -420,3 +420,35 @@ func TestLinkedAllowedFolderWorksAfterReload(t *testing.T) {
 	}
 	r.Close()
 }
+
+// An allowed folder reached through a symlink, a junction or an 8.3 short name
+// still covers its files: they resolve to the folder's canonical path.
+func TestAllowedFolderThroughALink(t *testing.T) {
+	real := t.TempDir()
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(real, link); err != nil {
+		if runtime.GOOS != "windows" {
+			t.Fatal(err)
+		}
+		// Without the symlink privilege, a directory junction is the Windows equivalent.
+		if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, real).CombinedOutput(); err != nil {
+			t.Skipf("cannot create a link here: %v %s", err, out)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(real, "a.txt"), []byte("ok"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	settings := Settings{Mode: "folders", Folders: []string{link}}
+	r, rel, err := rooted(settings, filepath.Join(link, "a.txt"))
+	if err != nil {
+		t.Fatalf("file in a linked allowed folder refused: %v", err)
+	}
+	r.Close()
+	if rel != "a.txt" {
+		t.Fatalf("rel = %q", rel)
+	}
+	if r, _, err := rooted(settings, filepath.Join(link, "..", "outside.txt")); err == nil {
+		r.Close()
+		t.Fatal("a path outside the linked folder was allowed")
+	}
+}
