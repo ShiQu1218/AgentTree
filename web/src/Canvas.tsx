@@ -143,14 +143,14 @@ function Graph() {
   const [selectedWires, setSelectedWires] = useState<ReadonlySet<string>>(new Set());
   const [menu, setMenu] = useState<CanvasMenu | null>(null);
   // Typed while the menu is open, to narrow a long list of node types.
+  // The filter box shows the draft; the menu narrows only on committed text, not on an IME composition in progress.
+  const [menuDraft, setMenuDraft] = useState("");
   const [menuQuery, setMenuQuery] = useState("");
-  useEffect(() => setMenuQuery(""), [menu]);
   useEffect(() => {
-    if (!menuQuery) return;
-    // With nothing left to focus, the menu itself keeps the keys, so Backspace still works.
-    const menuBox = menuElement.current;
-    (menuBox?.querySelector<HTMLButtonElement>("button[role=menuitem]") ?? menuBox)?.focus();
-  }, [menuQuery]);
+    setMenuDraft("");
+    setMenuQuery("");
+  }, [menu]);
+  const menuInput = useRef<HTMLInputElement>(null);
   // Nodes this browser deleted, so a late reply to an earlier change cannot bring them back.
   const deletedNodes = useRef(new Set<string>());
   // The last removal, offered for undo for a short while.
@@ -776,43 +776,75 @@ function Graph() {
           aria-label={menu.label}
           style={{ left: menu.screen.x, top: menu.screen.y }}
           onKeyDown={(e) => {
+            // While an IME composes, Enter commits and Escape cancels the composition; neither is a menu command.
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
             if (e.key === "Escape") {
-              if (menuQuery) setMenuQuery("");
-              else setMenu(null);
+              if (menuDraft) {
+                setMenuDraft("");
+                setMenuQuery("");
+                menuInput.current?.focus();
+              } else setMenu(null);
               return;
             }
-            const query = nextQuery(menuQuery, e);
-            if (query !== null) {
+            const items = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>("button[role=menuitem]"));
+            const inFilter = e.target === menuInput.current;
+            if (inFilter && e.key === "Enter") {
               e.preventDefault();
-              setMenuQuery(query);
+              items[0]?.click();
               return;
             }
-            if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+            const query = inFilter ? null : nextQuery(menuDraft, e);
+            if (query !== null && menuInput.current) {
+              // Typing on an item goes to the filter box, which keeps the focus for the rest of the word.
+              e.preventDefault();
+              setMenuDraft(query);
+              setMenuQuery(query);
+              menuInput.current.focus();
+              return;
+            }
+            const moves = inFilter ? ["ArrowDown", "ArrowUp"] : ["ArrowDown", "ArrowUp", "Home", "End"];
+            if (!moves.includes(e.key) || items.length === 0) return;
             e.preventDefault();
-            const items = Array.from(e.currentTarget.querySelectorAll("button"));
             const index = items.indexOf(document.activeElement as HTMLButtonElement);
-            const next = e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : (index + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
-            items[next]?.focus();
+            const down = e.key === "ArrowDown";
+            const next = e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : index < 0 ? (down ? 0 : items.length - 1) : (index + (down ? 1 : -1) + items.length) % items.length;
+            items[next].focus();
           }}
         >
           {menu.note && menu.groups.some((g) => g.items.length > 0) && <p className="menu-empty">{menu.note}</p>}
-          {menuQuery && <p className="menu-heading" role="status">{text.menuFilter} {menuQuery}</p>}
           {menu.groups.length === 0 || menu.groups.every((g) => g.items.length === 0) ? (
             <p className="menu-empty">{menu.empty}</p>
-          ) : filterGroups(menu.groups, menuQuery).length === 0 ? (
+          ) : (
+            // An editable box is the only place an IME composes, so it holds the focus from the start.
+            <input
+              ref={menuInput}
+              className="menu-filter"
+              type="text"
+              autoFocus
+              aria-label={text.menuFilter}
+              placeholder={text.menuFilter}
+              value={menuDraft}
+              onChange={(e) => {
+                setMenuDraft(e.target.value);
+                if (!(e.nativeEvent as InputEvent).isComposing) setMenuQuery(e.target.value);
+              }}
+              onCompositionEnd={(e) => setMenuQuery(e.currentTarget.value)}
+            />
+          )}
+          {menu.groups.some((g) => g.items.length > 0) && (filterGroups(menu.groups, menuQuery).length === 0 ? (
             <p className="menu-empty">{text.menuNoMatch}</p>
           ) : (
-            filterGroups(menu.groups, menuQuery).map((group, groupIndex) => (
+            filterGroups(menu.groups, menuQuery).map((group) => (
               <div role="group" key={group.key} aria-label={group.label}>
                 {group.label && <p className="menu-heading">{group.label}</p>}
-                {group.items.map((item, index) => (
-                  <button type="button" role="menuitem" key={item.key} autoFocus={groupIndex === 0 && index === 0} onClick={item.run}>
+                {group.items.map((item) => (
+                  <button type="button" role="menuitem" key={item.key} onClick={item.run}>
                     {item.label}
                   </button>
                 ))}
               </div>
             ))
-          )}
+          ))}
         </div>
       )}
       </PluginControls>
