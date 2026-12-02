@@ -262,10 +262,28 @@ func (b *backend) stopChildren() {
 	children := b.children
 	b.children = map[string]*proctree.Process{}
 	b.mu.Unlock()
+	var wg sync.WaitGroup
 	for _, p := range children {
-		_ = p.Stop(time.Second)
+		wg.Go(func() { _ = p.Stop(time.Second) })
 	}
+	wg.Wait()
 	b.childWG.Wait()
+}
+
+// stopProcess releases b.mu before Stop so its grace period blocks no other node.
+func (b *backend) stopProcess(id string) error {
+	b.mu.Lock()
+	if !b.nodes[id] {
+		b.mu.Unlock()
+		return errors.New("Node does not belong to this plugin")
+	}
+	p := b.children[id]
+	delete(b.children, id)
+	b.mu.Unlock()
+	if p == nil {
+		return nil
+	}
+	return p.Stop(time.Second)
 }
 
 func (b *backend) ids() []string {
@@ -539,6 +557,9 @@ func (b *backend) handle(ctx context.Context, method string, raw json.RawMessage
 	if json.Unmarshal(raw, &args) != nil || args.ID == "" {
 		return nil, errors.New("Expected parameters with a node id")
 	}
+	if method == "host.process.stop" {
+		return nil, b.stopProcess(args.ID)
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if !b.nodes[args.ID] {
@@ -578,13 +599,6 @@ func (b *backend) handle(ctx context.Context, method string, raw json.RawMessage
 		b.engine.Emit(args.ID, resolve.Result{Outputs: args.Outputs, Status: args.Status})
 	case "host.log":
 		b.logs.Add(args.ID, args.Line)
-	case "host.process.stop":
-		if p := b.children[args.ID]; p != nil {
-			if err := p.Stop(time.Second); err != nil {
-				return nil, err
-			}
-			delete(b.children, args.ID)
-		}
 	case "host.process.start":
 		if p := b.children[args.ID]; p != nil {
 			return map[string]int{"pid": p.PID()}, nil

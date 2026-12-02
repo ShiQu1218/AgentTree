@@ -78,7 +78,7 @@ type guardianReady struct {
 	Error string
 }
 
-func start(cmd *exec.Cmd, keepTree bool) (func(time.Duration) error, int, error) {
+func start(cmd *exec.Cmd, keepTree bool) (func(time.Duration, <-chan struct{}) error, int, error) {
 	executable, err := os.Executable()
 	if err != nil {
 		return nil, 0, err
@@ -115,10 +115,10 @@ func start(cmd *exec.Cmd, keepTree bool) (func(time.Duration) error, int, error)
 		_ = cmd.Wait()
 		return nil, 0, fmt.Errorf("start process guardian: %v %s", err, ready.Error)
 	}
-	return func(grace time.Duration) error {
+	return func(grace time.Duration, done <-chan struct{}) error {
 		if grace > 0 {
 			_, _ = controlW.Write([]byte{1})
-			time.Sleep(grace)
+			waitGrace(grace, done)
 		}
 		return controlW.Close()
 	}, ready.PID, nil
