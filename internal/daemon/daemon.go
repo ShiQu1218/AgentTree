@@ -24,6 +24,7 @@ import (
 	"github.com/ShiQu1218/AgentTree/internal/cloudflare"
 	"github.com/ShiQu1218/AgentTree/internal/event"
 	"github.com/ShiQu1218/AgentTree/internal/graph"
+	"github.com/ShiQu1218/AgentTree/internal/llmapi"
 	"github.com/ShiQu1218/AgentTree/internal/mesh"
 	"github.com/ShiQu1218/AgentTree/internal/metrics"
 	"github.com/ShiQu1218/AgentTree/internal/plugin"
@@ -40,6 +41,7 @@ const (
 	DefaultPort = 7717
 
 	defaultRetry      = 5 * time.Second
+	tailnetFailLimit  = 3 // failed Tailscale polls in a row before llm-api nodes drop the tailnet address
 	metricsInterval   = time.Second
 	readHeaderTimeout = 10 * time.Second
 )
@@ -255,6 +257,15 @@ func Run(ctx context.Context, o Options) error {
 	if err := screens.Register(registry, engine, d.id.Machine); err != nil {
 		return err
 	}
+	llmAPI, err := llmapi.New(ctx, o.DataDir, d.reservedPorts(), d.selfIP, d.selfDNS)
+	if err != nil {
+		return err
+	}
+	defer llmAPI.Shutdown() // early returns; the normal path shuts it down before wg.Wait
+	llmAPI.SetTunnelPort(d.loopPortNumber())
+	if err := llmAPI.Register(registry, engine, d.id.Machine); err != nil {
+		return err
+	}
 	sessions := session.New(ctx)
 	defer sessions.Shutdown()
 	if o.TestShell {
@@ -360,7 +371,7 @@ func Run(ctx context.Context, o Options) error {
 	go func() { defer wg.Done(); tunnels.Run(ctx) }()
 	go func() { defer wg.Done(); peers.Run(ctx) }()
 	go func() { defer wg.Done(); engine.Run(ctx) }()
-	go func() { defer wg.Done(); d.watch(ctx, tailnetHandler) }()
+	go func() { defer wg.Done(); d.watch(ctx, tailnetHandler, llmAPI.NotifyNetworkChange) }()
 	d.bind(tailnetHandler)
 	d.serveCloudflare(protected)
 	if o.Ready != nil {
@@ -377,6 +388,7 @@ func Run(ctx context.Context, o Options) error {
 		_ = d.cloudflare.Close()
 	}
 	d.mu.Unlock()
+	llmAPI.Shutdown() // never waits on the engine, so wg.Wait below cannot deadlock on it
 	wg.Wait()
 	return nil
 }
@@ -510,13 +522,17 @@ func (d *daemon) adopt(self tailnet.Machine) {
 	}
 }
 
-// watch keeps the identity and the tailnet listener in step with Tailscale.
-func (d *daemon) watch(ctx context.Context, handler http.Handler) {
+// watch keeps the identity and the tailnet listener in step with Tailscale. networkChanged
+// runs when the address moves to a new one, or once after tailnetFailLimit failed polls in a
+// row, so a brief Tailscale flap does not rebind every llm-api listener.
+func (d *daemon) watch(ctx context.Context, handler http.Handler, networkChanged func()) {
 	if d.link != nil && d.link.WithoutTailscale() {
 		return
 	}
 	ticker := time.NewTicker(d.o.Retry)
 	defer ticker.Stop()
+	known := d.selfIP() // last address networkChanged was told about
+	failures := 0
 	for {
 		select {
 		case <-ctx.Done():
@@ -526,6 +542,11 @@ func (d *daemon) watch(ctx context.Context, handler http.Handler) {
 		if st, err := d.source.refresh(ctx); err == nil {
 			d.adopt(st.Self)
 			d.bind(handler)
+			failures = 0
+			if ip := d.selfIP(); ip != "" && ip != known {
+				known = ip
+				networkChanged()
+			}
 		} else {
 			d.mu.Lock()
 			d.ip = ""
@@ -534,6 +555,10 @@ func (d *daemon) watch(ctx context.Context, handler http.Handler) {
 				d.tailnet = nil
 			}
 			d.mu.Unlock()
+			if failures++; failures == tailnetFailLimit {
+				known = ""
+				networkChanged()
+			}
 		}
 	}
 }
@@ -584,6 +609,37 @@ func (d *daemon) selfIP() string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.ip
+}
+
+// selfDNS is this machine's Tailscale name while Tailscale gives it an address, else "".
+func (d *daemon) selfDNS() string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.ip == "" || (d.link != nil && d.link.WithoutTailscale()) {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSuffix(d.id.DNSName, "."))
+}
+
+func (d *daemon) loopPortNumber() int {
+	port, _ := strconv.Atoi(d.loopPort)
+	return port
+}
+
+// reservedPorts are the ports this daemon listens on, which an llm-api node may not take.
+func (d *daemon) reservedPorts() []int {
+	ports := []int{d.loopPortNumber()}
+	if d.o.Port != ports[0] {
+		ports = append(ports, d.o.Port)
+	}
+	if d.link != nil {
+		if _, p, err := net.SplitHostPort(d.link.Listen()); err == nil {
+			if n, err := strconv.Atoi(p); err == nil {
+				ports = append(ports, n)
+			}
+		}
+	}
+	return ports
 }
 
 func (d *daemon) loopbackHosts() []string {

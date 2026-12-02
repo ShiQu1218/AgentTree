@@ -14,6 +14,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 
@@ -75,8 +76,9 @@ func dialLoopback(ctx context.Context, network, address string) (net.Conn, error
 
 // validAPIBase accepts what a tunnel can deliver (an LLM on loopback, or this daemon's /t/
 // consumer route) but never the daemon's own control API. A remote wire's offer arrives as
-// the peer wrote it, so it may only name a /t/<id> consumer route (R5).
-func validAPIBase(raw string, remote bool) *url.URL {
+// the peer wrote it, so it may only name a /t/<id> consumer route (R5), and when tunnelPort
+// is set only the one on that port, which is where this daemon serves /t/ (R6).
+func validAPIBase(raw string, remote bool, tunnelPort int) *url.URL {
 	u := tunnel.LocalURL(raw)
 	if u == nil || strings.HasPrefix(path.Clean("/"+u.Path)+"/", "/api/v1/local/") {
 		return nil
@@ -84,6 +86,9 @@ func validAPIBase(raw string, remote bool) *url.URL {
 	if remote {
 		parts := strings.SplitN(u.Path, "/", 4) // "", "t", <id>, rest
 		if len(parts) < 3 || parts[0] != "" || parts[1] != "t" || !isTunnelID(parts[2]) {
+			return nil
+		}
+		if tunnelPort != 0 && u.Port() != strconv.Itoa(tunnelPort) {
 			return nil
 		}
 	}
@@ -300,7 +305,7 @@ func (m *Manager) pick(nodeID, model string) (backend, int, string) {
 			return backend{}, http.StatusServiceUnavailable, "Model " + model + " is offline."
 		}
 	}
-	target := validAPIBase(wb.apiBase, wb.ref.Machine != m.self)
+	target := validAPIBase(wb.apiBase, wb.ref.Machine != m.self, m.tunnelPort)
 	if target == nil {
 		return backend{}, http.StatusBadGateway, "The backend address is not allowed."
 	}

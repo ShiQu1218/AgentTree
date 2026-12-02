@@ -9,8 +9,10 @@ import (
 	"io"
 	"maps"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -330,7 +332,7 @@ func TestProxyPathTraversalMethodAndSSRF(t *testing.T) {
 		"http://127.0.0.1:7717/api/v1/local":                          false,
 		"https://127.0.0.1:1234/v1":                                   false,
 	} {
-		if got := validAPIBase(raw, false) != nil; got != ok {
+		if got := validAPIBase(raw, false, 0) != nil; got != ok {
 			t.Errorf("validAPIBase(%q) = %v, want %v", raw, got, ok)
 		}
 	}
@@ -572,8 +574,46 @@ func TestRemoteWireOnlyThroughTunnelRoute(t *testing.T) {
 		"http://127.0.0.1:7717//t/" + hexID + "/v1":                 false,
 		"http://127.0.0.1:7717/x/t/" + hexID + "/v1":                false,
 	} {
-		if got := validAPIBase(raw, true) != nil; got != ok {
+		if got := validAPIBase(raw, true, 0) != nil; got != ok {
 			t.Errorf("validAPIBase(%q, remote) = %v, want %v", raw, got, ok)
 		}
+	}
+}
+
+// With the daemon's loopback port set, a remote wire's /t/ route must name that port; a /t/
+// path on any other loopback service is refused (R6).
+func TestRemoteWirePinnedToTunnelPort(t *testing.T) {
+	m := newTestManager(t, "", "")
+	llm, got := mockLLM(t, nil)
+	const hexID = "0123456789abcdef0123456789abcdef"
+	_, llmPortStr, _ := net.SplitHostPort(strings.TrimPrefix(llm.URL, "http://"))
+	llmPort, _ := strconv.Atoi(llmPortStr)
+	m.SetTunnelPort(llmPort + 1) // the mock LLM is not the daemon's tunnel route
+	remote := graph.Ref{Machine: "m9", Node: "eeeeee5555555555", Port: "llm"}
+	base, key := startNode(t, m, "n1", nil, online(remote, llm.URL+"/t/"+hexID+"/v1", "remote"))
+	res, body := send(t, http.MethodPost, base+"/v1/chat/completions", key, chat("remote"))
+	openAIError(t, res, body, http.StatusServiceUnavailable)
+	none(t, got)
+
+	m.SetTunnelPort(llmPort)
+	base, key = startNode(t, m, "n1", nil, online(remote, llm.URL+"/t/"+hexID+"/v1", "remote"))
+	res, body = send(t, http.MethodPost, base+"/v1/chat/completions", key, chat("remote"))
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("pinned port = %d %s", res.StatusCode, body)
+	}
+	next(t, got)
+
+	for raw, ok := range map[string]bool{
+		"http://127.0.0.1:7717/t/" + hexID + "/v1": true,
+		"http://localhost:7717/t/" + hexID + "/v1": true,
+		"http://127.0.0.1:7718/t/" + hexID + "/v1": false,
+		"http://127.0.0.1/t/" + hexID + "/v1":      false,
+	} {
+		if got := validAPIBase(raw, true, 7717) != nil; got != ok {
+			t.Errorf("validAPIBase(%q, remote, 7717) = %v, want %v", raw, got, ok)
+		}
+	}
+	if validAPIBase("http://127.0.0.1:1234/v1", false, 7717) == nil {
+		t.Error("a local wire is not pinned to the tunnel port")
 	}
 }
