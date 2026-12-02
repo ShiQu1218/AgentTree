@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os/exec"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -317,8 +318,14 @@ func (p *processRuntime) apply(ctx context.Context, n *processNode, r resolve.Re
 		if err != nil {
 			return err
 		}
-		if _, err = p.command(ctx, r.Node.ID, args, false); err != nil {
-			return fmt.Errorf("Load model: %w", err)
+		if p.isLoaded(ctx, r) {
+			p.logs.Add(r.Node.ID, "Model already loaded; reusing it.")
+		} else if _, err = p.command(ctx, r.Node.ID, args, false); err != nil {
+			// A model loaded by hand (or by a racing load) makes load fail with "already exists"; that is success.
+			if ctx.Err() != nil || !p.isLoaded(ctx, r) {
+				return fmt.Errorf("Load model: %w", err)
+			}
+			p.logs.Add(r.Node.ID, "Model already loaded; reusing it.")
 		}
 	}
 	outputs := map[string]json.RawMessage{}
@@ -524,9 +531,39 @@ func (p *processRuntime) Call(ctx context.Context, node graph.Node, name string,
 	if err != nil {
 		return nil, err
 	}
+	result, err := p.list(ctx, node.ID, args, p.spec.models)
+	if err != nil {
+		return nil, err
+	}
+	return marshal(result), nil
+}
+
+// isLoaded reports whether the loaded command lists the match value; any failure counts as not loaded.
+func (p *processRuntime) isLoaded(ctx context.Context, r resolve.Request) bool {
+	if len(p.spec.commands["loaded"]) == 0 {
+		return false
+	}
+	args, err := ExpandCommand(p.spec.commands["loaded"], r)
+	if err != nil {
+		return false
+	}
+	match, err := ExpandPlaceholders(p.spec.loaded.match, r)
+	if err != nil {
+		return false
+	}
+	values, err := p.list(ctx, r.Node.ID, args, p.spec.loaded)
+	if err != nil {
+		p.logs.Add(r.Node.ID, "Cannot list loaded models: "+err.Error())
+		return false
+	}
+	return slices.Contains(values, match)
+}
+
+// list runs a command that prints a JSON list and returns each item's value per spec.
+func (p *processRuntime) list(ctx context.Context, id string, args []string, spec listSpec) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	raw, err := p.command(ctx, node.ID, args, true)
+	raw, err := p.command(ctx, id, args, true)
 	if err != nil {
 		return nil, err
 	}
@@ -534,21 +571,21 @@ func (p *processRuntime) Call(ctx context.Context, node graph.Node, name string,
 	if err = json.Unmarshal(raw, &value); err != nil {
 		return nil, errors.New("Models command must return a JSON list")
 	}
-	if p.spec.modelList != "" {
-		for _, key := range strings.Split(p.spec.modelList, ".") {
+	if spec.list != "" {
+		for _, key := range strings.Split(spec.list, ".") {
 			object, _ := value.(map[string]any)
 			var ok bool
 			if value, ok = object[key]; !ok {
-				return nil, fmt.Errorf("Models response is missing list path %q", p.spec.modelList)
+				return nil, fmt.Errorf("Models response is missing list path %q", spec.list)
 			}
 		}
 	}
 	models, ok := value.([]any)
 	if !ok {
-		if p.spec.modelList == "" {
+		if spec.list == "" {
 			return nil, errors.New("Models command must return a JSON list")
 		}
-		return nil, fmt.Errorf("Models command must return a JSON list (list path %q)", p.spec.modelList)
+		return nil, fmt.Errorf("Models command must return a JSON list (list path %q)", spec.list)
 	}
 	result := []string{}
 	for _, model := range models {
@@ -561,14 +598,14 @@ func (p *processRuntime) Call(ctx context.Context, node graph.Node, name string,
 			return nil, errors.New("Models must be strings or objects with id, name or path")
 		}
 		value := ""
-		if p.spec.modelValue != "" {
+		if spec.value != "" {
 			var v any = object
-			for _, key := range strings.Split(p.spec.modelValue, ".") {
+			for _, key := range strings.Split(spec.value, ".") {
 				o, _ := v.(map[string]any)
 				v = o[key]
 			}
 			if value, _ = v.(string); value == "" {
-				return nil, fmt.Errorf("Model object needs a string at %q", p.spec.modelValue)
+				return nil, fmt.Errorf("Model object needs a string at %q", spec.value)
 			}
 			result = append(result, value)
 			continue
@@ -584,5 +621,5 @@ func (p *processRuntime) Call(ctx context.Context, node graph.Node, name string,
 		}
 		result = append(result, value)
 	}
-	return marshal(result), nil
+	return result, nil
 }

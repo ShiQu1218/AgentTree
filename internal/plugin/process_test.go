@@ -319,6 +319,64 @@ func TestProcessErrors(t *testing.T) {
 	}
 }
 
+func TestProcessReusesLoadedModel(t *testing.T) {
+	binary := fakeEngine(t)
+	for _, tc := range []struct{ name, loaded, load, state, message string }{
+		{name: "already loaded", loaded: `[{"identifier":"other"},{"identifier":"first"}]`, load: "unknown", state: resolve.StateOK},
+		{name: "load says already exists", loaded: `[]`, load: "exists", state: resolve.StateOK},
+		{name: "another model loaded", loaded: `[{"identifier":"other"}]`, load: "unknown", state: resolve.StateError, message: "unknown command"},
+		{name: "loaded command fails", loaded: `not json`, load: "unknown", state: resolve.StateError, message: "unknown command"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, p, r, _, pidFile, _, _ := processFixture(t, binary)
+			psFile := filepath.Join(t.TempDir(), "ps.json")
+			if err := os.WriteFile(psFile, []byte(tc.loaded), 0600); err != nil {
+				t.Fatal(err)
+			}
+			p.spec.commands["loaded"] = []string{binary, "json", psFile}
+			p.spec.loaded = listSpec{value: "identifier", match: "{field.model}"}
+			p.spec.commands["load"] = []string{binary, tc.load, psFile, "{field.model}"}
+			result := waitProcess(t, p, r, tc.state, tc.message)
+			if tc.state == resolve.StateOK {
+				if !strings.Contains(string(result.Outputs["llm"]), `"model":"first"`) {
+					t.Fatalf("offers: %+v", result)
+				}
+				if !strings.Contains(strings.Join(p.logs.Lines(r.Node.ID), "\n"), "Model already loaded") {
+					t.Fatal("reuse was not logged")
+				}
+				if !processAlive(readPID(t, pidFile)) {
+					t.Fatal("engine stopped after reusing a loaded model")
+				}
+			}
+		})
+	}
+}
+
+func TestProcessLoadedValidation(t *testing.T) {
+	for _, tc := range []struct {
+		loaded any
+		load   string
+	}{
+		{"tool ps", "tool load"},
+		{map[string]any{"command": "tool ps", "value": "identifier"}, "tool load"},
+		{map[string]any{"command": "tool ps", "match": "{field.missing}"}, "tool load"},
+		{map[string]any{"command": "tool ps", "match": "x", "typo": "y"}, "tool load"},
+		{map[string]any{"command": "tool ps", "match": "x"}, ""},
+	} {
+		raw := map[string]any{"start": "tool", "health": "http://127.0.0.1/", "loaded": tc.loaded}
+		if tc.load != "" {
+			raw["load"] = tc.load
+		}
+		if _, err := parseProcess(raw, graph.Type{}); err == nil {
+			t.Fatalf("accepted invalid loaded: %#v", tc)
+		}
+	}
+	spec, err := parseProcess(map[string]any{"start": "tool", "health": "http://127.0.0.1/", "load": "tool load", "loaded": map[string]any{"command": "tool ps --json", "value": "identifier", "match": "m"}}, graph.Type{})
+	if err != nil || spec.loaded.value != "identifier" || spec.loaded.match != "m" || len(spec.commands["loaded"]) != 3 {
+		t.Fatalf("valid loaded: %+v %v", spec.loaded, err)
+	}
+}
+
 func TestProcessValidation(t *testing.T) {
 	for _, tc := range []struct{ body, want string }{
 		{"start: tool\nhealth: http://192.168.1.1/health", "loopback"},

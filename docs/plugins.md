@@ -154,6 +154,7 @@ process:
   # or:   {command: "{field.cli} list --json", list: data.models, value: id}   # dotted list path (omit when the output is the array itself); value = key used as each option's value (default: id, then name, then path)
   startTimeout: 30m                                           # optional: how long health may fail after start (1s–1h, default 120s)
   load:   "{field.cli} load {field.model} --ctx {field.context}"    # optional, after health passes
+  loaded: {command: "{field.cli} ps --json", value: identifier, match: "{field.model}"}   # optional, needs load: models already in memory
   status:                                                     # optional, needs a status output
     url: http://127.0.0.1:1234/v1/stats
     rows: {Model: model.id, Speed: rates.tok_s}               # label: dotted JSON key
@@ -172,6 +173,10 @@ process:
   start or stop it.
 - `models` must print a JSON list of strings or of objects with `id`, `name`
   or `path` (or the key named by `value`).
+- With `loaded`, AgentTree skips `load` when `match` is among the listed
+  values, and treats a failed `load` as success when the model shows up there
+  afterwards (for example "already exists" for a model loaded by hand).
+  `list` and `value` work as in `models`.
 - The engine refuses to start while a `{field.*}` used by `start` or `load` is
   empty, reporting `Choose <label> before starting.`
 - If health still fails after `startTimeout`, the engine is stopped. Raise it

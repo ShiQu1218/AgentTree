@@ -45,6 +45,13 @@ func main() {
 			panic(err)
 		}
 		fmt.Println("loaded", os.Args[3:])
+	case "exists":
+		// Mimic "lms load" when the identifier is taken: the model shows up as loaded, and load fails.
+		if err := os.WriteFile(os.Args[2], []byte(`[{"identifier":"`+os.Args[3]+`"}]`), 0600); err != nil {
+			panic(err)
+		}
+		fmt.Fprintln(os.Stderr, "Error: A model with identifier", os.Args[3], "already exists")
+		os.Exit(1)
 	case "stop", "notify":
 		target := os.Args[2]
 		if os.Args[1] == "stop" {
