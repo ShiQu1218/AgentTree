@@ -14,6 +14,37 @@ async function makeJpeg(page: Page, width: number, height = 2): Promise<Buffer> 
   return Buffer.from(data, "base64");
 }
 
+/**
+ * Opens the page with a remote-desktop stream and control socket that are ready to control.
+ * React StrictMode mounts effects twice in dev, so the page first opens a socket pair it closes at once;
+ * every socket that connects during startup gets the hello and frame, and the last (live) pair is returned.
+ */
+async function openRemoteDesktop(page: Page, frame: { width: number; height: number; jpeg: Buffer }) {
+  let stream: WebSocketRoute | undefined;
+  let control: WebSocketRoute | undefined;
+  let startup = true;
+  const received: Record<string, unknown>[] = [];
+  await page.routeWebSocket("**/api/v1/m/self/screen/stream/ws", (ws) => {
+    stream = ws;
+    if (!startup) return;
+    ws.send(JSON.stringify({ type: "hello", version: 1 }));
+    ws.send(JSON.stringify({ type: "frame", width: frame.width, height: frame.height }));
+    ws.send(frame.jpeg);
+  });
+  await page.routeWebSocket("**/api/v1/m/self/screen/control/ws", (ws) => {
+    control = ws;
+    ws.onMessage((msg) => {
+      if (typeof msg === "string") received.push(JSON.parse(msg) as Record<string, unknown>);
+    });
+    if (startup) ws.send(JSON.stringify({ type: "hello", version: 1, controlAllowed: true, clipboardAllowed: true }));
+  });
+  await page.goto("/");
+  // Enabled needs the hello and a frame on the live pair, which connects after the discarded one.
+  await expect(page.getByRole("button", { name: "Control", exact: true })).toBeEnabled();
+  startup = false;
+  return { stream: stream!, control: control!, received };
+}
+
 test("screen frames update, release object URLs, resize, and clear on lost signal", async ({ page }) => {
   await page.addInitScript(() => {
     const listeners: Record<string, ((event: { data: string }) => void)[]> = {};
@@ -171,31 +202,8 @@ test("remote desktop stream metadata+frame pairing, input events, IME, and focus
     await route.fulfill({ json: { allowScreenView: true, allowScreenControl: true, allowClipboard: true } });
   });
 
-  let streamWs: WebSocketRoute | undefined;
-  let controlWs: WebSocketRoute | undefined;
-  const received: Record<string, unknown>[] = [];
-
-  await page.routeWebSocket("**/api/v1/m/self/screen/stream/ws", (ws) => {
-    streamWs = ws;
-  });
-  await page.routeWebSocket("**/api/v1/m/self/screen/control/ws", (ws) => {
-    controlWs = ws;
-    ws.onMessage((msg) => {
-      if (typeof msg === "string") {
-        received.push(JSON.parse(msg) as Record<string, unknown>);
-      }
-    });
-  });
-
-  await page.goto("/");
-  await expect.poll(() => Boolean(streamWs && controlWs)).toBe(true);
-
-  streamWs!.send(JSON.stringify({ type: "hello", version: 1 }));
-  controlWs!.send(JSON.stringify({ type: "hello", version: 1, controlAllowed: true, clipboardAllowed: true }));
-
-  // Send 16:9 frame metadata + JPEG binary; inside 480x276 img box, top/bottom have 3px letterbox bars, or use 4:1 aspect ratio for prominent top/bottom letterbox bars.
-  streamWs!.send(JSON.stringify({ type: "frame", width: 1600, height: 400 }));
-  streamWs!.send(await makeJpeg(page, 16, 4));
+  // A 4:1 frame leaves prominent top/bottom letterbox bars inside the 480x276 img box.
+  const { stream: streamWs, control: controlWs, received } = await openRemoteDesktop(page, { width: 1600, height: 400, jpeg: await makeJpeg(page, 16, 4) });
 
   const image = page.getByRole("img", { name: "Screen view", exact: true });
   await expect(image).toBeVisible();
@@ -409,28 +417,7 @@ test("remote desktop clipboard ack-before-paste, echo suppression, and permissio
     await route.fulfill({ json: { allowScreenView: true, allowScreenControl: true, allowClipboard: true } });
   });
 
-  let streamWs: WebSocketRoute | undefined;
-  let controlWs: WebSocketRoute | undefined;
-  const received: Record<string, unknown>[] = [];
-
-  await page.routeWebSocket("**/api/v1/m/self/screen/stream/ws", (ws) => {
-    streamWs = ws;
-  });
-  await page.routeWebSocket("**/api/v1/m/self/screen/control/ws", (ws) => {
-    controlWs = ws;
-    ws.onMessage((msg) => {
-      if (typeof msg === "string") {
-        received.push(JSON.parse(msg) as Record<string, unknown>);
-      }
-    });
-  });
-
-  await page.goto("/");
-  await expect.poll(() => Boolean(streamWs && controlWs)).toBe(true);
-  streamWs!.send(JSON.stringify({ type: "hello", version: 1 }));
-  streamWs!.send(JSON.stringify({ type: "frame", width: 1920, height: 1080 }));
-  streamWs!.send(await makeJpeg(page, 16, 9));
-  controlWs!.send(JSON.stringify({ type: "hello", version: 1, controlAllowed: true, clipboardAllowed: true }));
+  const { control: controlWs, received } = await openRemoteDesktop(page, { width: 1920, height: 1080, jpeg: await makeJpeg(page, 16, 9) });
 
   await page.getByRole("button", { name: "Control", exact: true }).click();
   controlWs!.send(JSON.stringify({ type: "control", state: "granted" }));
