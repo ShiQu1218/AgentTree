@@ -45,6 +45,15 @@ func main() {
 			panic(err)
 		}
 		fmt.Println("loaded", os.Args[3:])
+	case "unload":
+		// Append the identifier to a log, so tests see every unload in order.
+		f, err := os.OpenFile(os.Args[2], os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+		if err != nil {
+			panic(err)
+		}
+		fmt.Fprintln(f, os.Args[3])
+		f.Close()
+		fmt.Println("unloaded", os.Args[3])
 	case "exists":
 		// Mimic "lms load" when the identifier is taken: the model shows up as loaded, and load fails.
 		if err := os.WriteFile(os.Args[2], []byte(`[{"identifier":"`+os.Args[3]+`"}]`), 0600); err != nil {

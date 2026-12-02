@@ -124,6 +124,8 @@ type processNode struct {
 	serverKey string
 	stop      []string
 	writer    *nodeLogWriter
+	// unload frees the model this node loaded itself; nil when it loaded none or adopted one.
+	unload []string
 }
 
 func (p *processRuntime) Resolve(_ context.Context, r resolve.Request) (resolve.Result, error) {
@@ -249,6 +251,21 @@ func (p *processRuntime) stop(n *processNode, id string) {
 	n.writer = nil
 }
 
+// unload frees the model this node loaded itself; a model it only adopted is never touched.
+func (p *processRuntime) unload(n *processNode, id string) {
+	if len(n.unload) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if _, err := p.command(ctx, id, n.unload, false); err != nil {
+		p.logs.Add(id, "Unload failed: "+err.Error())
+	} else {
+		p.logs.Add(id, "Unloaded the model this node loaded.")
+	}
+	n.unload = nil
+}
+
 func (p *processRuntime) apply(ctx context.Context, n *processNode, r resolve.Request, generation uint64) error {
 	enabled := true
 	for _, f := range p.typ.Fields {
@@ -261,6 +278,7 @@ func (p *processRuntime) apply(ctx context.Context, n *processNode, r resolve.Re
 		}
 	}
 	if !enabled {
+		p.unload(n, r.Node.ID)
 		p.stop(n, r.Node.ID)
 		p.publish(n, r.Node.ID, generation, resolve.Result{Status: resolve.Status{State: resolve.StateOK, Message: "Off"}})
 		return nil
@@ -318,6 +336,13 @@ func (p *processRuntime) apply(ctx context.Context, n *processNode, r resolve.Re
 		if err != nil {
 			return err
 		}
+		unload, err := ExpandCommand(p.spec.commands["unload"], r)
+		if err != nil {
+			return err
+		}
+		if !slices.Equal(n.unload, unload) {
+			p.unload(n, r.Node.ID) // another model: free the one this node loaded first
+		}
 		if p.isLoaded(ctx, r) {
 			p.logs.Add(r.Node.ID, "Model already loaded; reusing it.")
 		} else if _, err = p.command(ctx, r.Node.ID, args, false); err != nil {
@@ -326,6 +351,8 @@ func (p *processRuntime) apply(ctx context.Context, n *processNode, r resolve.Re
 				return fmt.Errorf("Load model: %w", err)
 			}
 			p.logs.Add(r.Node.ID, "Model already loaded; reusing it.")
+		} else if len(unload) > 0 {
+			n.unload = unload
 		}
 	}
 	outputs := map[string]json.RawMessage{}

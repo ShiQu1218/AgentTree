@@ -531,3 +531,61 @@ func TestExplainMissingNamesTheProgramField(t *testing.T) {
 		t.Fatal("other errors must pass through")
 	}
 }
+
+func TestProcessUnloadsOnlyModelsItLoaded(t *testing.T) {
+	binary := fakeEngine(t)
+	for _, tc := range []struct {
+		name, loaded, load string
+		want               string // unload log after switching first -> second -> off
+	}{
+		{name: "loaded by this node", loaded: `[]`, load: "load", want: "first\nsecond\n"},
+		{name: "first adopted from a manual load", loaded: `[{"identifier":"first"}]`, load: "load", want: "second\n"},
+		{name: "load reports already exists", loaded: `[]`, load: "exists", want: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, p, r, _, _, _, _ := processFixture(t, binary)
+			dir := t.TempDir()
+			psFile, unloadFile := filepath.Join(dir, "ps.json"), filepath.Join(dir, "unload.log")
+			if err := os.WriteFile(psFile, []byte(tc.loaded), 0600); err != nil {
+				t.Fatal(err)
+			}
+			p.spec.commands["loaded"] = []string{binary, "json", psFile}
+			p.spec.loaded = listSpec{value: "identifier", match: "{field.model}"}
+			// "load" writes the args list to psFile, which never matches as loaded, so each switch loads.
+			p.spec.commands["load"] = []string{binary, tc.load, filepath.Join(dir, "load.json"), "{field.model}"}
+			if tc.load == "exists" {
+				p.spec.commands["load"][2] = psFile
+			}
+			p.spec.commands["unload"] = []string{binary, "unload", unloadFile, "{field.model}"}
+			unloaded := func() string {
+				raw, err := os.ReadFile(unloadFile)
+				if err != nil && !errors.Is(err, fs.ErrNotExist) {
+					t.Fatal(err)
+				}
+				return strings.ReplaceAll(string(raw), "\r\n", "\n")
+			}
+
+			waitProcess(t, p, r, resolve.StateOK, "")
+			if got := unloaded(); got != "" {
+				t.Fatalf("unloaded before any switch: %q", got)
+			}
+			r.Node.Fields = map[string]any{"enabled": true, "model": "second"}
+			waitProcess(t, p, r, resolve.StateOK, "")
+			r.Node.Fields = map[string]any{"enabled": false, "model": "second"}
+			waitProcess(t, p, r, resolve.StateOK, "Off")
+			if got := unloaded(); got != tc.want {
+				t.Fatalf("unloads = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestProcessUnloadValidation(t *testing.T) {
+	if _, err := parseProcess(map[string]any{"start": "tool", "health": "http://127.0.0.1/", "unload": "tool unload m"}, graph.Type{}); err == nil {
+		t.Fatal("accepted unload without load")
+	}
+	spec, err := parseProcess(map[string]any{"start": "tool", "health": "http://127.0.0.1/", "load": "tool load", "unload": "tool unload m"}, graph.Type{})
+	if err != nil || len(spec.commands["unload"]) != 3 {
+		t.Fatalf("valid unload: %v %v", spec.commands, err)
+	}
+}
