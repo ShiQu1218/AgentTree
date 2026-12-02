@@ -1,5 +1,5 @@
 name: lmstudio
-version: 0.2.1
+version: 0.2.2
 nodes:
   - type: lmstudio.engine
     title: LM Studio
@@ -24,6 +24,8 @@ nodes:
       health: http://127.0.0.1:1234/v1/models
       # "lms load" takes the modelKey; the default id/name/path pick would choose the file path.
       models: {command: "{field.cli} ls --llm --json", value: modelKey}
+      # A model the user already loaded (same identifier) is reused instead of failing with "already exists".
+      loaded: {command: "{field.cli} ps --json", value: identifier, match: "{field.model}"}
       load: "{field.cli} load {field.model} --identifier {field.model} --context-length {field.context} -y"
       # shortcut: LM Studio's model metadata is an array; add live rows when the process schema can select a model.
       offer:
