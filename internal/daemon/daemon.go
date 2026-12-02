@@ -527,8 +527,9 @@ func (d *daemon) adopt(self tailnet.Machine) {
 }
 
 // watch keeps the identity and the tailnet listener in step with Tailscale. networkChanged
-// runs when the address moves to a new one, or once after tailnetFailLimit failed polls in a
-// row, so a brief Tailscale flap does not rebind every llm-api listener.
+// runs when the address moves to a new one, once after tailnetFailLimit failed polls in a
+// row, and once when polls succeed again after failing (so a listener that died is rebuilt).
+// During a brief flap llm-api keeps its address, so it is not told the address went away.
 func (d *daemon) watch(ctx context.Context, handler http.Handler, networkChanged func()) {
 	if d.link != nil && d.link.WithoutTailscale() {
 		return
@@ -545,8 +546,10 @@ func (d *daemon) watch(ctx context.Context, handler http.Handler, networkChanged
 		if st, err := d.source.refresh(ctx); err == nil {
 			d.adopt(st.Self)
 			d.bind(handler)
+			// After failed polls the llm-api listener may have died even if the address is unchanged.
+			recovered := failures > 0
 			failures = 0
-			if ip := d.selfIP(); ip != "" && d.setLLMIP(ip) {
+			if ip := d.selfIP(); ip != "" && (d.setLLMIP(ip) || recovered) {
 				networkChanged()
 			}
 		} else {

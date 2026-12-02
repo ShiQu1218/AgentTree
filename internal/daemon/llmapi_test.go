@@ -294,16 +294,18 @@ func TestWatchDebouncesNetworkChanges(t *testing.T) {
 	}
 	p0 := src.set(func(f *flappySource) { f.failNext = tailnetFailLimit - 1 })
 	after(tailnetFailLimit + 2)
-	expect(1) // a short flap back to the same address is not a change
+	expect(2) // a short flap back to the same address notifies once, so a dead listener rebinds
+	after(3)
+	expect(2) // and only once
 	for i := 1; i < tailnetFailLimit; i++ {
 		if got := seenAfter(p0, i); got != old {
 			t.Fatalf("during a blip, after %d failed polls llm-api saw %q, want %q", i, got, old)
 		}
 	}
 	p0 = src.set(func(f *flappySource) { f.down = true })
-	eventuallyLong(t, "Tailscale down", func() bool { return notified.Load() == 2 })
+	eventuallyLong(t, "Tailscale down", func() bool { return notified.Load() == 3 })
 	after(5)
-	expect(2) // once, not on every failed poll
+	expect(3) // once, not on every failed poll
 	for i := 1; i < tailnetFailLimit; i++ {
 		if got := seenAfter(p0, i); got != old {
 			t.Fatalf("after %d failed polls llm-api saw %q, want %q", i, got, old)
@@ -313,7 +315,7 @@ func TestWatchDebouncesNetworkChanges(t *testing.T) {
 		t.Fatalf("after %d failed polls llm-api saw %q, want no address", tailnetFailLimit, got)
 	}
 	src.set(func(f *flappySource) { f.down = false })
-	eventuallyLong(t, "Tailscale back", func() bool { return notified.Load() == 3 })
+	eventuallyLong(t, "Tailscale back", func() bool { return notified.Load() == 4 })
 	if got := d.llmTailnetIP() + "|" + d.selfDNS(); got != old {
 		t.Fatalf("after recovery llm-api sees %q, want %q", got, old)
 	}
