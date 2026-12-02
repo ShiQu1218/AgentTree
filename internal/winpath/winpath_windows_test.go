@@ -18,6 +18,8 @@ func TestLocal(t *testing.T) {
 		`\\.\PhysicalDrive0`:      false,
 		`\??\C:\Windows`:          false,
 		`C:\work\CON`:             false,
+		`C:CON`:                   false,
+		`C:nul.txt`:               false,
 		`C:\work\nul.txt`:         false,
 		`C:\work\COM1`:            false,
 		`C:\work\LPT²`:            false,

@@ -22,6 +22,9 @@ func Local(path string) bool {
 			return false
 		}
 	}
+	if len(slashed) > 1 && slashed[1] == ':' {
+		slashed = slashed[2:] // so C:CON is checked as CON
+	}
 	for _, part := range strings.Split(slashed, `\`) {
 		if part == "" || part == "." || part == ".." {
 			continue

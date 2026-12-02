@@ -35,10 +35,17 @@ func writePID(dir string) (func(), error) {
 // removeStaleMCPConfigs deletes session MCP configs (they embed live grant URLs)
 // left by a daemon that was killed; no session runs yet, so none are in use.
 func removeStaleMCPConfigs(dir string) {
-	stale, _ := filepath.Glob(filepath.Join(dir, "mcp-*.json"))
-	for _, path := range stale {
-		if err := os.Remove(path); err != nil {
-			log.Printf("remove stale MCP config %s: %v", path, err)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		log.Printf("scan for stale MCP configs: %v", err)
+		return
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.Type().IsRegular() && strings.HasPrefix(name, "mcp-") && strings.HasSuffix(name, ".json") {
+			if err := os.Remove(filepath.Join(dir, name)); err != nil {
+				log.Printf("remove stale MCP config %s: %v", name, err)
+			}
 		}
 	}
 }
