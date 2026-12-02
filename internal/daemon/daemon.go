@@ -24,6 +24,7 @@ import (
 	"github.com/ShiQu1218/AgentTree/internal/cloudflare"
 	"github.com/ShiQu1218/AgentTree/internal/event"
 	"github.com/ShiQu1218/AgentTree/internal/graph"
+	"github.com/ShiQu1218/AgentTree/internal/install"
 	"github.com/ShiQu1218/AgentTree/internal/llmapi"
 	"github.com/ShiQu1218/AgentTree/internal/mesh"
 	"github.com/ShiQu1218/AgentTree/internal/metrics"
@@ -69,6 +70,8 @@ type Options struct {
 	TestShell       bool // tests only: register test.shell; never exposed by the CLI
 	InstallPlugin   func(context.Context, string, string, bool) (plugin.Info, error)
 	UninstallPlugin func(string) error
+	Elevation       func() install.ElevationStatus // nil: no administrator-mode setting
+	SetElevation    func(enabled bool) error
 }
 
 // Core is what node type providers build on.
@@ -317,6 +320,8 @@ func Run(ctx context.Context, o Options) error {
 		DataDir:         o.DataDir,
 		InstallPlugin:   o.InstallPlugin,
 		UninstallPlugin: o.UninstallPlugin,
+		Elevation:       o.Elevation,
+		SetElevation:    o.SetElevation,
 	})
 
 	protected := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

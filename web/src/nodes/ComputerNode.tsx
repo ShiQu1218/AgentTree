@@ -3,6 +3,7 @@ import { text } from "../i18n";
 import { useContext, useEffect, useRef, useState } from "react";
 import { accessSettings, browseLocal, screenSettings, type AccessSettings } from "../api";
 import { FolderBrowser } from "./Path";
+import { ElevationSetting } from "./ElevationSetting";
 import { lastSeenAgo } from "../lastSeen";
 import { ActionsContext } from "./Title";
 
@@ -205,6 +206,7 @@ export function ComputerFace({ data }: { data: NodeData }) {
         <details className="node-section nodrag" onKeyDown={(e) => e.stopPropagation()}>
           <summary>{text.sharingAccess}</summary>
           {machine.self && <ScreenSetting />}
+          {machine.self && <ElevationSetting />}
           <AccessSetting data={data} />
         </details>
       )}

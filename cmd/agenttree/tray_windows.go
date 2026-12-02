@@ -11,6 +11,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/ShiQu1218/AgentTree/internal/install"
 	"golang.org/x/sys/windows"
 )
 
@@ -75,6 +76,8 @@ var (
 	procGetCursorPos        = user32.NewProc("GetCursorPos")
 	procRegisterWindowMsgW  = user32.NewProc("RegisterWindowMessageW")
 	procShellNotifyIconW    = shell32.NewProc("Shell_NotifyIconW")
+
+	procChangeWindowMessageFilterEx = user32.NewProc("ChangeWindowMessageFilterEx")
 )
 
 type wndClassExW struct {
@@ -250,6 +253,11 @@ func (c *trayController) init() bool {
 	)
 	if hwnd == 0 {
 		return false
+	}
+	// In elevated mode UIPI drops messages from standard processes; let "agenttree stop" still close it.
+	if install.ProcessElevated() {
+		const msgfltAllow = 1
+		procChangeWindowMessageFilterEx.Call(hwnd, wmClose, msgfltAllow, 0)
 	}
 
 	hIcon, custom := createTrayIcon()

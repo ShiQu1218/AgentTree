@@ -34,22 +34,44 @@ func target() (string, error) {
 }
 
 func register(path string) error {
-	if err := registerAs(runValue, path); err != nil {
+	if ElevatedModeEnabled() {
+		// The elevated sign-in task starts AgentTree; a Run entry would start a second, standard daemon.
+		if err := clearRunValue(); err != nil {
+			return err
+		}
+	} else if err := setRunValue(path); err != nil {
 		return err
 	}
-	_ = ensureUserPath(filepath.Dir(path))
-	_ = createShortcuts(path)
+	addToShell(path)
 	return StartDetached(path)
 }
 
+// addToShell and removeFromShell put AgentTree on the user's Path and in the Start Menu and
+// on the desktop, and take it off again; replaced in tests.
+var (
+	addToShell = func(path string) {
+		_ = ensureUserPath(filepath.Dir(path))
+		_ = createShortcuts(path)
+	}
+	removeFromShell = func() {
+		if installed, err := target(); err == nil {
+			_ = removeUserPath(filepath.Dir(installed))
+		}
+		_ = removeShortcuts()
+	}
+)
+
 func unregister() error {
-	if err := unregisterAs(runValue); err != nil {
+	if ElevatedModeEnabled() {
+		_, _ = schtasks("/End", "/TN", elevatedTask) // the daemon it started must stop before its binary is removed
+		if _, err := schtasks("/Delete", "/TN", elevatedTask, "/F"); err != nil {
+			return fmt.Errorf("remove the elevated sign-in task (run \"agenttree unelevate\" first): %w", err)
+		}
+	}
+	if err := clearRunValue(); err != nil {
 		return err
 	}
-	if installed, err := target(); err == nil {
-		_ = removeUserPath(filepath.Dir(installed))
-	}
-	_ = removeShortcuts()
+	removeFromShell()
 	return nil
 }
 
@@ -219,7 +241,16 @@ func unregisterAs(name string) error {
 }
 
 // StartDetached starts "<exe> run" with no console window and returns at once.
+// In elevated mode the installed binary starts through its elevated task instead.
 func StartDetached(exe string) error {
+	if startsElevated(exe) {
+		return runElevatedTask()
+	}
+	return startProcess(exe)
+}
+
+// startProcess is replaced in tests.
+var startProcess = func(exe string) error {
 	cmd := exec.Command(exe, "run")
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW | windows.CREATE_NEW_PROCESS_GROUP, HideWindow: true}
 	if err := cmd.Start(); err != nil {
@@ -232,6 +263,7 @@ func StartDetached(exe string) error {
 // not replace or delete a program that is running. Other commands of that binary,
 // such as the "agenttree update" waiting for this install, keep running.
 func stopRunning(installed string) {
+	endElevatedTask()
 	for _, p := range daemonProcesses(installed, strings.EqualFold) {
 		_ = p.Kill()
 	}

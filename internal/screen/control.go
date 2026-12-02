@@ -1113,7 +1113,7 @@ func (l *controllerLease) executeAction(act controlAction) bool {
 				// UIPI drops input while an elevated window has focus; keep the lease so control resumes once it closes.
 				if now := time.Now(); now.Sub(l.lastBlockedNotice) >= inputBlockedNoticeInterval {
 					l.lastBlockedNotice = now
-					l.session.sendError("input_blocked", "An elevated window (such as Task Manager or a UAC prompt) is in the foreground on the remote computer, so Windows blocks remote input. Close it there, or run AgentTree as administrator to control elevated windows.")
+					l.session.sendError("input_blocked", "An elevated window (such as Task Manager or a UAC prompt) is in the foreground on the remote computer, so Windows blocks remote input. Close it there, or turn on administrator mode on that computer (\"agenttree elevate\") to control elevated windows.")
 				}
 				return true
 			}

@@ -22,11 +22,17 @@ func isDaemon(pid, self, parent int32, exe string, args []string, installed stri
 
 // daemonProcesses lists the running daemons started from installed.
 func daemonProcesses(installed string, samePath func(a, b string) bool) []*process.Process {
+	return daemonProcessesExcept(installed, samePath, int32(os.Getppid()))
+}
+
+// daemonProcessesExcept lists the running daemons started from installed, skipping this
+// process and parent. A parent of -1 skips no parent, for a helper that a daemon started.
+func daemonProcessesExcept(installed string, samePath func(a, b string) bool, parent int32) []*process.Process {
 	procs, err := process.Processes()
 	if err != nil {
 		return nil
 	}
-	self, parent := int32(os.Getpid()), int32(os.Getppid())
+	self := int32(os.Getpid())
 	var daemons []*process.Process
 	for _, p := range procs {
 		if p.Pid == self || p.Pid == parent {
