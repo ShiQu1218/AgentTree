@@ -1,9 +1,7 @@
 package llmapi
 
 import (
-	"context"
 	"errors"
-	"time"
 )
 
 // errModelBusy means the model AgentTree must unload for a switch kept serving other
@@ -61,27 +59,16 @@ func (m *Manager) busyLocked(engine string, c lmCatalog, own string) bool {
 	return false
 }
 
-// waitIdle waits until no request uses own on engine, then marks engine as unloading, so
-// no new request starts on own without taking the engine lock. The caller holds that lock
-// and clears the mark when the switch ends.
-func (m *Manager) waitIdle(ctx context.Context, engine string, c lmCatalog, own string) error {
-	timer := time.NewTimer(busyTimeout)
-	defer timer.Stop()
-	for {
-		m.mu.Lock()
-		if !m.busyLocked(engine, c, own) {
-			m.unloading[engine] = true
-			m.mu.Unlock()
-			return nil
-		}
-		idle := m.idle
-		m.mu.Unlock()
-		select {
-		case <-idle:
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-timer.C:
-			return errModelBusy
-		}
+// claimIdle marks engine as unloading when no request uses own, so no new request starts
+// on own without the engine lock, and returns nil; the caller holds that lock and clears
+// the mark when the switch ends. Otherwise it returns a channel that closes when a request
+// ends. While requests on own keep coming, a switch waits up to busyTimeout.
+func (m *Manager) claimIdle(engine string, c lmCatalog, own string) <-chan struct{} {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.busyLocked(engine, c, own) {
+		return m.idle
 	}
+	m.unloading[engine] = true
+	return nil
 }

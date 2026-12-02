@@ -125,3 +125,30 @@ func TestSwitchGivesUpWhileTheModelStaysBusy(t *testing.T) {
 		t.Fatalf("actions: %v", got)
 	}
 }
+
+func TestWaitingSwitchLetsTheLoadedModelServe(t *testing.T) {
+	m := newTestManager(t, "", "")
+	f := newFakeLMStudio(t, true, downloaded)
+	base, key := startNode(t, m, "n1", nil, withRoot(refA, f.URL, "qwen3-8b", nil))
+	stream := startStream(t, base, key, f, "gemma-3-12b")
+	other := postAsync(base, key, `{"model":"phi-4","messages":[]}`)
+	time.Sleep(100 * time.Millisecond)
+
+	m.mu.Lock()
+	for _, wb := range m.instances["n1"].wires {
+		wb.catalogAt = time.Time{} // stale: the request takes the engine lock
+	}
+	m.mu.Unlock()
+	chatOK(t, base, key, f, "gemma-3-12b")
+	if got := f.took(); len(got) != 0 {
+		t.Fatalf("acted while a stream used the model: %v", got)
+	}
+	release(f.gate)
+	streamDone(t, stream)
+	if r := await(t, other); r.status != http.StatusOK {
+		t.Fatalf("other model: %d %s", r.status, r.body)
+	}
+	if got := f.took(); !slices.Equal(got, []string{"stream end gemma-3-12b", "unload gemma-3-12b", "load phi-4 0"}) {
+		t.Fatalf("actions: %v", got)
+	}
+}
