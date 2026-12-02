@@ -255,23 +255,27 @@ func TestClientKeyTrustsProxyHeadersOnlyFromLoopback(t *testing.T) {
 	cf := map[string]string{"CF-Connecting-IP": "203.0.113.9"}
 	ts := map[string]string{"Tailscale-User-Login": "alice@example.com", "X-Forwarded-For": "100.64.0.1, 100.64.0.2"}
 	xff := map[string]string{"X-Forwarded-For": "100.64.0.1, 100.64.0.2"}
+	owner := map[string]string{}
+	viaCaddy := map[string]string{"X-Forwarded-For": "198.51.100.7"}
+	forged := map[string]string{"X-Forwarded-For": "198.51.100.7", "Tailscale-User-Login": "alice@example.com"}
 	for _, c := range []struct {
-		access, remote string
-		h              map[string]string
-		want           string
+		remote string
+		h      map[string]string
+		want   string
 	}{
-		{accessCloudflare, "127.0.0.1:5000", cf, "203.0.113.9"},
-		{accessCloudflare, "[::1]:5000", cf, "203.0.113.9"},
-		{accessCloudflare, "127.0.0.1:5000", nil, "127.0.0.1"},
-		{accessCloudflare, "192.0.2.5:5000", cf, "192.0.2.5"},
-		{accessTailnet, "127.0.0.1:5000", ts, "alice@example.com"},
-		{accessTailnet, "127.0.0.1:5000", xff, "100.64.0.2"},
-		{accessTailnet, "100.64.0.9:5000", ts, "100.64.0.9"},
-		{accessLAN, "127.0.0.1:5000", cf, "127.0.0.1"},
-		{accessLocal, "127.0.0.1:5000", xff, "127.0.0.1"},
+		{"127.0.0.1:5000", cf, "127.0.0.1|CF-Connecting-IP=203.0.113.9"},
+		{"[::1]:5000", cf, "::1|CF-Connecting-IP=203.0.113.9"},
+		{"127.0.0.1:5000", nil, "127.0.0.1"},
+		{"192.0.2.5:5000", cf, "192.0.2.5"},
+		{"127.0.0.1:5000", ts, "127.0.0.1|Tailscale-User-Login=alice@example.com|X-Forwarded-For=100.64.0.2"},
+		{"127.0.0.1:5000", xff, "127.0.0.1|X-Forwarded-For=100.64.0.2"},
+		{"100.64.0.9:5000", ts, "100.64.0.9"},
+		{"127.0.0.1:5000", owner, "127.0.0.1"},
+		{"127.0.0.1:5000", viaCaddy, "127.0.0.1|X-Forwarded-For=198.51.100.7"},
+		{"127.0.0.1:5000", forged, "127.0.0.1|Tailscale-User-Login=alice@example.com|X-Forwarded-For=198.51.100.7"},
 	} {
-		if got := clientKey(req(c.remote, c.h), c.access); got != c.want {
-			t.Errorf("clientKey(%s, %s, %v) = %q, want %q", c.access, c.remote, c.h, got, c.want)
+		if got := clientKey(req(c.remote, c.h)); got != c.want {
+			t.Errorf("clientKey(%s, %v) = %q, want %q", c.remote, c.h, got, c.want)
 		}
 	}
 }

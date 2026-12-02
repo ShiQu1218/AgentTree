@@ -74,10 +74,13 @@ func (l *authLimiter) size() int {
 	return len(l.clients)
 }
 
-// clientKey names the client a failed key is charged to. Headers set by a local reverse proxy
-// (cloudflared, tailscale serve) are trusted only on connections from loopback, where that
-// proxy runs; otherwise every client behind it would share one limit (R2).
-func clientKey(r *http.Request, access string) string {
+// clientKey names the client a failed key is charged to. On a loopback connection the
+// client may be behind a local reverse proxy (cloudflared, tailscale serve, Caddy, nginx)
+// in any access mode, so the key joins every client header such a proxy sets. A proxied
+// attacker then never shares the bucket of a direct local client, which sends none of them,
+// nor of a client behind another proxy, which sets a different last hop (R2). Forged
+// headers only move the forger into buckets of its own.
+func clientKey(r *http.Request) string {
 	ip, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		ip = r.RemoteAddr
@@ -85,21 +88,19 @@ func clientKey(r *http.Request, access string) string {
 	if parsed := net.ParseIP(ip); parsed == nil || !parsed.IsLoopback() {
 		return ip
 	}
-	switch access {
-	case accessCloudflare:
-		if v := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); v != "" {
-			return v
+	parts := []string{ip}
+	for _, name := range []string{"CF-Connecting-IP", "Tailscale-User-Login", "X-Real-Ip"} {
+		if v := strings.TrimSpace(r.Header.Get(name)); v != "" {
+			parts = append(parts, name+"="+v)
 		}
-	case accessTailnet:
-		if v := strings.TrimSpace(r.Header.Get("Tailscale-User-Login")); v != "" {
-			return v
-		}
-		if v := r.Header.Values("X-Forwarded-For"); len(v) > 0 {
+	}
+	for _, name := range []string{"X-Forwarded-For", "Forwarded"} {
+		if v := r.Header.Values(name); len(v) > 0 {
 			hops := strings.Split(v[len(v)-1], ",")
 			if last := strings.TrimSpace(hops[len(hops)-1]); last != "" {
-				return last
+				parts = append(parts, name+"="+last)
 			}
 		}
 	}
-	return ip
+	return strings.Join(parts, "|")
 }

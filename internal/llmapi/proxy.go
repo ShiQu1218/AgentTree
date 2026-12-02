@@ -167,7 +167,7 @@ func (m *Manager) serve(w http.ResponseWriter, r *http.Request, nodeID string, l
 		}
 		return
 	}
-	client := clientKey(r, cfg.access)
+	client := clientKey(r)
 	if limiter.blocked(client) {
 		h.Set("Retry-After", "60")
 		writeError(w, http.StatusTooManyRequests, "rate_limit_exceeded", "Too many requests with a wrong API key. Try again in a minute.")
