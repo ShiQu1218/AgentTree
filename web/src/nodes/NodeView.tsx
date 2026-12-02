@@ -2,7 +2,7 @@ import { Handle, NodeResizer, Position, type NodeProps } from "@xyflow/react";
 import { useContext, useRef, type ComponentType, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent } from "react";
 import type { FlowNode, NodeData } from "../graph";
 import { text } from "../i18n";
-import { ComputerFace } from "./ComputerNode";
+import { ComputerFace, ComputerMeta } from "./ComputerNode";
 import { AgentFace } from "./AgentNode";
 import { Fields } from "./Fields";
 import { LlmApiFace } from "./LlmApiNode";
@@ -81,6 +81,8 @@ export function NodeView({ data, selected }: NodeProps<FlowNode>) {
   // The host wire says where a node lives; it sits on the node's edge without a label.
   const hostIn = inputs.find((p) => p.type === "host");
   const hostOut = outputs.find((p) => p.type === "host");
+  const portsIn = inputs.filter((p) => p !== hostIn);
+  const portsOut = outputs.filter((p) => p !== hostOut);
   const Face = type?.face ? faces[type.face] : undefined;
   return (
     <div className={`node ${type?.face ?? "plugin"}`} data-testid={`node-${type?.face ?? "plugin"}`} data-type={node.type}>
@@ -90,23 +92,27 @@ export function NodeView({ data, selected }: NodeProps<FlowNode>) {
         {type?.face === "computer" && <span className={`dot ${machine.state}`} aria-hidden="true" />}
         <Title machine={machine.id} node={node.id} title={node.title} locked={offline} selected={selected} />
       </header>
-      {node.type !== "computer" && data.showDns && <p className="sub mono">{machine.dnsName}</p>}
-      {inputs
-        .filter((p) => p !== hostIn)
-        .map((p) => (
-          <div className="port-row in" key={p.name}>
-            <Handle type="target" position={Position.Left} id={p.name} className={`port-${p.type}`} title={p.type} />
-            {p.name}
+      {type?.face === "computer" ? <ComputerMeta data={data} /> : data.showDns && <p className="sub mono">{machine.dnsName}</p>}
+      {(portsIn.length > 0 || portsOut.length > 0) && (
+        <div className="ports">
+          <div className="ports-in">
+            {portsIn.map((p) => (
+              <div className="port-row in" key={p.name}>
+                <Handle type="target" position={Position.Left} id={p.name} className={`port-${p.type}`} title={p.type} />
+                {p.name}
+              </div>
+            ))}
           </div>
-        ))}
-      {outputs
-        .filter((p) => p !== hostOut)
-        .map((p) => (
-          <div className="port-row out" key={p.name}>
-            {p.name}
-            <Handle type="source" position={Position.Right} id={p.name} className={`port-${p.type}`} title={p.type} tabIndex={offline ? -1 : 0} role="button" aria-label={`${text.addNode}: ${p.name}`} onKeyDown={(e) => addKey(e, p.name)} onPointerDown={startHandlePress} onClick={(e) => clickHandle(e, p.name)} />
+          <div className="ports-out">
+            {portsOut.map((p) => (
+              <div className="port-row out" key={p.name}>
+                {p.name}
+                <Handle type="source" position={Position.Right} id={p.name} className={`port-${p.type}`} title={p.type} tabIndex={offline ? -1 : 0} role="button" aria-label={`${text.addNode}: ${p.name}`} onKeyDown={(e) => addKey(e, p.name)} onPointerDown={startHandlePress} onClick={(e) => clickHandle(e, p.name)} />
+              </div>
+            ))}
           </div>
-        ))}
+        </div>
+      )}
       {Face ? <Face key={`${machine.id}/${node.id}/${type?.plugin ?? ""}`} data={data} /> : type && <Fields data={data} />}
       <Status data={data} />
       {(data.state?.status.state === "error" || data.state?.status.state === "starting") && <NodeLog data={data} />}

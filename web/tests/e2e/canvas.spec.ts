@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Request } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Request } from "@playwright/test";
 
 interface Machine {
   id: string;
@@ -29,6 +29,11 @@ const twoMachines = [
   { type: "snapshot", machine: "nA", data: { nodes: [computer(0)] } },
   { type: "snapshot", machine: "nB", data: { nodes: [computer(220), load("nB", 220)] } },
 ];
+
+/** Permissions sit in a folded section at the foot of a Computer node; this unfolds it. */
+async function openSharing(node: Locator): Promise<void> {
+  await node.getByText("Sharing & access", { exact: true }).click();
+}
 
 /** Replaces the event stream with one the test controls through window.__emit. */
 async function open(page: Page, events: unknown[]): Promise<void> {
@@ -104,9 +109,13 @@ test("access settings are editable only on this computer", async ({ page }) => {
   const local = page.locator('[data-id="nA/computer"]');
   const remote = page.locator('[data-id="nB/computer"]');
   const control = local.locator("select");
-  await expect(control).toBeEnabled();
+  // One section at a time: an unfolded node can reach under its neighbour.
+  await openSharing(remote);
   await expect(remote.locator("select")).toBeDisabled();
   await expect(remote.getByRole("checkbox", { name: "Allow remote plugin install", exact: true })).toBeDisabled();
+  await openSharing(remote);
+  await openSharing(local);
+  await expect(control).toBeEnabled();
   await local.getByRole("checkbox", { name: "Allow remote plugin install", exact: true }).check();
   await control.selectOption("folders");
   await local.locator("textarea").fill("C:\\allowed");
@@ -119,6 +128,7 @@ test("a refused access change shows the setting still in force", async ({ page }
   await page.route("**/api/v1/local/access/settings", (route) => route.fulfill({ status: 403, json: { error: { message: "local only" } } }));
   await open(page, twoMachines);
   const local = page.locator('[data-id="nA/computer"]');
+  await openSharing(local);
   await local.locator("select").selectOption("off");
   await expect(local.getByRole("alert")).toBeVisible();
   // Showing "Off" here would hide that remote shells are still allowed.
@@ -145,6 +155,7 @@ test("a late reply to an older access change does not become the setting in forc
   });
   await open(page, twoMachines);
   const local = page.locator('[data-id="nA/computer"]');
+  await openSharing(local);
   await local.locator("select").selectOption("off");
   await local.locator("select").selectOption("folders");
   await expect.poll(() => firstDone).toBe(true);
@@ -159,6 +170,7 @@ test("Save access appears only when there are folders to save", async ({ page })
   await page.route("**/api/v1/local/access/settings", async (route) => route.fulfill({ json: route.request().postDataJSON() }));
   await open(page, twoMachines);
   const local = page.locator('[data-id="nA/computer"]');
+  await openSharing(local);
   await expect(local.locator("select")).toHaveValue("on");
   // On and Off save as soon as they are picked, so a Save button there does nothing.
   await expect(local.getByRole("button", { name: "Save access", exact: true })).toHaveCount(0);
@@ -507,6 +519,9 @@ test("the add-computer card can be dismissed for good", async ({ page }) => {
 
 test("typing in the add-node menu narrows it", async ({ page }) => {
   await open(page, twoMachines);
+  // The hint lives behind the help button once the canvas holds more than computers.
+  await expect(page.getByText(/^Right-click the canvas to add a node\./)).toHaveCount(0);
+  await page.getByRole("button", { name: "How to use the canvas", exact: true }).click();
   await expect(page.getByText(/^Right-click the canvas to add a node\./)).toBeVisible();
   await page.mouse.click(emptySpot.x, emptySpot.y, { button: "right" });
   const menu = page.getByRole("menu", { name: "Add a node" });
@@ -1499,6 +1514,7 @@ test("access folder browser and Connection dialog configure folders and Cloudfla
     { type: "snapshot", machine: "nA", data: { nodes: [computer(0)] } },
     { type: "snapshot", machine: "nB", data: { nodes: [computer(500), load("nB", 500)] } },
   ]);
+  await openSharing(page.locator('[data-id="nA/computer"]'));
   await page.getByRole("button", { name: "Browse & add folder…", exact: true }).click();
   const folderDialog = page.getByRole("dialog");
   await folderDialog.getByRole("button", { name: "work", exact: true }).click();
@@ -1557,6 +1573,9 @@ test("right-clicking empty canvas offers node types per online computer and adds
     route.fulfill({ status: 201, contentType: "application/json", body: JSON.stringify({ ...load("nB", 400), id: "bbbb" }) }),
   );
   await open(page, twoMachines);
+  // The hint lives behind the help button once the canvas holds more than computers.
+  await expect(page.getByText(/^Right-click the canvas to add a node\./)).toHaveCount(0);
+  await page.getByRole("button", { name: "How to use the canvas", exact: true }).click();
   await expect(page.getByText(/^Right-click the canvas to add a node\./)).toBeVisible();
   await page.mouse.click(emptySpot.x, emptySpot.y, { button: "right" });
   const menu = page.getByRole("menu", { name: "Add a node" });
@@ -1709,4 +1728,29 @@ test("deleting two wires of one port removes both", async ({ page }) => {
   await page.keyboard.press("Delete");
   await expect.poll(() => seen.length).toBe(1);
   expect(seen[0].postDataJSON()).toEqual({ inputs: { model: [] } });
+});
+
+test("the canvas hint opens by itself while only computers are on the canvas, and folds behind its button", async ({ page }) => {
+  await open(page, [
+    { type: "machines", data: [machine("nA", { self: true, name: "alpha" })] },
+    { type: "snapshot", machine: "nA", data: { nodes: [computer(0)] } },
+  ]);
+  const hint = page.getByText(/^Right-click the canvas to add a node\./);
+  const help = page.getByRole("button", { name: "How to use the canvas", exact: true });
+  await expect(hint).toBeVisible();
+  await expect(help).toHaveAttribute("aria-expanded", "true");
+  await help.click();
+  await expect(hint).toHaveCount(0);
+  await expect(help).toHaveAttribute("aria-expanded", "false");
+});
+
+test("computer permissions stay folded until Sharing & access is opened", async ({ page }) => {
+  await page.route("**/api/v1/m/*/access/settings", (route) => route.fulfill({ json: { allowAccess: "on", folders: [], allowRemotePluginInstall: false } }));
+  await open(page, twoMachines);
+  const local = page.locator('[data-id="nA/computer"]');
+  const plugins = local.getByRole("checkbox", { name: "Allow remote plugin install", exact: true });
+  await expect(plugins).toBeHidden();
+  await openSharing(local);
+  await expect(plugins).toBeVisible();
+  await expect(local.getByRole("combobox", { name: "Allow access", exact: true })).toBeVisible();
 });

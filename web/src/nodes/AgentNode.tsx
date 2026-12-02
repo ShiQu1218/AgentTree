@@ -26,8 +26,10 @@ export function AgentFace({ data }: { data: NodeData }) {
   }
   return <>
     <Fields data={data} />
-    <div className="agent-actions nodrag" onKeyDown={(e) => e.stopPropagation()}>
-      {(["start", "stop", "restart"] as const).map((action) => <button type="button" key={action} disabled={data.offline || busy || data.state?.status.state === "starting"} onClick={() => void act(action)}>{text[action]}</button>)}
+    <div className="node-actions agent-actions nodrag" onKeyDown={(e) => e.stopPropagation()}>
+      <div className="segmented" role="group" aria-label={text.agentControls}>
+        {(["start", "stop", "restart"] as const).map((action) => <button type="button" key={action} disabled={data.offline || busy || data.state?.status.state === "starting"} onClick={() => void act(action)}>{text[action]}</button>)}
+      </div>
       {openAgentTerminal && <button type="button" className="quick-action" disabled={data.offline || busy} onClick={() => void openTerminal()}>{text.openTerminal}</button>}
     </div>
     {error && <p role="alert">{error}</p>}

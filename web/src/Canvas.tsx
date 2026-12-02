@@ -16,6 +16,7 @@ import { useCallback, useEffect, useMemo, useLayoutEffect, useReducer, useRef, u
 import { ApiError, callNode, connect, createNode, deleteNode, localInfo, patchNode, type GraphNode, type NodeType, type Position, type Ref } from "./api";
 import { AddComputer } from "./AddComputer";
 import { Brand } from "./Brand";
+import { CanvasHelp } from "./CanvasHelp";
 import { ConnectionSettings } from "./ConnectionSettings";
 import { filterGroups, nextQuery } from "./menuFilter";
 import { LanguageSwitch } from "./LanguageSwitch";
@@ -747,7 +748,7 @@ function Graph() {
       </ReactFlow>
 
       <Brand state={state} />
-      {nodes.length === 0 ? <p className="empty">{text.connecting}</p> : <p className="canvas-hint">{text.canvasHint}</p>}
+      {nodes.length === 0 ? <p className="empty">{text.connecting}</p> : <CanvasHelp onboarding={nodes.every((n) => n.data.node.type === "computer")} />}
       {connected && <AddComputer state={state} />}
       {connected && state.tailnet?.available === false && <p className="bar" role="status" data-testid="tailnet-bar">{tailnetMessage(state.tailnet)}</p>}
       {!connected && (
