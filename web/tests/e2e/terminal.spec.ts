@@ -117,3 +117,25 @@ test("an unwired or unstarted terminal shows its state without connecting", asyn
   await expect(page.getByTestId("node-terminal").getByRole("status")).toHaveText("Not started");
   expect(connected).toBe(false);
 });
+
+test("terminal columns and rows fill the node, with room for a full agent header", async ({ page }) => {
+  const resizes: { cols: number; rows: number }[] = [];
+  await page.routeWebSocket("**/api/v1/m/nB/sessions/abc/ws", (ws) => {
+    ws.onMessage((message) => { if (typeof message === "string" && JSON.parse(message).type === "resize") resizes.push(JSON.parse(message)); });
+  });
+  await open(page);
+  const terminal = page.getByTestId("node-terminal");
+  await expect.poll(() => resizes.length).toBeGreaterThan(0);
+  const size = () => terminal.evaluate((node) => {
+    const screen = node.querySelector(".terminal-screen")!.getBoundingClientRect();
+    const text = node.querySelector(".xterm-screen")!.getBoundingClientRect();
+    return { gap: screen.width - text.width, height: screen.height - text.height };
+  });
+  // xterm's overlay scrollbar used to take a column strip; now at most a part of one 7-8px cell is left.
+  await expect.poll(async () => (await size()).gap).toBeLessThan(8);
+  expect((await size()).height).toBeLessThan(16);
+  const last = resizes.at(-1)!;
+  // Linux CI lacks Consolas, and its fallback font has wider cells.
+  expect(last.cols).toBeGreaterThanOrEqual(90);
+  expect(last.rows).toBeGreaterThanOrEqual(28);
+});
