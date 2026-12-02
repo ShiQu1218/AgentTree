@@ -172,6 +172,13 @@ process:
   forwards them, so peers never see your loopback address.
 - If the health URL already answers, AgentTree uses that server and does not
   start or stop it.
+- An llm-api node wired to an `llm` offer whose `apiRoot` is LM Studio lists
+  every downloaded LLM (not embeddings) in `/v1/models` and answers requests
+  for any of them. With LM Studio's REST API (0.4+) it loads a model that is not
+  loaded, with the offer's optional `contextLength`, after unloading the model
+  it loaded there itself before; a model loaded by anyone else is never
+  unloaded. Older LM Studio only lists, and its just-in-time loading loads.
+  The bundled `lmstudio` plugin therefore has no `load`, so the two never stack.
 - `models` must print a JSON list of strings or of objects with `id`, `name`
   or `path` (or the key named by `value`).
 - With `loaded`, AgentTree skips `load` when `match` is among the listed
