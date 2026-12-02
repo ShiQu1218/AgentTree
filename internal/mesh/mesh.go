@@ -94,6 +94,7 @@ type peer struct {
 	hasSnapshot bool
 	stop        context.CancelFunc // non-nil while a stream is running
 	withMetrics bool               // whether the running stream asked for load readings
+	lostStreams int                // event streams lost in a row while online
 }
 
 type Mesh struct {
@@ -419,6 +420,7 @@ func (m *Mesh) stopStream(p *peer) {
 }
 
 func (m *Mesh) stream(ctx context.Context, id, base string, remote, withMetrics bool) {
+	started := time.Now()
 	err := m.readStream(ctx, id, base, remote, withMetrics)
 	if ctx.Err() != nil {
 		return // stopped on purpose
@@ -436,7 +438,18 @@ func (m *Mesh) stream(ctx context.Context, id, base string, remote, withMetrics 
 	}
 	p.stop = nil
 	if p.machine.State == server.StateOnline {
-		// The next poll probes the peer again and reconnects if it answers.
+		// The next poll probes the peer again and reconnects if it answers. Like probes, a
+		// peer keeps its wires until offlineAfter streams in a row are lost; a stream that
+		// outlived two idle windows was healthy and starts the count again. A successful
+		// probe does not, or a peer whose streams always go silent would never go offline.
+		if time.Since(started) > 2*m.cfg.Idle {
+			p.lostStreams = 0
+		}
+		if p.lostStreams++; p.lostStreams < offlineAfter {
+			m.cfg.Log("mesh: lost the event stream of %s (%s) (%d of %d): %v", p.machine.Name, id, p.lostStreams, offlineAfter, err)
+			return
+		}
+		p.lostStreams = 0
 		markOffline(p)
 		m.dirty = true
 		m.cfg.Log("mesh: lost the event stream of %s (%s): %v", p.machine.Name, id, err)

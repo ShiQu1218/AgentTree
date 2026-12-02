@@ -129,14 +129,18 @@ func normalizeResponse(res *http.Response) {
 	if mediaType == "text/event-stream" && params["charset"] == "" {
 		res.Header.Set("Content-Type", "text/event-stream; charset=utf-8")
 	}
-	if res.StatusCode < 400 || mediaType == "application/json" || strings.HasSuffix(mediaType, "+json") {
+	gateway := res.StatusCode == http.StatusBadGateway || res.StatusCode == http.StatusGatewayTimeout || res.StatusCode == 524
+	status := res.StatusCode
+	if gateway { // also for a JSON body, which Cloudflare would replace on a 502/504
+		res.StatusCode, res.Status = gatewayStatus, http.StatusText(gatewayStatus)
+	}
+	if status < 400 || mediaType == "application/json" || strings.HasSuffix(mediaType, "+json") {
 		return
 	}
 	_ = res.Body.Close()
-	msg := fmt.Sprintf("The LLM backend answered HTTP %d without a JSON body.", res.StatusCode)
-	if res.StatusCode == http.StatusBadGateway || res.StatusCode == http.StatusGatewayTimeout || res.StatusCode == 524 {
+	msg := fmt.Sprintf("The LLM backend answered HTTP %d without a JSON body.", status)
+	if gateway {
 		msg += " A hop on the way may have timed out: Cloudflare ends a request that sends nothing for about 100 seconds, so send \"stream\": true for long completions."
-		res.StatusCode, res.Status = gatewayStatus, http.StatusText(gatewayStatus)
 	}
 	data, _ := json.Marshal(map[string]any{"error": map[string]any{"message": msg, "type": "upstream_error", "code": "upstream_error"}})
 	data = append(data, '\n')

@@ -344,7 +344,7 @@ func TestSilentStreamDetected(t *testing.T) {
 	next(t, ch, "snapshot", "nB")
 	start := time.Now()
 	eventually(t, "nB offline", func() bool { return state(m, "nB") == "offline" })
-	if time.Since(start) > time.Second {
+	if time.Since(start) > 2*time.Second { // offlineAfter silent streams of one idle window each
 		t.Fatalf("took %v to notice a silent stream", time.Since(start))
 	}
 	var list []server.Machine
