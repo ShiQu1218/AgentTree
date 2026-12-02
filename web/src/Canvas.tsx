@@ -15,6 +15,7 @@ import {
 import { useCallback, useEffect, useMemo, useLayoutEffect, useReducer, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { ApiError, callNode, connect, createNode, deleteNode, localInfo, patchNode, type GraphNode, type NodeType, type Position, type Ref } from "./api";
 import { AddComputer } from "./AddComputer";
+import { Brand } from "./Brand";
 import { ConnectionSettings } from "./ConnectionSettings";
 import { filterGroups, nextQuery } from "./menuFilter";
 import { LanguageSwitch } from "./LanguageSwitch";
@@ -745,6 +746,7 @@ function Graph() {
         <Controls showInteractive={false} />
       </ReactFlow>
 
+      <Brand state={state} />
       {nodes.length === 0 ? <p className="empty">{text.connecting}</p> : <p className="canvas-hint">{text.canvasHint}</p>}
       {connected && <AddComputer state={state} />}
       {connected && state.tailnet?.available === false && <p className="bar" role="status" data-testid="tailnet-bar">{tailnetMessage(state.tailnet)}</p>}

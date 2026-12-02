@@ -1,3 +1,5 @@
+import "@fontsource-variable/geist";
+import "@fontsource-variable/geist-mono";
 import "@xyflow/react/dist/style.css";
 import "./styles.css";
 import { StrictMode } from "react";
