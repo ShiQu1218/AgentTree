@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/ShiQu1218/AgentTree/internal/winpath"
 )
 
 var errPath = errors.New("Choose a regular file or folder inside an allowed folder.")
@@ -45,28 +47,7 @@ func validPath(path string) bool {
 	if path == "" || !utf8.ValidString(path) || strings.ContainsRune(path, 0) {
 		return false
 	}
-	if runtime.GOOS != "windows" {
-		return true
-	}
-	if strings.HasPrefix(path, `\\`) || strings.HasPrefix(path, `\??\`) {
-		return false
-	}
-	for i, c := range path {
-		if c < 32 || strings.ContainsRune(`<>"|?*`, c) || c == ':' && i != 1 {
-			return false
-		}
-	}
-	for _, part := range strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == '\\' }) {
-		if part == "." || part == ".." {
-			continue
-		}
-		base := strings.ToUpper(strings.SplitN(part, ".", 2)[0])
-		if base == "CON" || base == "PRN" || base == "AUX" || base == "NUL" || base == "CONIN$" || base == "CONOUT$" ||
-			(len([]rune(base)) == 4 && (strings.HasPrefix(base, "COM") || strings.HasPrefix(base, "LPT")) && strings.ContainsRune("123456789¹²³", []rune(base)[3])) || strings.HasSuffix(part, ".") || strings.HasSuffix(part, " ") {
-			return false
-		}
-	}
-	return true
+	return winpath.Local(path)
 }
 
 func deepest(path string) (string, error) {

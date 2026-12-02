@@ -559,7 +559,7 @@ func (p *ptyRuntime) watchExit(id, config string) {
 	}
 }
 
-// shortcut: forced daemon termination can leave private config files; add startup recovery if crash cleanup is needed.
+// The daemon deletes mcp-*.json left by a killed predecessor at startup.
 func (p *ptyRuntime) writeMCP(entries map[string]access.MCPEntry) (string, error) {
 	if p.owner.DataDir == "" {
 		return "", errors.New("MCP configuration requires the data folder.")

@@ -4,6 +4,7 @@ package resolve
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,7 +12,11 @@ import (
 	"strings"
 
 	"github.com/ShiQu1218/AgentTree/internal/graph"
+	"github.com/ShiQu1218/AgentTree/internal/winpath"
 )
+
+// Rejected before any file system call: opening a UNC path sends the daemon user's NTLM hash to that host.
+var errNotLocal = errors.New("Choose a local folder; network and device paths are not allowed.")
 
 type workspaceRuntime struct{ Self string }
 
@@ -31,6 +36,9 @@ type folderListing = FolderListing
 
 func (w *workspaceRuntime) Resolve(_ context.Context, r Request) (Result, error) {
 	path, _ := r.Node.Fields["path"].(string)
+	if !winpath.Local(path) {
+		return Result{}, errNotLocal
+	}
 	info, err := os.Stat(path)
 	if err != nil {
 		return Result{}, fmt.Errorf("Choose an existing workspace folder: %w", err)
@@ -75,6 +83,9 @@ func BrowseFolder(ctx context.Context, rawPath string) (FolderListing, error) {
 			}
 		}
 		return folder, nil
+	}
+	if !winpath.Local(rawPath) {
+		return FolderListing{}, errNotLocal
 	}
 	if rawPath == "" {
 		rawPath = string(filepath.Separator)
