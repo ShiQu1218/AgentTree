@@ -8,7 +8,7 @@ import (
 
 	"github.com/ShiQu1218/AgentTree/internal/access"
 	"github.com/ShiQu1218/AgentTree/internal/auth"
-	"github.com/ShiQu1218/AgentTree/internal/tailnet"
+	"github.com/ShiQu1218/AgentTree/internal/tailnet/tailnettest"
 )
 
 func TestMCPCapabilityAuthentication(t *testing.T) {
@@ -63,7 +63,7 @@ func TestGrantBindsConsumerToCaller(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		h := auth.Middleware(auth.Config{Mode: mode, Token: "secret", Hosts: func() []string { return []string{"local.test"} }, Source: &tailnet.Fake{Users: map[string]int64{"100.64.0.2": 7}}, SelfUser: func() int64 { return 7 }})(New(Options{Access: m, Info: func() Info { return Info{ID: self} }, PeerMachine: func(r *http.Request) string {
+		h := auth.Middleware(auth.Config{Mode: mode, Token: "secret", Hosts: func() []string { return []string{"local.test"} }, Source: &tailnettest.Fake{Users: map[string]int64{"100.64.0.2": 7}}, SelfUser: func() int64 { return 7 }})(New(Options{Access: m, Info: func() Info { return Info{ID: self} }, PeerMachine: func(r *http.Request) string {
 			if r.RemoteAddr == "100.64.0.2:1234" {
 				return "peer"
 			}
@@ -108,7 +108,7 @@ func TestAccessSettingsChangeOnlyFromLoopback(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		h := auth.Middleware(auth.Config{Mode: tc.mode, Token: "secret", Hosts: func() []string { return []string{"local.test"} }, Source: &tailnet.Fake{Users: map[string]int64{"100.64.0.2": 7}}, SelfUser: func() int64 { return 7 }})(New(Options{Access: m, Info: func() Info { return Info{ID: self} }}))
+		h := auth.Middleware(auth.Config{Mode: tc.mode, Token: "secret", Hosts: func() []string { return []string{"local.test"} }, Source: &tailnettest.Fake{Users: map[string]int64{"100.64.0.2": 7}}, SelfUser: func() int64 { return 7 }})(New(Options{Access: m, Info: func() Info { return Info{ID: self} }}))
 		r := httptest.NewRequest(tc.method, "http://local.test"+tc.path, strings.NewReader(`{"allowAccess":"off","folders":[],"allowRemotePluginInstall":false}`))
 		r.RemoteAddr = "100.64.0.2:1234"
 		r.Header.Set("Authorization", "Bearer secret")

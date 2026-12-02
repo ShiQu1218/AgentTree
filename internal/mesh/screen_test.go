@@ -14,7 +14,7 @@ import (
 	"github.com/ShiQu1218/AgentTree/internal/screen"
 	"github.com/ShiQu1218/AgentTree/internal/server"
 	"github.com/ShiQu1218/AgentTree/internal/store"
-	"github.com/ShiQu1218/AgentTree/internal/tailnet"
+	"github.com/ShiQu1218/AgentTree/internal/tailnet/tailnettest"
 	"github.com/coder/websocket"
 )
 
@@ -61,7 +61,7 @@ func TestScreenWebSocketForwarding(t *testing.T) {
 	api := server.New(server.Options{Store: st, Screen: mgr, Ping: 20 * time.Millisecond, Info: func() server.Info { return server.Info{ID: "nB", Protocol: server.Protocol} }})
 	seen := make(chan *http.Request, 1)
 	var peerHost string
-	peerAuth := auth.Middleware(auth.Config{Mode: auth.Tailnet, Hosts: func() []string { return []string{peerHost} }, Source: &tailnet.Fake{Users: map[string]int64{"127.0.0.1": 7}}, SelfUser: func() int64 { return 7 }})(api)
+	peerAuth := auth.Middleware(auth.Config{Mode: auth.Tailnet, Hosts: func() []string { return []string{peerHost} }, Source: &tailnettest.Fake{Users: map[string]int64{"127.0.0.1": 7}}, SelfUser: func() int64 { return 7 }})(api)
 	peer := w.serve("nB", http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/screen/ws") {
 			seen <- r.Clone(ctx)
@@ -158,7 +158,7 @@ func TestScreenStreamAndControlWebSocketForwarding(t *testing.T) {
 	api := server.New(server.Options{Store: st, Screen: mgr, Ping: 20 * time.Millisecond, Info: func() server.Info { return server.Info{ID: "nB", Protocol: server.Protocol} }})
 	seen := make(chan *http.Request, 4)
 	var peerHost string
-	peerAuth := auth.Middleware(auth.Config{Mode: auth.Tailnet, Hosts: func() []string { return []string{peerHost} }, Source: &tailnet.Fake{Users: map[string]int64{"127.0.0.1": 7}}, SelfUser: func() int64 { return 7 }})(api)
+	peerAuth := auth.Middleware(auth.Config{Mode: auth.Tailnet, Hosts: func() []string { return []string{peerHost} }, Source: &tailnettest.Fake{Users: map[string]int64{"127.0.0.1": 7}}, SelfUser: func() int64 { return 7 }})(api)
 	peer := w.serve("nB", http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Path, "/screen/") {
 			seen <- r.Clone(ctx)

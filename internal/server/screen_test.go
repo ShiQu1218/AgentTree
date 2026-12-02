@@ -13,7 +13,7 @@ import (
 
 	"github.com/ShiQu1218/AgentTree/internal/auth"
 	"github.com/ShiQu1218/AgentTree/internal/screen"
-	"github.com/ShiQu1218/AgentTree/internal/tailnet"
+	"github.com/ShiQu1218/AgentTree/internal/tailnet/tailnettest"
 	"github.com/coder/websocket"
 )
 
@@ -114,7 +114,7 @@ func screenServer(t *testing.T, mode auth.Mode, m *screen.Manager) *httptest.Ser
 		Mode:     mode,
 		Token:    "secret",
 		Hosts:    func() []string { return []string{"screen.test"} },
-		Source:   &tailnet.Fake{Users: map[string]int64{"127.0.0.1": 9}},
+		Source:   &tailnettest.Fake{Users: map[string]int64{"127.0.0.1": 9}},
 		SelfUser: func() int64 { return 7 },
 		Peer:     func(token string) (string, bool) { return "", false },
 	})(h)
@@ -213,7 +213,7 @@ func (hostTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 func TestScreenSettingRequiresAuthenticatedLoopback(t *testing.T) {
 	m := screenManager(t)
 	h := New(Options{Screen: m, Info: func() Info { return Info{ID: "self"} }})
-	api := auth.Middleware(auth.Config{Mode: auth.Tailnet, Hosts: func() []string { return []string{"screen.test"} }, Source: &tailnet.Fake{Users: map[string]int64{"100.64.0.2": 7}}, SelfUser: func() int64 { return 7 }})(h)
+	api := auth.Middleware(auth.Config{Mode: auth.Tailnet, Hosts: func() []string { return []string{"screen.test"} }, Source: &tailnettest.Fake{Users: map[string]int64{"100.64.0.2": 7}}, SelfUser: func() int64 { return 7 }})(h)
 	for _, method := range []string{"GET", "PATCH"} {
 		r := httptest.NewRequest(method, "http://screen.test/api/v1/local/screen/settings", strings.NewReader(`{"allowScreenView":false,"allowScreenControl":true}`))
 		r.RemoteAddr = "100.64.0.2:1234"

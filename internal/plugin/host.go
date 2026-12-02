@@ -184,6 +184,8 @@ func (h *Host) stopRuntimesLocked(name string) {
 	}
 }
 
+// Remove drops a plugin and its types. Only tests call it (a test seam);
+// the daemon removes plugins through Uninstall.
 func (h *Host) Remove(name string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()

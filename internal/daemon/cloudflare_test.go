@@ -9,8 +9,10 @@ import (
 	"testing"
 
 	"github.com/ShiQu1218/AgentTree/internal/cloudflare"
+	"github.com/ShiQu1218/AgentTree/internal/cloudflare/cftest"
 	"github.com/ShiQu1218/AgentTree/internal/event"
 	"github.com/ShiQu1218/AgentTree/internal/tailnet"
+	"github.com/ShiQu1218/AgentTree/internal/tailnet/tailnettest"
 )
 
 // cfMachine is one computer that uses Cloudflare only.
@@ -40,7 +42,7 @@ func (m cfMachine) request(t *testing.T, method, path, body, host, token string)
 }
 
 // cfNetwork starts one Cloudflare-only daemon per name; each lists all the others.
-func cfNetwork(t *testing.T, fake *cloudflare.Fake, names ...string) []cfMachine {
+func cfNetwork(t *testing.T, fake *cftest.Fake, names ...string) []cfMachine {
 	t.Helper()
 	machines := make([]cfMachine, len(names))
 	for i, name := range names {
@@ -51,11 +53,11 @@ func cfNetwork(t *testing.T, fake *cloudflare.Fake, names ...string) []cfMachine
 		fake.Issue(machines[i].client, "secret-"+name)
 		fake.Serve(machines[i].host, machines[i].audience, machines[i].listen)
 	}
-	down := &tailnet.Fake{}
+	down := &tailnettest.Fake{}
 	down.Set(tailnet.Status{}, tailnet.ErrUnavailable)
 	for i, m := range machines {
 		cfg := &cloudflare.Config{
-			TeamDomain: cloudflare.FakeTeam, Audience: m.audience, Hostname: m.host, Listen: m.listen,
+			TeamDomain: cftest.Team, Audience: m.audience, Hostname: m.host, Listen: m.listen,
 			ClientID: m.client, ClientSecret: "secret-" + names[i], WithoutTailscale: true, Transport: fake,
 		}
 		for j, other := range machines {
@@ -73,7 +75,7 @@ func cfNetwork(t *testing.T, fake *cloudflare.Fake, names ...string) []cfMachine
 }
 
 func TestCloudflarePeersWorkWithoutTailscale(t *testing.T) {
-	fake := cloudflare.NewFake()
+	fake := cftest.New()
 	net := cfNetwork(t, fake, "a", "b")
 	a, b := net[0], net[1]
 	eventually(t, "A sees B online", func() bool { return stateOf(a.machines(), "cfb") == "online" })
@@ -100,7 +102,7 @@ func TestCloudflarePeersWorkWithoutTailscale(t *testing.T) {
 }
 
 func TestCloudflareListenerAcceptsOnlyListedPeers(t *testing.T) {
-	fake := cloudflare.NewFake()
+	fake := cftest.New()
 	net := cfNetwork(t, fake, "a", "b")
 	a, b := net[0], net[1]
 	fromA := fake.Token(a.client, b.audience, nil)
@@ -139,7 +141,7 @@ func TestCloudflareListenerAcceptsOnlyListedPeers(t *testing.T) {
 }
 
 func TestCloudflarePeerIsRemoteNotLocal(t *testing.T) {
-	fake := cloudflare.NewFake()
+	fake := cftest.New()
 	net := cfNetwork(t, fake, "a", "b", "c")
 	a, b, c := net[0], net[1], net[2]
 	fromA, fromC := fake.Token(a.client, b.audience, nil), fake.Token(c.client, b.audience, nil)
@@ -174,13 +176,13 @@ func TestCloudflarePeerIsRemoteNotLocal(t *testing.T) {
 }
 
 func TestStandaloneIdentityIsGeneratedOnce(t *testing.T) {
-	fake := cloudflare.NewFake()
+	fake := cftest.New()
 	dir := t.TempDir()
-	down := &tailnet.Fake{}
+	down := &tailnettest.Fake{}
 	down.Set(tailnet.Status{}, tailnet.ErrUnavailable)
 	cfg := func(o *Options) {
 		o.Cloudflare = &cloudflare.Config{
-			TeamDomain: cloudflare.FakeTeam, Audience: "aud", Hostname: "a.example.com", Listen: "127.0.0.1:" + strconv.Itoa(freePort(t)),
+			TeamDomain: cftest.Team, Audience: "aud", Hostname: "a.example.com", Listen: "127.0.0.1:" + strconv.Itoa(freePort(t)),
 			ClientID: "a.access", ClientSecret: "secret", WithoutTailscale: true, Transport: fake,
 		}
 	}
@@ -201,7 +203,7 @@ func TestBrokenCloudflareSetupLeavesTheCanvasWorking(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, cloudflare.FileName), []byte(`{"teamDomain":"evil.example.com"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	fake := &tailnet.Fake{Users: users(7)}
+	fake := &tailnettest.Fake{Users: users(7)}
 	fake.Set(tailnet.Status{Self: mach("nA", "alpha", "127.0.0.2")}, nil)
 	a := start(t, fake, freePort(t), dir)
 	if list := a.machines(); len(list) != 1 || list[0].ID != "nA" {

@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -8,9 +9,12 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
-	"github.com/ShiQu1218/AgentTree/internal/tailnet"
+	"github.com/ShiQu1218/AgentTree/internal/tailnet/tailnettest"
 )
 
 const token = "t0k"
@@ -21,7 +25,7 @@ func loopback() http.Handler {
 	return Middleware(Config{Mode: Loopback, Hosts: func() []string { return []string{"127.0.0.1:7717"} }, Token: token})(ok)
 }
 
-func tailnetHandler(f *tailnet.Fake) http.Handler {
+func tailnetHandler(f *tailnettest.Fake) http.Handler {
 	return Middleware(Config{
 		Mode: Tailnet, Hosts: func() []string { return []string{"100.64.0.1:7717"} },
 		Source: f, SelfUser: func() int64 { return 7 }, SelfIP: func() string { return "100.64.0.1" },
@@ -130,8 +134,8 @@ func TestCrossSiteFetchRejected(t *testing.T) {
 	expect(t, do(loopback(), "POST", "/api/x", cookie, header("Sec-Fetch-Site", "cross-site")), 403, "origin")
 }
 
-func fake() *tailnet.Fake {
-	return &tailnet.Fake{Users: map[string]int64{"100.64.0.2": 7, "100.64.0.9": 9}}
+func fake() *tailnettest.Fake {
+	return &tailnettest.Fake{Users: map[string]int64{"100.64.0.2": 7, "100.64.0.9": 9}}
 }
 
 func TestTailnetSameUser(t *testing.T) {
@@ -166,12 +170,74 @@ func TestTailnetCachesWhoIs(t *testing.T) {
 	}
 }
 
-func TestTailnetDoesNotCacheFailures(t *testing.T) {
-	f := &tailnet.Fake{Users: map[string]int64{}}
+func TestTailnetCachesFailuresBriefly(t *testing.T) {
+	f := &tailnettest.Fake{Users: map[string]int64{}}
 	h := tailnetHandler(f)
 	expect(t, do(h, "GET", "/api/x", remote("100.64.0.2:5000")), 403, "identity")
 	f.SetUsers(map[string]int64{"100.64.0.2": 7})
+	// A burst right after a failure must not start one tailscale process per request.
+	expect(t, do(h, "GET", "/api/x", remote("100.64.0.2:5000")), 403, "identity")
+	if f.Calls() != 1 {
+		t.Fatalf("WhoIs calls = %d, want 1", f.Calls())
+	}
+}
+
+func TestTailnetRetriesFailureAfterShortWait(t *testing.T) {
+	old := whoIsFailureTTL
+	whoIsFailureTTL = 10 * time.Millisecond
+	t.Cleanup(func() { whoIsFailureTTL = old })
+	f := &tailnettest.Fake{Users: map[string]int64{}}
+	h := tailnetHandler(f)
+	expect(t, do(h, "GET", "/api/x", remote("100.64.0.2:5000")), 403, "identity")
+	f.SetUsers(map[string]int64{"100.64.0.2": 7})
+	time.Sleep(20 * time.Millisecond)
 	expect(t, do(h, "GET", "/api/x", remote("100.64.0.2:5000")), 200, "")
+}
+
+// slowSource answers WhoIs only after release closes and counts the calls.
+type slowSource struct {
+	tailnettest.Fake
+	release chan struct{}
+	calls   atomic.Int32
+}
+
+func (s *slowSource) WhoIs(context.Context, string) (int64, error) {
+	s.calls.Add(1)
+	<-s.release
+	return 7, nil
+}
+
+func TestTailnetCoalescesConcurrentWhoIs(t *testing.T) {
+	src := &slowSource{release: make(chan struct{})}
+	h := Middleware(Config{
+		Mode: Tailnet, Hosts: func() []string { return []string{"100.64.0.1:7717"} },
+		Source: src, SelfUser: func() int64 { return 7 }, SelfIP: func() string { return "100.64.0.1" },
+	})(ok)
+	const requests = 50
+	codes := make(chan int, requests)
+	var wg sync.WaitGroup
+	for range requests {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			codes <- do(h, "GET", "/api/x", remote("100.64.0.2:5000")).Code
+		}()
+	}
+	for src.calls.Load() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(20 * time.Millisecond) // let the other requests reach the lookup
+	close(src.release)
+	wg.Wait()
+	close(codes)
+	for code := range codes {
+		if code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", code)
+		}
+	}
+	if n := src.calls.Load(); n != 1 {
+		t.Fatalf("WhoIs calls = %d, want 1", n)
+	}
 }
 
 func TestLoadOrCreateToken(t *testing.T) {
@@ -206,7 +272,7 @@ func TestLoadOrCreateTokenReplacesShortFile(t *testing.T) {
 func TestTailnetRejectsOwnAddress(t *testing.T) {
 	// Any local account can connect to this machine's own Tailscale address, and
 	// Tailscale reports such a caller as this user. Only the loopback token proves who it is.
-	f := &tailnet.Fake{Users: map[string]int64{"100.64.0.1": 7}}
+	f := &tailnettest.Fake{Users: map[string]int64{"100.64.0.1": 7}}
 	expect(t, do(tailnetHandler(f), "GET", "/api/x", remote("100.64.0.1:5000")), 403, "identity")
 	if f.Calls() != 0 {
 		t.Fatal("the caller must be rejected before Tailscale is asked")

@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/ShiQu1218/AgentTree/internal/tailnet"
+	"golang.org/x/sync/singleflight"
 )
 
 type Mode int
@@ -65,6 +66,12 @@ const (
 	whoIsTTL     = 60 * time.Second
 	whoIsMaxSize = 1024
 )
+
+// whoIsFailureTTL is how long a failed lookup is remembered, so a burst of
+// requests from an unknown or unreachable address starts one tailscale process,
+// not one per request. Short, so a new device is accepted soon after it joins.
+// A variable only so tests can shorten it.
+var whoIsFailureTTL = 2 * time.Second
 
 type Config struct {
 	Mode     Mode
@@ -203,6 +210,7 @@ type whoIsEntry struct {
 type whoIsCache struct {
 	mu      sync.Mutex
 	entries map[string]whoIsEntry
+	flight  singleflight.Group // one lookup per address at a time
 }
 
 func (c *whoIsCache) sameUser(r *http.Request, cfg Config) bool {
@@ -220,24 +228,42 @@ func (c *whoIsCache) sameUser(r *http.Request, cfg Config) bool {
 	if self == 0 {
 		return false
 	}
-	now := time.Now()
+	return c.lookup(r.Context(), cfg.Source, ip) == self
+}
+
+// lookup returns the Tailscale user behind ip, or 0 when it is unknown.
+func (c *whoIsCache) lookup(ctx context.Context, source tailnet.Source, ip string) int64 {
+	if user, ok := c.cached(ip); ok {
+		return user
+	}
+	v, _, _ := c.flight.Do(ip, func() (any, error) {
+		// A request that joined this lookup may still be waiting after the first
+		// caller leaves, so the lookup must outlive that caller's request.
+		// The CLI applies its own timeout.
+		user, err := source.WhoIs(context.WithoutCancel(ctx), ip)
+		ttl := whoIsTTL
+		if err != nil {
+			user, ttl = 0, whoIsFailureTTL // 0 never matches: SelfUser 0 is rejected above
+		}
+		c.mu.Lock()
+		if len(c.entries) >= whoIsMaxSize {
+			clear(c.entries)
+		}
+		c.entries[ip] = whoIsEntry{user: user, expires: time.Now().Add(ttl)}
+		c.mu.Unlock()
+		return user, nil
+	})
+	return v.(int64)
+}
+
+func (c *whoIsCache) cached(ip string) (int64, bool) {
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	entry, ok := c.entries[ip]
-	c.mu.Unlock()
-	if ok && now.Before(entry.expires) {
-		return entry.user == self
+	if !ok || !time.Now().Before(entry.expires) {
+		return 0, false
 	}
-	user, err := cfg.Source.WhoIs(r.Context(), ip)
-	if err != nil {
-		return false // failures are not cached, so a device is accepted as soon as Tailscale knows it
-	}
-	c.mu.Lock()
-	if len(c.entries) >= whoIsMaxSize {
-		clear(c.entries)
-	}
-	c.entries[ip] = whoIsEntry{user: user, expires: now.Add(whoIsTTL)}
-	c.mu.Unlock()
-	return user == self
+	return entry.user, true
 }
 
 // LoadOrCreateToken returns the loopback token stored in dir, creating it on first use.

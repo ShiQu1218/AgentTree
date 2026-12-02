@@ -23,9 +23,15 @@ const (
 	computerSlots    = 8
 )
 
+// MaxNodes caps the nodes on one machine. Every peer receives this machine's
+// nodes as one snapshot event, and a snapshot over the event size limit leaves
+// the machine shown offline everywhere.
+const MaxNodes = 1000
+
 var (
 	ErrNotFound  = errors.New("node not found")
 	ErrProtected = errors.New("node is protected")
+	ErrNodeLimit = errors.New("node limit reached")
 )
 
 // Patch changes part of a node. Fields are merged by name, and a null value
@@ -248,6 +254,9 @@ func (s *Store) Create(n graph.Node) (graph.Node, error) {
 	n.ID = graph.NewID()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if len(s.nodes) >= MaxNodes {
+		return graph.Node{}, ErrNodeLimit
+	}
 	if err := s.check(n); err != nil {
 		return graph.Node{}, err
 	}

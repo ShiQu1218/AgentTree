@@ -13,7 +13,7 @@ import (
 	"github.com/ShiQu1218/AgentTree/internal/access"
 	"github.com/ShiQu1218/AgentTree/internal/auth"
 	"github.com/ShiQu1218/AgentTree/internal/session"
-	"github.com/ShiQu1218/AgentTree/internal/tailnet"
+	"github.com/ShiQu1218/AgentTree/internal/tailnet/tailnettest"
 	"github.com/coder/websocket"
 )
 
@@ -68,7 +68,7 @@ func TestSessionWebSocketSecurity(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			api := New(Options{Sessions: m, Info: func() Info { return Info{ID: "nA"} }})
 			srv := httptest.NewUnstartedServer(nil)
-			cfg := auth.Config{Mode: tc.mode, Token: "secret", Hosts: func() []string { return []string{srv.Listener.Addr().String()} }, Source: &tailnet.Fake{Users: map[string]int64{"127.0.0.1": 9}}, SelfUser: func() int64 { return 7 }}
+			cfg := auth.Config{Mode: tc.mode, Token: "secret", Hosts: func() []string { return []string{srv.Listener.Addr().String()} }, Source: &tailnettest.Fake{Users: map[string]int64{"127.0.0.1": 9}}, SelfUser: func() int64 { return 7 }}
 			srv.Config.Handler = auth.Middleware(cfg)(api)
 			srv.Start()
 			defer srv.Close()

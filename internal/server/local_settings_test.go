@@ -12,7 +12,7 @@ import (
 
 	"github.com/ShiQu1218/AgentTree/internal/auth"
 	"github.com/ShiQu1218/AgentTree/internal/cloudflare"
-	"github.com/ShiQu1218/AgentTree/internal/tailnet"
+	"github.com/ShiQu1218/AgentTree/internal/tailnet/tailnettest"
 )
 
 func localAuthServer(t *testing.T, mode auth.Mode, dir string) *httptest.Server {
@@ -25,7 +25,7 @@ func localAuthServer(t *testing.T, mode auth.Mode, dir string) *httptest.Server 
 		Mode:     mode,
 		Token:    "secret",
 		Hosts:    func() []string { return []string{"local.test"} },
-		Source:   &tailnet.Fake{Users: map[string]int64{"127.0.0.1": 7}},
+		Source:   &tailnettest.Fake{Users: map[string]int64{"127.0.0.1": 7}},
 		SelfUser: func() int64 { return 7 },
 		Peer:     func(string) (string, bool) { return "peer", true },
 	})(h)

@@ -20,6 +20,7 @@ import (
 	"github.com/ShiQu1218/AgentTree/internal/event"
 	"github.com/ShiQu1218/AgentTree/internal/server"
 	"github.com/ShiQu1218/AgentTree/internal/tailnet"
+	"github.com/ShiQu1218/AgentTree/internal/tailnet/tailnettest"
 )
 
 const fast = 20 * time.Millisecond
@@ -78,7 +79,7 @@ type running struct {
 }
 
 // start runs a daemon and waits until it is serving.
-func start(t *testing.T, fake *tailnet.Fake, port int, dir string, edit ...func(*Options)) *running {
+func start(t *testing.T, fake *tailnettest.Fake, port int, dir string, edit ...func(*Options)) *running {
 	t.Helper()
 	r := launch(t, fake, port, dir, edit...)
 	select {
@@ -96,7 +97,7 @@ func start(t *testing.T, fake *tailnet.Fake, port int, dir string, edit ...func(
 	return r
 }
 
-func launch(t *testing.T, fake *tailnet.Fake, port int, dir string, edit ...func(*Options)) *running {
+func launch(t *testing.T, fake *tailnettest.Fake, port int, dir string, edit ...func(*Options)) *running {
 	t.Helper()
 	if dir == "" {
 		dir = t.TempDir()
@@ -216,13 +217,13 @@ func stateOf(list []server.Machine, id string) string {
 }
 
 // pair starts daemons A (127.0.0.2) and B (127.0.0.3) that list each other.
-func pair(t *testing.T) (a, b *running, fakeA, fakeB *tailnet.Fake) {
+func pair(t *testing.T) (a, b *running, fakeA, fakeB *tailnettest.Fake) {
 	t.Helper()
 	port := freePort(t)
 	ma, mb := mach("nA", "alpha", "127.0.0.2"), mach("nB", "beta", "127.0.0.3")
-	fakeA = &tailnet.Fake{Users: users(7)}
+	fakeA = &tailnettest.Fake{Users: users(7)}
 	fakeA.Set(tailnet.Status{Self: ma, Peers: []tailnet.Machine{mb}}, nil)
-	fakeB = &tailnet.Fake{Users: users(7)}
+	fakeB = &tailnettest.Fake{Users: users(7)}
 	fakeB.Set(tailnet.Status{Self: mb, Peers: []tailnet.Machine{ma}}, nil)
 	return start(t, fakeA, port, ""), start(t, fakeB, port, ""), fakeA, fakeB
 }
@@ -277,7 +278,7 @@ func TestPeerLoss(t *testing.T) {
 
 func TestForeignUserRejected(t *testing.T) {
 	port := freePort(t)
-	fake := &tailnet.Fake{Users: users(9)}
+	fake := &tailnettest.Fake{Users: users(9)}
 	fake.Set(tailnet.Status{Self: mach("nB", "beta", "127.0.0.3")}, nil)
 	start(t, fake, port, "")
 	var res *http.Response
@@ -295,7 +296,7 @@ func TestForeignUserRejected(t *testing.T) {
 
 func TestTailnetListenerIgnoresToken(t *testing.T) {
 	port := freePort(t)
-	fake := &tailnet.Fake{Users: users(9)}
+	fake := &tailnettest.Fake{Users: users(9)}
 	fake.Set(tailnet.Status{Self: mach("nB", "beta", "127.0.0.3")}, nil)
 	r := start(t, fake, port, "")
 	var status int
@@ -316,7 +317,7 @@ func TestTailnetListenerIgnoresToken(t *testing.T) {
 }
 
 func TestLoopbackNeedsToken(t *testing.T) {
-	fake := &tailnet.Fake{Users: users(7)}
+	fake := &tailnettest.Fake{Users: users(7)}
 	fake.Set(tailnet.Status{Self: mach("nA", "alpha", "127.0.0.2")}, nil)
 	r := start(t, fake, freePort(t), "")
 	res, err := http.Get(r.url + "/api/v1/machines")
@@ -331,7 +332,7 @@ func TestLoopbackNeedsToken(t *testing.T) {
 
 func TestStartsWithoutTailscaleUsingCache(t *testing.T) {
 	dir := t.TempDir()
-	fake := &tailnet.Fake{Users: users(7)}
+	fake := &tailnettest.Fake{Users: users(7)}
 	fake.Set(tailnet.Status{Self: mach("nA", "alpha", "127.0.0.2")}, nil)
 	first := start(t, fake, freePort(t), dir)
 	if status, raw := first.do("POST", "/api/v1/m/nA/nodes", strings.ReplaceAll(loadOnB, "nB", "nA")); status != 201 {
@@ -350,7 +351,7 @@ func TestStartsWithoutTailscaleUsingCache(t *testing.T) {
 }
 
 func TestWaitsForFirstIdentity(t *testing.T) {
-	fake := &tailnet.Fake{Users: users(7)}
+	fake := &tailnettest.Fake{Users: users(7)}
 	fake.Set(tailnet.Status{}, tailnet.ErrUnavailable)
 	r := launch(t, fake, freePort(t), "")
 	select {
@@ -370,7 +371,7 @@ func TestWaitsForFirstIdentity(t *testing.T) {
 
 func TestTailnetListenerFollowsIP(t *testing.T) {
 	port := freePort(t)
-	fake := &tailnet.Fake{Users: users(7)}
+	fake := &tailnettest.Fake{Users: users(7)}
 	fake.Set(tailnet.Status{Self: mach("nA", "alpha", "127.0.0.2")}, nil)
 	start(t, fake, port, "")
 	get := func(ip string) bool {
@@ -395,7 +396,7 @@ func TestPortInUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer held.Close()
-	fake := &tailnet.Fake{Users: users(7)}
+	fake := &tailnettest.Fake{Users: users(7)}
 	fake.Set(tailnet.Status{Self: mach("nA", "alpha", "127.0.0.2")}, nil)
 	err = Run(context.Background(), Options{DataDir: t.TempDir(), Port: freePort(t), LoopbackAddr: held.Addr().String(), Source: fake, Web: web})
 	if err == nil || !strings.Contains(err.Error(), "already running or port") {
@@ -404,7 +405,7 @@ func TestPortInUse(t *testing.T) {
 }
 
 func TestServesIndex(t *testing.T) {
-	fake := &tailnet.Fake{Users: users(7)}
+	fake := &tailnettest.Fake{Users: users(7)}
 	fake.Set(tailnet.Status{Self: mach("nA", "alpha", "127.0.0.2")}, nil)
 	r := start(t, fake, freePort(t), "")
 	for _, path := range []string{"/", "/some/route"} {
@@ -422,7 +423,7 @@ func TestServesIndex(t *testing.T) {
 }
 
 func TestTokenExchangeOpensCanvas(t *testing.T) {
-	fake := &tailnet.Fake{Users: users(7)}
+	fake := &tailnettest.Fake{Users: users(7)}
 	fake.Set(tailnet.Status{Self: mach("nA", "alpha", "127.0.0.2")}, nil)
 	r := start(t, fake, freePort(t), "")
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -438,7 +439,7 @@ func TestTokenExchangeOpensCanvas(t *testing.T) {
 
 func TestOwnTailnetAddressIsNotABypass(t *testing.T) {
 	port := freePort(t)
-	fake := &tailnet.Fake{Users: users(7)}
+	fake := &tailnettest.Fake{Users: users(7)}
 	fake.Set(tailnet.Status{Self: mach("nA", "alpha", "127.0.0.2")}, nil)
 	start(t, fake, port, "")
 	// Connect from the daemon's own address, as another account on this computer could.
@@ -460,7 +461,7 @@ func TestOwnTailnetAddressIsNotABypass(t *testing.T) {
 
 func TestFirstStartServesWaitingPageThenCanvas(t *testing.T) {
 	port := freePort(t)
-	fake := &tailnet.Fake{}
+	fake := &tailnettest.Fake{}
 	fake.Set(tailnet.Status{}, errors.New("please sign in"))
 	dir := t.TempDir()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -509,7 +510,7 @@ func TestFirstStartServesWaitingPageThenCanvas(t *testing.T) {
 }
 
 func TestTailnetEventsFollowAvailability(t *testing.T) {
-	fake := &tailnet.Fake{Users: users(7)}
+	fake := &tailnettest.Fake{Users: users(7)}
 	fake.Set(tailnet.Status{Self: mach("nA", "alpha", "127.0.0.2")}, nil)
 	r := start(t, fake, freePort(t), "")
 	ch := r.events()
@@ -528,7 +529,7 @@ func TestTailnetEventsFollowAvailability(t *testing.T) {
 
 func TestContinueWithoutTailscaleStartsCanvas(t *testing.T) {
 	port := freePort(t)
-	fake := &tailnet.Fake{}
+	fake := &tailnettest.Fake{}
 	fake.Set(tailnet.Status{}, errors.New("not signed in"))
 	dir := t.TempDir()
 	ctx, cancel := context.WithCancel(context.Background())

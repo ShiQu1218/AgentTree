@@ -347,13 +347,3 @@ func Capture(ctx context.Context) <-chan []byte {
 	}()
 	return frames
 }
-
-func capture() ([]byte, error) {
-	sess := newCaptureSession(winCaptureAPI{}, 0, true)
-	defer sess.close()
-	f, err := sess.captureFrame()
-	if err != nil {
-		return nil, err
-	}
-	return f.JPEG, nil
-}

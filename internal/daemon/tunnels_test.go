@@ -19,6 +19,7 @@ import (
 	"github.com/ShiQu1218/AgentTree/internal/graph"
 	"github.com/ShiQu1218/AgentTree/internal/resolve"
 	"github.com/ShiQu1218/AgentTree/internal/tailnet"
+	"github.com/ShiQu1218/AgentTree/internal/tailnet/tailnettest"
 )
 
 func tunnelTypes(target string) func(context.Context, Core) error {
@@ -116,7 +117,7 @@ func TestTunnelsAcrossDaemons(t *testing.T) {
 	defer func() { testSetup = nil }()
 	port := freePort(t)
 	ma, mb := mach("nA", "alpha", "127.0.0.2"), mach("nB", "beta", "127.0.0.3")
-	fa, fb := &tailnet.Fake{Users: users(7)}, &tailnet.Fake{Users: users(7)}
+	fa, fb := &tailnettest.Fake{Users: users(7)}, &tailnettest.Fake{Users: users(7)}
 	fa.Set(tailnet.Status{Self: ma, Peers: []tailnet.Machine{mb}}, nil)
 	fb.Set(tailnet.Status{Self: mb, Peers: []tailnet.Machine{ma}}, nil)
 	a, b := start(t, fa, port, ""), start(t, fb, port, "")
@@ -352,7 +353,7 @@ func TestTunnelsAcrossDaemons(t *testing.T) {
 
 func TestTunnelProviderRejectsForeignUser(t *testing.T) {
 	port := freePort(t)
-	fake := &tailnet.Fake{Users: users(9)}
+	fake := &tailnettest.Fake{Users: users(9)}
 	fake.Set(tailnet.Status{Self: mach("nB", "beta", "127.0.0.3")}, nil)
 	start(t, fake, port, "")
 	res, err := http.Get(fmt.Sprintf("http://127.0.0.3:%d/api/v1/local/tunnel/%s/models", port, strings.Repeat("a", 32)))

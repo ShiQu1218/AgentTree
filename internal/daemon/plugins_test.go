@@ -13,6 +13,7 @@ import (
 	"github.com/ShiQu1218/AgentTree/internal/plugin"
 	"github.com/ShiQu1218/AgentTree/internal/resolve"
 	"github.com/ShiQu1218/AgentTree/internal/tailnet"
+	"github.com/ShiQu1218/AgentTree/internal/tailnet/tailnettest"
 )
 
 func TestManifestNodeOverHTTP(t *testing.T) {
@@ -34,7 +35,7 @@ func TestManifestNodeOverHTTP(t *testing.T) {
 		return nil
 	}
 	defer func() { testSetup = previous }()
-	fake := &tailnet.Fake{Users: users(7)}
+	fake := &tailnettest.Fake{Users: users(7)}
 	fake.Set(tailnet.Status{Self: mach("nA", "alpha", "127.0.0.2")}, nil)
 	r := start(t, fake, freePort(t), dir)
 	defer r.stop()

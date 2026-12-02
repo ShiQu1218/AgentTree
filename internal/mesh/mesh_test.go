@@ -20,6 +20,7 @@ import (
 	"github.com/ShiQu1218/AgentTree/internal/server"
 	"github.com/ShiQu1218/AgentTree/internal/store"
 	"github.com/ShiQu1218/AgentTree/internal/tailnet"
+	"github.com/ShiQu1218/AgentTree/internal/tailnet/tailnettest"
 )
 
 const (
@@ -110,7 +111,7 @@ func (w *world) eventRequests(id string) int64 {
 	return 0
 }
 
-func (w *world) start(fake *tailnet.Fake, cacheDir string) *mesh.Mesh {
+func (w *world) start(fake *tailnettest.Fake, cacheDir string) *mesh.Mesh {
 	if cacheDir == "" {
 		cacheDir = w.t.TempDir()
 	}
@@ -122,8 +123,8 @@ func (w *world) start(fake *tailnet.Fake, cacheDir string) *mesh.Mesh {
 	return m
 }
 
-func fakeWith(peers ...tailnet.Machine) *tailnet.Fake {
-	f := &tailnet.Fake{}
+func fakeWith(peers ...tailnet.Machine) *tailnettest.Fake {
+	f := &tailnettest.Fake{}
 	f.Set(tailnet.Status{Self: selfMachine, Peers: peers}, nil)
 	return f
 }

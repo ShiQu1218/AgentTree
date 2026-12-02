@@ -1,21 +1,24 @@
-package tailnet
+// Package tailnettest holds a test double for tailnet.Source. Only tests import it.
+package tailnettest
 
 import (
 	"context"
 	"fmt"
 	"sync"
+
+	"github.com/ShiQu1218/AgentTree/internal/tailnet"
 )
 
 // Fake is an in-memory Source for tests. It is safe for concurrent use.
 type Fake struct {
 	mu    sync.Mutex
-	St    Status
+	St    tailnet.Status
 	Err   error
 	Users map[string]int64 // ip -> user id; a missing ip returns an error
 	calls int
 }
 
-func (f *Fake) Set(st Status, err error) {
+func (f *Fake) Set(st tailnet.Status, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.St, f.Err = st, err
@@ -28,11 +31,11 @@ func (f *Fake) SetUsers(users map[string]int64) {
 	f.Users = users
 }
 
-func (f *Fake) Status(context.Context) (Status, error) {
+func (f *Fake) Status(context.Context) (tailnet.Status, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	st := f.St
-	st.Peers = append([]Machine(nil), f.St.Peers...)
+	st.Peers = append([]tailnet.Machine(nil), f.St.Peers...)
 	return st, f.Err
 }
 

@@ -1,6 +1,7 @@
 package cloudflare
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/rsa"
 	"io"
@@ -12,13 +13,15 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ShiQu1218/AgentTree/internal/cloudflare/cftest"
 )
 
 const aud = "aud-self"
 
 func config(transport http.RoundTripper) Config {
 	return Config{
-		TeamDomain: FakeTeam, Audience: aud, Hostname: "a.example.com", ClientID: "a.access", ClientSecret: "secret-a", Transport: transport,
+		TeamDomain: cftest.Team, Audience: aud, Hostname: "a.example.com", ClientID: "a.access", ClientSecret: "secret-a", Transport: transport,
 		Peers: []Peer{{Machine: "nB", Hostname: "b.example.com", ClientID: "b.access"}},
 	}
 }
@@ -37,12 +40,12 @@ type roundTripper func(*http.Request) (*http.Response, error)
 func (f roundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestCallerAcceptsOnlyAListedPeersValidToken(t *testing.T) {
-	fake := NewFake()
+	fake := cftest.New()
 	other, err := rsa.GenerateKey(rand.Reader, minKeyBits)
 	if err != nil {
 		t.Fatal(err)
 	}
-	claims := map[string]any{"aud": []string{aud}, "iss": "https://" + FakeTeam, "exp": time.Now().Unix() + 300, "common_name": "b.access", "sub": ""}
+	claims := map[string]any{"aud": []string{aud}, "iss": "https://" + cftest.Team, "exp": time.Now().Unix() + 300, "common_name": "b.access", "sub": ""}
 	set := func(k string, v any) func(map[string]any) { return func(c map[string]any) { c[k] = v } }
 	valid := fake.Token("b.access", aud, nil)
 	parts := strings.Split(valid, ".")
@@ -60,10 +63,10 @@ func TestCallerAcceptsOnlyAListedPeersValidToken(t *testing.T) {
 		{"no expiry", fake.Token("b.access", aud, func(c map[string]any) { delete(c, "exp") }), ""},
 		{"not valid yet", fake.Token("b.access", aud, set("nbf", time.Now().Unix()+3600)), ""},
 		{"a signed-in person", fake.Token("b.access", aud, set("sub", "user-1")), ""},
-		{"signed by another key", Sign(other, map[string]any{"alg": "RS256", "kid": "fake"}, claims), ""},
-		{"unknown key ID", Sign(fake.key, map[string]any{"alg": "RS256", "kid": "other"}, claims), ""},
-		{"unsigned", Sign(fake.key, map[string]any{"alg": "none", "kid": "fake"}, claims), ""},
-		{"symmetric algorithm", Sign(fake.key, map[string]any{"alg": "HS256", "kid": "fake"}, claims), ""},
+		{"signed by another key", cftest.Sign(other, map[string]any{"alg": "RS256", "kid": "fake"}, claims), ""},
+		{"unknown key ID", cftest.Sign(fake.Key, map[string]any{"alg": "RS256", "kid": "other"}, claims), ""},
+		{"unsigned", cftest.Sign(fake.Key, map[string]any{"alg": "none", "kid": "fake"}, claims), ""},
+		{"symmetric algorithm", cftest.Sign(fake.Key, map[string]any{"alg": "HS256", "kid": "fake"}, claims), ""},
 		{"signature removed", parts[0] + "." + parts[1] + ".", ""},
 		{"claims swapped after signing", parts[0] + "." + longer[1] + "." + parts[2], ""},
 		{"oversized", valid + strings.Repeat("A", maxTokenBytes), ""},
@@ -78,11 +81,11 @@ func TestCallerAcceptsOnlyAListedPeersValidToken(t *testing.T) {
 }
 
 func TestKeysAreDownloadedOnceAndUnknownIDsAreRateLimited(t *testing.T) {
-	fake := NewFake()
+	fake := cftest.New()
 	l := link(t, fake)
 	now := time.Now()
 	l.verifier.now = func() time.Time { return now }
-	unknown := Sign(fake.key, map[string]any{"alg": "RS256", "kid": "other"}, map[string]any{})
+	unknown := cftest.Sign(fake.Key, map[string]any{"alg": "RS256", "kid": "other"}, map[string]any{})
 	for range 5 {
 		if _, ok := l.Caller(fake.Token("b.access", aud, nil)); !ok {
 			t.Fatal("valid token refused")
@@ -102,7 +105,7 @@ func TestKeysAreDownloadedOnceAndUnknownIDsAreRateLimited(t *testing.T) {
 }
 
 func TestAFailedKeyDownloadRefusesTheToken(t *testing.T) {
-	fake := NewFake()
+	fake := cftest.New()
 	l := link(t, roundTripper(func(r *http.Request) (*http.Response, error) { return reply(r, http.StatusBadGateway, nil), nil }))
 	if _, ok := l.Caller(fake.Token("b.access", aud, nil)); ok {
 		t.Fatal("a token was accepted without signing keys")
@@ -114,8 +117,8 @@ func TestWeakKeysAreRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fake := NewFake()
-	fake.key = weak
+	fake := cftest.New()
+	fake.Key = weak
 	l := link(t, fake)
 	if _, ok := l.Caller(fake.Token("b.access", aud, nil)); ok {
 		t.Fatal("a token signed by a 1024-bit key was accepted")
@@ -169,8 +172,8 @@ func TestClientDoesNotFollowRedirects(t *testing.T) {
 }
 
 func TestFakeCarriesAServiceTokenRequestToTheOrigin(t *testing.T) {
-	fake := NewFake()
-	b, err := New(Config{TeamDomain: FakeTeam, Audience: "aud-b", Hostname: "b.example.com", ClientID: "b.access", ClientSecret: "secret-b", Transport: fake,
+	fake := cftest.New()
+	b, err := New(Config{TeamDomain: cftest.Team, Audience: "aud-b", Hostname: "b.example.com", ClientID: "b.access", ClientSecret: "secret-b", Transport: fake,
 		Peers: []Peer{{Machine: "nA", Hostname: "a.example.com", ClientID: "a.access"}}})
 	if err != nil {
 		t.Fatal(err)
@@ -288,4 +291,8 @@ func TestSaveAndRemove(t *testing.T) {
 	if err := Remove(dir); err != nil {
 		t.Fatalf("removing twice: %v", err)
 	}
+}
+
+func reply(r *http.Request, status int, body []byte) *http.Response {
+	return &http.Response{StatusCode: status, Status: http.StatusText(status), Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(body)), Request: r}
 }

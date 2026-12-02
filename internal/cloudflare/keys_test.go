@@ -7,12 +7,14 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/ShiQu1218/AgentTree/internal/cloudflare/cftest"
 )
 
 // gatedKeys holds every key download until release is closed and counts them.
-func gatedKeys(fake *Fake, release <-chan struct{}, downloads *atomic.Int32) roundTripper {
+func gatedKeys(fake *cftest.Fake, release <-chan struct{}, downloads *atomic.Int32) roundTripper {
 	return func(r *http.Request) (*http.Response, error) {
-		if r.URL.Host == FakeTeam && r.URL.Path == certsPath {
+		if r.URL.Host == cftest.Team && r.URL.Path == certsPath {
 			downloads.Add(1)
 			<-release
 		}
@@ -42,7 +44,7 @@ func callConcurrently(t *testing.T, l *Link, token string, release chan struct{}
 }
 
 func TestConcurrentColdStartSharesOneKeyDownload(t *testing.T) {
-	fake := NewFake()
+	fake := cftest.New()
 	release := make(chan struct{})
 	var downloads atomic.Int32
 	l := link(t, gatedKeys(fake, release, &downloads))
@@ -53,13 +55,13 @@ func TestConcurrentColdStartSharesOneKeyDownload(t *testing.T) {
 }
 
 func TestConcurrentKeyRotationSharesOneKeyDownload(t *testing.T) {
-	fake := NewFake()
+	fake := cftest.New()
 	release := make(chan struct{})
 	var downloads atomic.Int32
 	l := link(t, gatedKeys(fake, release, &downloads))
 	v := l.verifier
 	v.mu.Lock()
-	v.keys = map[string]*rsa.PublicKey{"retired": &fake.key.PublicKey}
+	v.keys = map[string]*rsa.PublicKey{"retired": &fake.Key.PublicKey}
 	v.fetched, v.tried = time.Now(), time.Now().Add(-2*keysRetry)
 	v.mu.Unlock()
 	callConcurrently(t, l, fake.Token("b.access", aud, nil), release)
@@ -69,10 +71,10 @@ func TestConcurrentKeyRotationSharesOneKeyDownload(t *testing.T) {
 }
 
 func TestColdStartRecoversQuicklyFromAFailedDownload(t *testing.T) {
-	fake := NewFake()
+	fake := cftest.New()
 	var failed atomic.Bool
 	l := link(t, roundTripper(func(r *http.Request) (*http.Response, error) {
-		if r.URL.Host == FakeTeam && !failed.Swap(true) {
+		if r.URL.Host == cftest.Team && !failed.Swap(true) {
 			return reply(r, http.StatusBadGateway, nil), nil
 		}
 		return fake.RoundTrip(r)

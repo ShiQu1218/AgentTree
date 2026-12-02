@@ -68,6 +68,7 @@ func (l *authLimiter) pruneLocked(now time.Time) {
 	}
 }
 
+// size reports how many clients are tracked. Only tests call it (a test seam).
 func (l *authLimiter) size() int {
 	l.mu.Lock()
 	defer l.mu.Unlock()

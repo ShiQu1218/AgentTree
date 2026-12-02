@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/ShiQu1218/AgentTree/internal/event"
+	"github.com/ShiQu1218/AgentTree/internal/store"
 )
 
 // fakePeers is one online peer "nB" backed by handler.
@@ -184,5 +185,13 @@ func TestForwardScreenRoutesAndNoRemoteScreenSettings(t *testing.T) {
 	status, _ := f.do("PATCH", "/api/v1/m/nB/screen/settings", `{"allowScreenControl":true}`)
 	if status != http.StatusNotFound {
 		t.Fatalf("remote screen settings status = %d, want 404", status)
+	}
+}
+
+func TestNodeLimitIsABadRequest(t *testing.T) {
+	w := httptest.NewRecorder()
+	fail(w, store.ErrNodeLimit)
+	if w.Code != http.StatusBadRequest || errCode(t, w.Body.Bytes()) != "node_limit" || !strings.Contains(w.Body.String(), "nodes") {
+		t.Fatalf("status = %d, body = %s", w.Code, w.Body)
 	}
 }
