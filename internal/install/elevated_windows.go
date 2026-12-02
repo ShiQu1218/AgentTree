@@ -5,6 +5,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -57,6 +58,7 @@ var (
 		}
 	}
 	adminDir        = proc.AdminDir
+	removeAll       = os.RemoveAll
 	installedExists = func(path string) bool {
 		info, err := os.Stat(path)
 		return err == nil && !info.IsDir()
@@ -153,10 +155,16 @@ func DisableElevatedMode() error {
 		}
 	}
 	killAllDaemons(installed)
-	if err := removeAdminCopy(); err != nil {
-		return fmt.Errorf("elevated mode is off, but %w", err)
-	}
+	leaveAdminCopy(removeAdminCopy())
 	return nil
+}
+
+// leaveAdminCopy reports a folder that could not be removed without failing the change: it is
+// administrator-only, nothing runs it once the task is gone, and the next change removes it.
+func leaveAdminCopy(err error) {
+	if err != nil {
+		log.Printf("elevated mode: %v; it is removed the next time elevated mode changes", err)
+	}
 }
 
 // elevatedTarget is the copy the elevated task runs. Any program running as the user may start
@@ -232,10 +240,18 @@ func removeAdminCopy() error {
 	if err := removeBinary(dst); err != nil {
 		return fmt.Errorf("remove %s: %w", dst, err)
 	}
-	if err := os.RemoveAll(dir); err != nil {
-		return fmt.Errorf("remove %s: %w", dir, err)
+	// A plugin or ffmpeg the daemon started may hold a file for a moment after it ends.
+	deadline := time.Now().Add(replaceWait)
+	for {
+		err := removeAll(dir)
+		if err == nil {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("remove %s: %w", dir, err)
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
-	return nil
 }
 
 func runElevatedTask() error {

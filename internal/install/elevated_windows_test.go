@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf16"
 )
 
@@ -383,5 +384,33 @@ func TestStartDetachedUsesElevatedTaskForAdminCopy(t *testing.T) {
 	}
 	if !callsContain(f.calls, "schtasks /Run /TN AgentTree") || callsContain(f.calls, "start-standard") {
 		t.Fatalf("calls = %v", f.calls)
+	}
+}
+
+// A plugin or ffmpeg still holding a file must not leave the user with elevated mode half off
+// and no daemon: the leftover folder is administrator-only and removed on a later change.
+func TestDisableElevatedModeSucceedsWhenAdminFolderStaysBehind(t *testing.T) {
+	f := &fakeElevation{elevated: true, taskExists: true}
+	installed := useFakeElevation(t, f)
+	if err := os.MkdirAll(filepath.Dir(adminCopy(installed)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oldRemove, oldWait := removeAll, replaceWait
+	removeAll = func(string) error { return errors.New("file in use") }
+	replaceWait = 200 * time.Millisecond
+	t.Cleanup(func() { removeAll, replaceWait = oldRemove, oldWait })
+
+	if err := DisableElevatedMode(); err != nil {
+		t.Fatal(err)
+	}
+	if f.taskExists || f.runValue != installed {
+		t.Fatalf("task = %v, run entry = %q", f.taskExists, f.runValue)
+	}
+	f.taskExists, f.runValue = true, "set"
+	if err := unregister(); err != nil {
+		t.Fatal(err)
+	}
+	if f.taskExists || f.runValue != "" {
+		t.Fatalf("uninstall must finish its cleanup: task = %v, run entry = %q", f.taskExists, f.runValue)
 	}
 }

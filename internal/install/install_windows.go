@@ -67,9 +67,7 @@ func unregister() error {
 		if _, err := schtasks("/Delete", "/TN", elevatedTask, "/F"); err != nil {
 			return fmt.Errorf("remove the elevated sign-in task (run \"agenttree unelevate\" first): %w", err)
 		}
-		if err := removeAdminCopy(); err != nil {
-			return err
-		}
+		leaveAdminCopy(removeAdminCopy())
 	}
 	if err := clearRunValue(); err != nil {
 		return err
