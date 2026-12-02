@@ -258,7 +258,7 @@ export function toFlow(state: State): { nodes: FlowNode[]; edges: FlowEdge[] } {
       nodes.push({
         id,
         type: "node",
-        ...(type?.face === "terminal" ? { style: { width: 640, height: 360 } } : {}),
+        ...(type?.face === "terminal" ? { style: { width: 800, height: 560 } } : {}),
         position: node.position,
         data,
         draggable: online,

@@ -16,6 +16,12 @@ import { sessionOffer } from "./terminalSession";
 const TERMINAL_FONT = 'Consolas, "Cascadia Mono", "SF Mono", Menlo, "DejaVu Sans Mono", "Liberation Mono", "Microsoft JhengHei", "PingFang TC", "Noto Sans Mono CJK TC", monospace';
 
 const FONT_SIZE = 13;
+/**
+ * FitAddon subtracts xterm's scrollbar width from the columns, but that scrollbar overlays the
+ * text, which left an empty strip with the slider at the right edge. The host is this much wider
+ * than the screen, so the columns fill the node and the scrollbar is clipped; the wheel still scrolls.
+ */
+const SCROLLBAR_WIDTH = 14;
 const CARET_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
 
 export function TerminalFace({ data }: { data: NodeData }) {
@@ -128,7 +134,7 @@ export function TerminalFace({ data }: { data: NodeData }) {
 
   return <div className="terminal-face nodrag nowheel" onKeyDown={(e) => e.stopPropagation()} onKeyUp={(e) => e.stopPropagation()}>
     <div className="terminal-screen">
-      <div className="terminal-host" ref={container} style={{ width: `${zoom * 100}%`, height: `${zoom * 100}%`, transform: `scale(${1 / zoom})` }} />
+      <div className="terminal-host" ref={container} style={{ width: `calc(${zoom * 100}% + ${SCROLLBAR_WIDTH}px)`, height: `${zoom * 100}%`, transform: `scale(${1 / zoom})` }} />
     </div>
     <p className="notice" role="status">{status}</p>
   </div>;

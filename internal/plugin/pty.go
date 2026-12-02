@@ -436,7 +436,7 @@ func (p *ptyRuntime) Call(_ context.Context, node graph.Node, name string, _ jso
 func mergeEnvironment(overrides []string) []string {
 	// A terminal or agent started now should run programs installed since the daemon started.
 	proc.ReloadPath()
-	env := os.Environ()
+	env := withoutSessionMarkers(os.Environ())
 	for _, override := range overrides {
 		key, _, _ := strings.Cut(override, "=")
 		for i := len(env) - 1; i >= 0; i-- {
@@ -448,6 +448,40 @@ func mergeEnvironment(overrides []string) []string {
 		env = append(env, override)
 	}
 	return env
+}
+
+// claudeSessionMarkers are set by a running Claude Code session for its own children. A daemon
+// started from inside one inherits them, and a Claude Code launched in a terminal node would then
+// treat itself as that session's child, for example with transcript saving off. User settings
+// such as ANTHROPIC_API_KEY, CLAUDE_CONFIG_DIR or CLAUDE_CODE_USE_BEDROCK are not markers and stay.
+var claudeSessionMarkers = map[string]bool{
+	"CLAUDECODE":                            true,
+	"CLAUDE_CODE_ENTRYPOINT":                true,
+	"CLAUDE_CODE_CHILD_SESSION":             true,
+	"CLAUDE_CODE_CHILD_NOTES_DIR":           true,
+	"CLAUDE_CODE_SESSION_ID":                true,
+	"CLAUDE_CODE_SESSION_ATTENDED":          true,
+	"CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS": true,
+	"CLAUDE_CODE_EXECPATH":                  true,
+	"CLAUDE_CODE_SSE_PORT":                  true,
+	"CLAUDE_CODE_MESSAGING_SOCKET":          true,
+	"CLAUDE_CODE_MESSAGING_TOKEN":           true,
+	"CLAUDE_CODE_ARTIFACT":                  true,
+	"CLAUDE_AGENT_SDK_VERSION":              true,
+	"CLAUDE_EFFORT":                         true,
+	"CLAUDE_PID":                            true,
+	"AI_AGENT":                              true,
+}
+
+func withoutSessionMarkers(env []string) []string {
+	kept := make([]string, 0, len(env))
+	for _, entry := range env {
+		name, _, _ := strings.Cut(entry, "=")
+		if !claudeSessionMarkers[strings.ToUpper(name)] {
+			kept = append(kept, entry)
+		}
+	}
+	return kept
 }
 
 func (p *ptyRuntime) Remove(id string) {

@@ -231,7 +231,7 @@ describe("types and states", () => {
     const terminal = toFlow(state).nodes.find((n) => n.id === "nA/term")!;
     expect(terminal.data.session).toEqual({ machine: "nB", sessionId: "abc" });
     expect(terminal.data.type?.inputs).toEqual([{ name: "session", type: "session" }]);
-    expect(terminal.style).toEqual({ width: 640, height: 360 });
+    expect(terminal.style).toEqual({ width: 800, height: 560 });
     const offline = reduce(state, { type: "machines", data: [machine("nA", { self: true }), machine("nB", { state: "offline" })] });
     expect(toFlow(offline).nodes.find((n) => n.id === "nA/term")?.data.session).toBeUndefined();
   });
