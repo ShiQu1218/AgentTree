@@ -34,6 +34,9 @@ type Field struct {
 	// Local marks a field that names a program to run. Like installing a plugin, only
 	// this computer's canvas, or a peer allowed to install plugins, may set it.
 	Local bool `json:"local,omitempty"`
+	// LoopbackOnly marks a field that controls network exposure. Only this computer's own
+	// canvas may set it; no remote trust setting lifts that.
+	LoopbackOnly bool `json:"loopbackOnly,omitempty"`
 }
 
 // Type describes a kind of node. Built-in types and plugin types use the same shape.
@@ -75,7 +78,15 @@ func Builtins() TypeSet {
 		"screen-view": {Name: "screen-view", Title: "Screen view", Face: "screen", Inputs: []Port{{Name: "screen", Type: "screen"}}, Fields: []Field{{Name: "enabled", Widget: WidgetToggle, Label: "Enabled", Default: true}}},
 		"workspace":   {Name: "workspace", Title: "Workspace", Inputs: []Port{{Name: "host", Type: "host"}}, Outputs: []Port{{Name: "workspace", Type: "workspace"}}, Fields: []Field{{Name: "path", Widget: WidgetPath, Label: "Folder"}}},
 		"terminal":    {Name: "terminal", Title: "Terminal", Face: "terminal", Inputs: []Port{{Name: "session", Type: "session"}}},
-		"status":      {Name: "status", Title: "Status view", Face: "status", Inputs: []Port{{Name: "status", Type: "status"}}},
+		"llm-api": {Name: "llm-api", Title: "LLM API", Face: "llm-api", Inputs: []Port{{Name: PortHost, Type: PortHost}, {Name: "llm", Type: "llm", Many: true}}, Fields: []Field{
+			{Name: "enabled", Widget: WidgetToggle, Label: "Enabled", Default: false, LoopbackOnly: true},
+			{Name: "access", Widget: WidgetSelect, Label: "Access", Default: "tailnet", Options: []string{"tailnet", "lan", "cloudflare", "local"}, LoopbackOnly: true},
+			{Name: "port", Widget: WidgetNumber, Label: "Port", Default: 7720, LoopbackOnly: true},
+			{Name: "publicUrl", Widget: WidgetText, Label: "Public URL", Default: "", LoopbackOnly: true},
+			{Name: "allowCors", Widget: WidgetToggle, Label: "Allow CORS", Default: false, LoopbackOnly: true},
+			{Name: "defaultModel", Widget: WidgetText, Label: "Default model", Default: ""},
+		}},
+		"status": {Name: "status", Title: "Status view", Face: "status", Inputs: []Port{{Name: "status", Type: "status"}}},
 	}
 }
 
