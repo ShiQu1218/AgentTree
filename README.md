@@ -52,7 +52,9 @@ agenttree elevate     # asks for UAC; AgentTree then runs, and starts at sign-in
 agenttree unelevate   # back to the default: no administrator rights
 ```
 
-You can also switch it in the computer's **Sharing & access** section on that computer's own canvas; the UAC prompt appears on that computer. Peers can never turn it on. It needs a Windows account that is a member of Administrators. AgentTree replaces its start-at-sign-in entry with a scheduled task that runs in your session with your full administrator token, so your profile, data folder, Tailscale and tools stay the same, and `install`/`update` keep the mode. While it is on, the terminals and agents AgentTree starts also run as administrator, and the binary in `%LOCALAPPDATA%\AgentTree` runs elevated at sign-in, so only turn it on where you would trust any program you run with administrator rights. UAC prompts on the secure desktop still cannot be controlled remotely.
+You can also switch it in the computer's **Sharing & access** section on that computer's own canvas; the UAC prompt appears on that computer. Peers can never turn it on. It needs a Windows account that is a member of Administrators. AgentTree replaces its start-at-sign-in entry with a scheduled task that runs in your session with your full administrator token, so your profile, data folder, Tailscale and tools stay the same, and `install`/`update` keep the mode. While it is on, the terminals and agents AgentTree starts also run as administrator.
+
+**Security:** while administrator mode is on, any program running as you can gain administrator rights at once, without a UAC prompt and without waiting for the next sign-in: you may start and end the elevated task yourself, and it runs code you can change. That includes the binary in `%LOCALAPPDATA%\AgentTree`, the plugins in the data folder's `plugins` folder, and the tools the elevated daemon finds on your `PATH` (such as `git`, `tailscale` and the agent CLIs). Only turn it on where you would trust every program you run with administrator rights. UAC prompts on the secure desktop still cannot be controlled remotely.
 
 ## Uninstall
 
