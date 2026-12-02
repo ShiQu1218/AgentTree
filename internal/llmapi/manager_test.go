@@ -28,6 +28,7 @@ func newTestManager(t *testing.T, tailIP, tailDNS string) *Manager {
 		t.Fatal(err)
 	}
 	m.allowEphemeralPort = true
+	m.self = "m1" // what Register sets to the daemon's machine ID
 	t.Cleanup(m.Shutdown)
 	return m
 }
@@ -236,7 +237,7 @@ func TestStableModelDisambiguation(t *testing.T) {
 		return m.instances[n.ID].wires[ref]
 	}
 
-	if _, err := m.Resolve(context.Background(), apiRequest(n, online(a, "http://127.0.0.1:1/v1", "strata"), online(b, "http://127.0.0.1:2/v1", "strata"))); err != nil {
+	if _, err := m.Resolve(context.Background(), apiRequest(n, online(a, "http://127.0.0.1:1/v1", "strata"), online(b, "http://127.0.0.1:2/t/0123456789abcdef0123456789abcdef/v1", "strata"))); err != nil {
 		t.Fatal(err)
 	}
 	if got := ids(); got[a] != "strata" || got[b] != "strata@bbbbbb" {
@@ -245,7 +246,7 @@ func TestStableModelDisambiguation(t *testing.T) {
 	aCtx, bCtx := wire(a).ctx, wire(b).ctx
 
 	// A goes offline: its slot and B's ID stay; only A's in-flight requests are cancelled.
-	if _, err := m.Resolve(context.Background(), apiRequest(n, offline(a), online(b, "http://127.0.0.1:2/v1", "strata"))); err != nil {
+	if _, err := m.Resolve(context.Background(), apiRequest(n, offline(a), online(b, "http://127.0.0.1:2/t/0123456789abcdef0123456789abcdef/v1", "strata"))); err != nil {
 		t.Fatal(err)
 	}
 	if got := ids(); got[a] != "strata" || got[b] != "strata@bbbbbb" {

@@ -121,6 +121,7 @@ type Manager struct {
 	tailnetIP  func() string
 	tailnetDNS func() string
 	engine     atomic.Pointer[resolve.Engine]
+	self       string         // this machine's ID; set by Register, guarded by mu
 	wg         sync.WaitGroup // every Serve goroutine
 
 	// allowEphemeralPort lets tests bind port 0.
@@ -148,8 +149,12 @@ func New(ctx context.Context, dir string, reservedPorts []int, tailnetIP, tailne
 	}, nil
 }
 
-// Register makes the Manager the runtime of the built-in llm-api type.
-func (m *Manager) Register(reg *resolve.Registry, engine *resolve.Engine) error {
+// Register makes the Manager the runtime of the built-in llm-api type. self is this
+// machine's ID; wires from other machines must come through a tunnel route.
+func (m *Manager) Register(reg *resolve.Registry, engine *resolve.Engine, self string) error {
+	m.mu.Lock()
+	m.self = self
+	m.mu.Unlock()
 	m.engine.Store(engine)
 	typ, ok := reg.Type(typeName)
 	if !ok {
@@ -176,7 +181,7 @@ func (m *Manager) Resolve(_ context.Context, r resolve.Request) (resolve.Result,
 		return statusResult(resolve.StateError, "The LLM API is shutting down."), nil
 	}
 	inst := m.instanceLocked(r.Node.ID)
-	inst.reconcileWires(m.base, r.Inputs[llmPort])
+	inst.reconcileWires(m.base, m.self, r.Inputs[llmPort])
 	inst.cfg = cfg
 	fail := func(msg string) (resolve.Result, error) {
 		inst.stopRun()
@@ -321,7 +326,7 @@ func listenAddrs(rn *run) []string {
 }
 
 // parseOffer reads an llm offer after tunnel delivery: {"apiBase": "<url>", "model": "<name>"}.
-func parseOffer(raw json.RawMessage) (apiBase, model string, ok bool) {
+func parseOffer(raw json.RawMessage, remote bool) (apiBase, model string, ok bool) {
 	if len(raw) == 0 {
 		return "", "", false
 	}
@@ -333,12 +338,13 @@ func parseOffer(raw json.RawMessage) (apiBase, model string, ok bool) {
 		return "", "", false
 	}
 	base, _ := o.APIBase.(string) // an undelivered {"$tunnel": ...} is not reachable from here
-	// A backend outside loopback or on the daemon's control API counts as offline (SSRF).
-	return base, o.Model, validAPIBase(base) != nil
+	// A backend outside loopback, on the daemon's control API, or (remote) outside a tunnel
+	// route counts as offline (SSRF).
+	return base, o.Model, validAPIBase(base, remote) != nil
 }
 
 // reconcileWires keeps the context of every unchanged online wire and cancels the rest (B3).
-func (inst *instance) reconcileWires(base context.Context, inputs []resolve.Input) {
+func (inst *instance) reconcileWires(base context.Context, self string, inputs []resolve.Input) {
 	next := make(map[graph.Ref]*wiredBackend, len(inputs))
 	order := make([]graph.Ref, 0, len(inputs))
 	for _, in := range inputs {
@@ -351,7 +357,7 @@ func (inst *instance) reconcileWires(base context.Context, inputs []resolve.Inpu
 			w.ctx, w.cancel = context.WithCancel(base)
 			w.cancel() // offline until it publishes
 		}
-		apiBase, model, ok := parseOffer(in.Offer)
+		apiBase, model, ok := parseOffer(in.Offer, in.Ref.Machine != self)
 		switch {
 		case ok && (!w.online || w.apiBase != apiBase):
 			w.cancel()

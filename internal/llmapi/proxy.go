@@ -74,13 +74,43 @@ func dialLoopback(ctx context.Context, network, address string) (net.Conn, error
 }
 
 // validAPIBase accepts what a tunnel can deliver (an LLM on loopback, or this daemon's /t/
-// consumer route) but never the daemon's own control API.
-func validAPIBase(raw string) *url.URL {
+// consumer route) but never the daemon's own control API. A remote wire's offer arrives as
+// the peer wrote it, so it may only name a /t/<id> consumer route (R5).
+func validAPIBase(raw string, remote bool) *url.URL {
 	u := tunnel.LocalURL(raw)
 	if u == nil || strings.HasPrefix(path.Clean("/"+u.Path)+"/", "/api/v1/local/") {
 		return nil
 	}
+	if remote {
+		parts := strings.SplitN(u.Path, "/", 4) // "", "t", <id>, rest
+		if len(parts) < 3 || parts[0] != "" || parts[1] != "t" || !isTunnelID(parts[2]) {
+			return nil
+		}
+	}
 	return u
+}
+
+// isTunnelID matches tunnel consumer IDs: 32 lowercase hex digits.
+func isTunnelID(id string) bool {
+	if len(id) != 32 {
+		return false
+	}
+	for _, c := range id {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// isIdentityHeader names who the client is (set by cloudflared, tailscale serve or other
+// proxies); it never leaves this machine.
+func isIdentityHeader(canonical string) bool {
+	switch canonical {
+	case "Forwarded", "X-Real-Ip":
+		return true
+	}
+	return strings.HasPrefix(canonical, "Tailscale-") || strings.HasPrefix(canonical, "Cf-") || strings.HasPrefix(canonical, "X-Forwarded-")
 }
 
 // writeError writes an OpenAI-style error body.
@@ -124,8 +154,12 @@ func (m *Manager) serve(w http.ResponseWriter, r *http.Request, nodeID string, l
 		writeError(w, http.StatusBadRequest, "invalid_path", "The request path is not valid.")
 		return
 	}
-	if r.Method == http.MethodOptions && cfg.allowCors {
-		preflight(w, r)
+	if r.Method == http.MethodOptions { // never charged to the wrong-key limiter
+		if cfg.allowCors {
+			preflight(w, r)
+		} else {
+			w.WriteHeader(http.StatusNoContent)
+		}
 		return
 	}
 	client := clientKey(r, cfg.access)
@@ -266,7 +300,7 @@ func (m *Manager) pick(nodeID, model string) (backend, int, string) {
 			return backend{}, http.StatusServiceUnavailable, "Model " + model + " is offline."
 		}
 	}
-	target := validAPIBase(wb.apiBase)
+	target := validAPIBase(wb.apiBase, wb.ref.Machine != m.self)
 	if target == nil {
 		return backend{}, http.StatusBadGateway, "The backend address is not allowed."
 	}
@@ -377,6 +411,11 @@ func (m *Manager) proxy(w http.ResponseWriter, r *http.Request, be backend, keyC
 			pr.Out.Host = be.target.Host
 			for _, k := range strippedOut {
 				pr.Out.Header.Del(k)
+			}
+			for k := range pr.Out.Header {
+				if isIdentityHeader(k) {
+					pr.Out.Header.Del(k)
+				}
 			}
 		},
 		ModifyResponse: func(res *http.Response) error {

@@ -27,6 +27,7 @@ type seen struct {
 	method, path, auth, contentType string
 	contentLength                   int64
 	body                            []byte
+	header                          http.Header
 }
 
 // mockLLM records every request and answers with JSON plus the given headers.
@@ -35,7 +36,7 @@ func mockLLM(t *testing.T, header http.Header) (*httptest.Server, chan seen) {
 	got := make(chan seen, 64)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		got <- seen{r.Method, r.URL.Path, r.Header.Get("Authorization"), r.Header.Get("Content-Type"), r.ContentLength, body}
+		got <- seen{r.Method, r.URL.Path, r.Header.Get("Authorization"), r.Header.Get("Content-Type"), r.ContentLength, body, r.Header.Clone()}
 		for k, vs := range header {
 			for _, v := range vs {
 				w.Header().Add(k, v)
@@ -137,7 +138,7 @@ func chat(model string) io.Reader {
 
 var (
 	refA = graph.Ref{Machine: "m1", Node: "aaaaaa1111111111", Port: "llm"}
-	refB = graph.Ref{Machine: "m2", Node: "bbbbbb2222222222", Port: "llm"}
+	refB = graph.Ref{Machine: "m1", Node: "bbbbbb2222222222", Port: "llm"}
 )
 
 func TestProxyHostAllowlistAndCORS(t *testing.T) {
@@ -155,8 +156,19 @@ func TestProxyHostAllowlistAndCORS(t *testing.T) {
 			withHeader("Origin", "https://app.example"), withHeader("Access-Control-Request-Method", "POST"), withHeader("Access-Control-Request-Headers", "authorization, content-type"))
 		return res
 	}
-	if res := preflight(); res.Header.Get("Access-Control-Allow-Origin") == "*" {
-		t.Fatal("CORS must be off by default")
+	// With CORS off a preflight gets 204 without CORS headers and is never charged to the
+	// wrong-key limiter.
+	for i := 0; i < authFailLimit+5; i++ {
+		if res := preflight(); res.StatusCode != http.StatusNoContent || res.Header.Get("Access-Control-Allow-Origin") != "" || res.Header.Get("Access-Control-Allow-Headers") != "" {
+			t.Fatalf("preflight with CORS off = %d %v", res.StatusCode, res.Header)
+		}
+	}
+	if res, body := send(t, http.MethodPost, base+"/v1/chat/completions", key, chat("default")); res.StatusCode != http.StatusOK {
+		t.Fatalf("after preflights = %d %s", res.StatusCode, body)
+	}
+	next(t, got)
+	if res, _ := send(t, http.MethodOptions, base+"/v1/chat/completions", "", nil, withHost("evil.attacker.com")); res.StatusCode != http.StatusForbidden {
+		t.Fatalf("preflight with forged Host = %d", res.StatusCode)
 	}
 
 	startNode(t, m, "n1", map[string]any{"allowCors": true}, in)
@@ -202,12 +214,30 @@ func TestProxyAuthRateLimitAndProxyClientIP(t *testing.T) {
 	none(t, got)
 
 	// Another client behind the same local cloudflared is not locked out.
-	res, body = send(t, http.MethodPost, url, key, chat("default"), withHeader("CF-Connecting-IP", "198.51.100.7"))
+	identity := map[string]string{
+		"CF-Connecting-IP": "198.51.100.7", "Cf-Ray": "abc", "Cf-Ipcountry": "TW",
+		"Tailscale-User-Login": "alice@example.com", "Tailscale-User-Name": "Alice", "Tailscale-User-Profile-Pic": "https://x/p.png",
+		"Forwarded": "for=198.51.100.7", "X-Forwarded-For": "198.51.100.7", "X-Forwarded-Host": "llm.example.com", "X-Forwarded-Proto": "https", "X-Real-Ip": "198.51.100.7",
+	}
+	opts := []reqOpt{withHeader("X-Kept", "yes")}
+	for k, v := range identity {
+		opts = append(opts, withHeader(k, v))
+	}
+	res, body = send(t, http.MethodPost, url, key, chat("default"), opts...)
 	if res.StatusCode != http.StatusOK {
 		t.Fatalf("other client = %d %s", res.StatusCode, body)
 	}
-	if s := next(t, got); s.auth != "" {
+	s := next(t, got)
+	if s.auth != "" {
 		t.Fatalf("upstream received Authorization %q", s.auth)
+	}
+	for k := range identity {
+		if v := s.header.Get(k); v != "" {
+			t.Errorf("upstream received %s: %q", k, v)
+		}
+	}
+	if s.header.Get("X-Kept") != "yes" {
+		t.Error("ordinary headers must still reach the LLM")
 	}
 }
 
@@ -300,7 +330,7 @@ func TestProxyPathTraversalMethodAndSSRF(t *testing.T) {
 		"http://127.0.0.1:7717/api/v1/local":                          false,
 		"https://127.0.0.1:1234/v1":                                   false,
 	} {
-		if got := validAPIBase(raw) != nil; got != ok {
+		if got := validAPIBase(raw, false) != nil; got != ok {
 			t.Errorf("validAPIBase(%q) = %v, want %v", raw, got, ok)
 		}
 	}
@@ -507,4 +537,43 @@ func TestProxyMidStreamCancellationOnUnwireAndRegenerate(t *testing.T) {
 	ended(r)
 	res2, body := send(t, http.MethodPost, base+"/v1/chat/completions", key, chat("default"))
 	openAIError(t, res2, body, http.StatusUnauthorized)
+}
+
+// A peer's offer reaches this machine as raw JSON, so a remote wire may only point at this
+// daemon's /t/ consumer route, never at another loopback service (R5).
+func TestRemoteWireOnlyThroughTunnelRoute(t *testing.T) {
+	m := newTestManager(t, "", "")
+	llm, got := mockLLM(t, nil)
+	const hexID = "0123456789abcdef0123456789abcdef"
+	plain := graph.Ref{Machine: "m9", Node: "dddddd4444444444", Port: "llm"}
+	tunnelled := graph.Ref{Machine: "m9", Node: "eeeeee5555555555", Port: "llm"}
+	base, key := startNode(t, m, "n1", nil,
+		online(plain, llm.URL+"/v1", "sneaky"),
+		online(tunnelled, llm.URL+"/t/"+hexID+"/v1", "remote"),
+	)
+	res, body := send(t, http.MethodPost, base+"/v1/chat/completions", key, chat("sneaky"))
+	openAIError(t, res, body, http.StatusServiceUnavailable)
+	none(t, got)
+	res, body = send(t, http.MethodPost, base+"/v1/chat/completions", key, chat("remote"))
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("tunnelled = %d %s", res.StatusCode, body)
+	}
+	if s := next(t, got); s.path != "/t/"+hexID+"/v1/chat/completions" {
+		t.Fatalf("upstream path = %s", s.path)
+	}
+
+	for raw, ok := range map[string]bool{
+		"http://127.0.0.1:7717/t/" + hexID:                          true,
+		"http://127.0.0.1:7717/t/" + hexID + "/v1":                  true,
+		"http://127.0.0.1:1234/v1":                                  false,
+		"http://127.0.0.1:7717/t/" + strings.ToUpper(hexID) + "/v1": false,
+		"http://127.0.0.1:7717/t/" + hexID[:31] + "/v1":             false,
+		"http://127.0.0.1:7717/t/" + hexID + "x/v1":                 false,
+		"http://127.0.0.1:7717//t/" + hexID + "/v1":                 false,
+		"http://127.0.0.1:7717/x/t/" + hexID + "/v1":                false,
+	} {
+		if got := validAPIBase(raw, true) != nil; got != ok {
+			t.Errorf("validAPIBase(%q, remote) = %v, want %v", raw, got, ok)
+		}
+	}
 }
