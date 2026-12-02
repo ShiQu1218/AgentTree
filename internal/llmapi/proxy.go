@@ -25,6 +25,9 @@ const (
 	maxJSONBody = 16 << 20 // largest JSON request body read into memory
 	bodySlots   = 16       // JSON bodies buffered at once across all nodes
 	dialTimeout = 30 * time.Second
+	// gatewayStatus replaces 502 and 504 in this node's own answers: Cloudflare swaps the body
+	// of an origin 502/504 for "error code: 502", so clients behind it would never see the JSON.
+	gatewayStatus = http.StatusServiceUnavailable
 )
 
 // proxyTransport only reaches loopback and never a system proxy (R3). LLM prefill may
@@ -133,6 +136,7 @@ func normalizeResponse(res *http.Response) {
 	msg := fmt.Sprintf("The LLM backend answered HTTP %d without a JSON body.", res.StatusCode)
 	if res.StatusCode == http.StatusBadGateway || res.StatusCode == http.StatusGatewayTimeout || res.StatusCode == 524 {
 		msg += " A hop on the way may have timed out: Cloudflare ends a request that sends nothing for about 100 seconds, so send \"stream\": true for long completions."
+		res.StatusCode, res.Status = gatewayStatus, http.StatusText(gatewayStatus)
 	}
 	data, _ := json.Marshal(map[string]any{"error": map[string]any{"message": msg, "type": "upstream_error", "code": "upstream_error"}})
 	data = append(data, '\n')
@@ -472,7 +476,7 @@ func (m *Manager) proxy(w http.ResponseWriter, r *http.Request, be backend, keyC
 				return
 			}
 			slog.Warn("llm-api backend failed", "backend", be.target.Host, "err", err)
-			writeError(w, http.StatusBadGateway, "upstream_error", "The LLM backend did not answer.")
+			writeError(w, gatewayStatus, "upstream_error", "The LLM backend did not answer.")
 		},
 	}
 	rp.ServeHTTP(w, out)
