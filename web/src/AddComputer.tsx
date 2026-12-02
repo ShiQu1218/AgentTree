@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { State } from "./graph";
+import { DialogHeader } from "./DialogHeader";
 import { text } from "./i18n";
 
 const DISMISSED_KEY = "agenttree.addComputerDismissed";
@@ -38,19 +39,19 @@ export function AddComputer({ state }: { state: State }) {
   };
   return (
     <section className="add-computer" aria-labelledby="add-computer-title">
-      <h2 id="add-computer-title">{text.addComputerTitle}</h2>
-      <p>{text.addComputerHelp}</p>
-      {INSTALLS.map(({ os, command }) => (
-        <div key={os}>
-          <span>{os}</span>
-          <div className="path-widget">
-            <code className="mono">{command}</code>
-            <button type="button" onClick={() => void copy(command)}>{copied === command ? text.copied : text.copy}</button>
+      <DialogHeader id="add-computer-title" title={text.addComputerTitle} description={text.addComputerHelp} onClose={dismiss} />
+      <div className="add-computer-body">
+        {INSTALLS.map(({ os, command }) => (
+          <div key={os} className="form-field">
+            <span>{os}</span>
+            <div className="joined">
+              <code className="mono">{command}</code>
+              <button type="button" onClick={() => void copy(command)}>{copied === command ? text.copied : text.copy}</button>
+            </div>
           </div>
-        </div>
-      ))}
-      <p className="sub">{text.addComputerCloudflare}</p>
-      <button type="button" onClick={dismiss}>{text.dismiss}</button>
+        ))}
+      </div>
+      <p className="add-computer-foot">{text.addComputerCloudflare}</p>
     </section>
   );
 }

@@ -209,6 +209,19 @@ test("plugin installation requires confirmation showing URL and commit", async (
   expect(seen[0].postDataJSON()).toEqual({ url: "https://example.com/test.git", commit, replace: false });
 });
 
+test("settings sheets close from their header button", async ({ page }) => {
+  await page.route("**/api/v1/m/*/plugins", (route) => route.fulfill({ json: [] }));
+  await page.route("**/api/v1/local/cloudflare", (route) => route.fulfill({ json: { machine: "m-local-123", name: "alpha", configured: false, secretSet: false } }));
+  await open(page, twoMachines);
+  for (const name of ["Plugins", "Connection"]) {
+    await page.getByRole("button", { name, exact: true }).click();
+    const sheet = page.getByRole("dialog", { name });
+    await expect(sheet).toBeVisible();
+    await sheet.getByRole("banner").getByRole("button", { name: "Close", exact: true }).click();
+    await expect(sheet).toBeHidden();
+  }
+});
+
 test("plugins panel refetches only when the selected computer changes and clears a recovered error", async ({ page }) => {
   let lists = 0;
   await page.route("**/api/v1/m/nA/plugins", async (route) => {
@@ -517,7 +530,7 @@ test("the add-computer card can be dismissed for good", async ({ page }) => {
     { type: "snapshot", machine: "nA", data: { nodes: [computer(0)] } },
   ];
   await open(page, alone);
-  await page.getByRole("region", { name: "Add another computer" }).getByRole("button", { name: "Dismiss", exact: true }).click();
+  await page.getByRole("region", { name: "Add another computer" }).getByRole("button", { name: "Close", exact: true }).click();
   await expect(page.getByRole("region", { name: "Add another computer" })).toHaveCount(0);
   await page.reload();
   await expect(page.locator('[data-id="nA/computer"]')).toBeVisible();

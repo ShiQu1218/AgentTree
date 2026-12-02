@@ -7,6 +7,7 @@ import {
   type CloudflarePeer,
   type CloudflareSettingsResponse,
 } from "./api";
+import { DialogHeader } from "./DialogHeader";
 import { text } from "./i18n";
 
 function emptyConfig(): CloudflareConfig {
@@ -141,158 +142,175 @@ export function ConnectionSettings() {
       </button>
       <dialog
         ref={dialog}
-        className="plugins-panel connection-panel"
+        className="sheet"
         aria-labelledby="connection-title"
         onCancel={(e) => { if (busy) e.preventDefault(); }}
         onClose={() => setOpen(false)}
       >
-        <h2 id="connection-title">{text.connectionSettings}</h2>
-        <div className="connection-machine">
-          <label htmlFor="connection-machine-id">{text.machineId}</label>
-          <div className="path-widget">
-            <input id="connection-machine-id" type="text" readOnly value={data?.machine ?? ""} className="mono" />
-            <button type="button" disabled={!data?.machine} onClick={() => void copyMachineId()}>
-              {copied ? text.copied : text.copy}
-            </button>
-          </div>
-        </div>
-        <form onSubmit={(e) => void submit(e)}>
-          <h3>{text.cloudflareTitle}</h3>
-          <p className="sub">{text.cloudflareHelp}</p>
-          <label className="checkbox-row">
-            <input
-              type="checkbox"
-              checked={enabled}
-              disabled={busy || loading || !data}
-              onChange={(e) => setEnabled(e.target.checked)}
-            />
-            {text.cloudflareEnable}
-          </label>
-          {enabled && (
-            <>
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={config.withoutTailscale}
-                  disabled={busy || loading}
-                  onChange={(e) => setConfig((cur) => ({ ...cur, withoutTailscale: e.target.checked }))}
-                />
-                {text.cloudflareWithoutTailscale}
-              </label>
-              <label>
-                {text.cloudflareTeamDomain}
-                <input
-                  type="text"
-                  required
-                  disabled={busy || loading}
-                  value={config.teamDomain}
-                  onChange={(e) => setConfig((cur) => ({ ...cur, teamDomain: e.target.value }))}
-                />
-              </label>
-              <label>
-                {text.cloudflareAudience}
-                <input
-                  type="text"
-                  required
-                  disabled={busy || loading}
-                  value={config.audience}
-                  onChange={(e) => setConfig((cur) => ({ ...cur, audience: e.target.value }))}
-                />
-              </label>
-              <label>
-                {text.cloudflareHostname}
-                <input
-                  type="text"
-                  required
-                  disabled={busy || loading}
-                  value={config.hostname}
-                  onChange={(e) => setConfig((cur) => ({ ...cur, hostname: e.target.value }))}
-                />
-              </label>
-              <label>
-                {text.cloudflareClientId}
-                <input
-                  type="text"
-                  required
-                  disabled={busy || loading}
-                  value={config.clientId}
-                  onChange={(e) => setConfig((cur) => ({ ...cur, clientId: e.target.value }))}
-                />
-              </label>
-              <label>
-                {text.cloudflareClientSecret}
-                <input
-                  type="password"
-                  required={!secretSet}
-                  placeholder={secretSet ? text.secretSaved : ""}
-                  disabled={busy || loading}
-                  value={config.clientSecret}
-                  onChange={(e) => setConfig((cur) => ({ ...cur, clientSecret: e.target.value }))}
-                />
-              </label>
-              <h4>{text.cloudflarePeers}</h4>
-              {config.peers.map((peer, index) => (
-                <fieldset className="peer-card" key={index}>
+        <DialogHeader id="connection-title" title={text.connectionSettings} description={text.connectionHelp} disabled={busy} onClose={() => setOpen(false)} />
+        <div className="sheet-body">
+          <section className="sheet-section" aria-labelledby="connection-this-title">
+            <h3 id="connection-this-title">{text.thisComputer}</h3>
+            <div className="form-field">
+              <label htmlFor="connection-machine-id">{text.machineId}</label>
+              <div className="joined">
+                <input id="connection-machine-id" type="text" readOnly value={data?.machine ?? ""} className="mono" aria-describedby="connection-machine-help" />
+                <button type="button" disabled={!data?.machine} onClick={() => void copyMachineId()}>
+                  {copied ? text.copied : text.copy}
+                </button>
+              </div>
+              <p id="connection-machine-help" className="field-note">{text.machineIdHelp}</p>
+            </div>
+          </section>
+          <form id="connection-form" className="sheet-section secondary" aria-labelledby="connection-cloudflare-title" onSubmit={(e) => void submit(e)}>
+            <div className="section-title">
+              <h3 id="connection-cloudflare-title">{text.cloudflareTitle}</h3>
+              <span className="badge">{text.optional}</span>
+            </div>
+            <p className="section-help">{text.cloudflareHelp}</p>
+            <label className="check-row">
+              <input
+                type="checkbox"
+                checked={enabled}
+                disabled={busy || loading || !data}
+                onChange={(e) => setEnabled(e.target.checked)}
+              />
+              {text.cloudflareEnable}
+            </label>
+            {enabled && (
+              <>
+                <label className="check-row">
+                  <input
+                    type="checkbox"
+                    checked={config.withoutTailscale}
+                    disabled={busy || loading}
+                    onChange={(e) => setConfig((cur) => ({ ...cur, withoutTailscale: e.target.checked }))}
+                  />
+                  {text.cloudflareWithoutTailscale}
+                </label>
+                <div className="field-stack">
                   <label>
-                    {text.cloudflarePeerMachine}
+                    {text.cloudflareTeamDomain}
                     <input
                       type="text"
                       required
                       disabled={busy || loading}
-                      value={peer.machine}
-                      onChange={(e) => updatePeer(index, { machine: e.target.value })}
+                      value={config.teamDomain}
+                      onChange={(e) => setConfig((cur) => ({ ...cur, teamDomain: e.target.value }))}
                     />
                   </label>
                   <label>
-                    {text.cloudflarePeerName}
-                    <input
-                      type="text"
-                      disabled={busy || loading}
-                      value={peer.name}
-                      onChange={(e) => updatePeer(index, { name: e.target.value })}
-                    />
-                  </label>
-                  <label>
-                    {text.cloudflarePeerHostname}
+                    {text.cloudflareAudience}
                     <input
                       type="text"
                       required
                       disabled={busy || loading}
-                      value={peer.hostname}
-                      onChange={(e) => updatePeer(index, { hostname: e.target.value })}
+                      value={config.audience}
+                      onChange={(e) => setConfig((cur) => ({ ...cur, audience: e.target.value }))}
                     />
                   </label>
                   <label>
-                    {text.cloudflarePeerClientId}
+                    {text.cloudflareHostname}
                     <input
                       type="text"
+                      required
                       disabled={busy || loading}
-                      value={peer.clientId}
-                      onChange={(e) => updatePeer(index, { clientId: e.target.value })}
+                      value={config.hostname}
+                      onChange={(e) => setConfig((cur) => ({ ...cur, hostname: e.target.value }))}
                     />
                   </label>
-                  <button type="button" disabled={busy || loading} onClick={() => removePeer(index)}>
-                    {text.cloudflareRemovePeer}
+                  <label>
+                    {text.cloudflareClientId}
+                    <input
+                      type="text"
+                      required
+                      disabled={busy || loading}
+                      value={config.clientId}
+                      onChange={(e) => setConfig((cur) => ({ ...cur, clientId: e.target.value }))}
+                    />
+                  </label>
+                  <label>
+                    {text.cloudflareClientSecret}
+                    <input
+                      type="password"
+                      required={!secretSet}
+                      placeholder={secretSet ? text.secretSaved : ""}
+                      disabled={busy || loading}
+                      value={config.clientSecret}
+                      onChange={(e) => setConfig((cur) => ({ ...cur, clientSecret: e.target.value }))}
+                    />
+                  </label>
+                </div>
+                <div className="section-head">
+                  <h4>{text.cloudflarePeers}</h4>
+                  <button
+                    type="button"
+                    disabled={busy || loading}
+                    onClick={() => setConfig((cur) => ({ ...cur, peers: [...cur.peers, emptyPeer()] }))}
+                  >
+                    {text.cloudflareAddPeer}
                   </button>
-                </fieldset>
-              ))}
-              <button
-                type="button"
-                disabled={busy || loading}
-                onClick={() => setConfig((cur) => ({ ...cur, peers: [...cur.peers, emptyPeer()] }))}
-              >
-                {text.cloudflareAddPeer}
-              </button>
-            </>
-          )}
-          <div className="connection-actions">
-            <button type="submit" disabled={busy || loading || !canSaveCloudflare(data, enabled)}>{text.save}</button>
-            <button type="button" disabled={busy} onClick={() => setOpen(false)}>{text.dismiss}</button>
+                </div>
+                {config.peers.map((peer, index) => (
+                  <fieldset className="peer-card" key={index}>
+                    <label>
+                      {text.cloudflarePeerMachine}
+                      <input
+                        type="text"
+                        required
+                        disabled={busy || loading}
+                        value={peer.machine}
+                        onChange={(e) => updatePeer(index, { machine: e.target.value })}
+                      />
+                    </label>
+                    <label>
+                      {text.cloudflarePeerName}
+                      <input
+                        type="text"
+                        disabled={busy || loading}
+                        value={peer.name}
+                        onChange={(e) => updatePeer(index, { name: e.target.value })}
+                      />
+                    </label>
+                    <label>
+                      {text.cloudflarePeerHostname}
+                      <input
+                        type="text"
+                        required
+                        disabled={busy || loading}
+                        value={peer.hostname}
+                        onChange={(e) => updatePeer(index, { hostname: e.target.value })}
+                      />
+                    </label>
+                    <label>
+                      {text.cloudflarePeerClientId}
+                      <input
+                        type="text"
+                        disabled={busy || loading}
+                        value={peer.clientId}
+                        onChange={(e) => updatePeer(index, { clientId: e.target.value })}
+                      />
+                    </label>
+                    <div className="row-actions">
+                      <button type="button" className="danger" disabled={busy || loading} onClick={() => removePeer(index)}>
+                        {text.cloudflareRemovePeer}
+                      </button>
+                    </div>
+                  </fieldset>
+                ))}
+              </>
+            )}
+          </form>
+        </div>
+        <footer className="sheet-foot">
+          <div className="foot-messages">
+            {loading && <p role="status">{text.loading}</p>}
+            {savedNotice && <p className="saved" role="status">{savedNotice}</p>}
+            {error && <p className="sheet-error" role="alert">{error}</p>}
           </div>
-        </form>
-        {loading && <p role="status">{text.loading}</p>}
-        {savedNotice && <p className="notice" role="status">{savedNotice}</p>}
-        {error && <p role="alert">{error}</p>}
+          <button type="button" disabled={busy} onClick={() => setOpen(false)}>{text.close}</button>
+          <button type="submit" form="connection-form" className="primary" disabled={busy || loading || !canSaveCloudflare(data, enabled)}>{text.save}</button>
+        </footer>
       </dialog>
     </>
   );
