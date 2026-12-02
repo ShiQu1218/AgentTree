@@ -11,6 +11,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/ShiQu1218/AgentTree/internal/install"
 	"golang.org/x/sys/windows"
 )
 
@@ -254,8 +255,10 @@ func (c *trayController) init() bool {
 		return false
 	}
 	// In elevated mode UIPI drops messages from standard processes; let "agenttree stop" still close it.
-	const msgfltAllow = 1
-	procChangeWindowMessageFilterEx.Call(hwnd, wmClose, msgfltAllow, 0)
+	if install.ProcessElevated() {
+		const msgfltAllow = 1
+		procChangeWindowMessageFilterEx.Call(hwnd, wmClose, msgfltAllow, 0)
+	}
 
 	hIcon, custom := createTrayIcon()
 	msgPtr, _ := syscall.UTF16PtrFromString("TaskbarCreated")

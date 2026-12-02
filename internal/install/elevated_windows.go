@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 	"unicode/utf16"
 	"unsafe"
 
@@ -45,9 +46,14 @@ var (
 	clearRunValue = func() error { return unregisterAs(runValue) }
 	// killAllDaemons also ends a daemon that is this helper's parent, e.g. the
 	// elevated daemon that launched "agenttree unelevate" from the canvas.
+	// It waits until they are gone, so a following "schtasks /Run" is not dropped as a duplicate (IgnoreNew).
 	killAllDaemons = func(installed string) {
 		for _, p := range daemonProcessesExcept(installed, strings.EqualFold, -1) {
 			_ = p.Kill()
+		}
+		deadline := time.Now().Add(replaceWait)
+		for len(daemonProcessesExcept(installed, strings.EqualFold, -1)) > 0 && time.Now().Before(deadline) {
+			time.Sleep(100 * time.Millisecond)
 		}
 	}
 	installedExists = func(path string) bool {
@@ -129,6 +135,7 @@ func EnableElevatedMode() error {
 	if err := clearRunValue(); err != nil {
 		return err
 	}
+	endElevatedTask() // a re-enable must end the task's own instance, or IgnoreNew drops the restart
 	killAllDaemons(installed)
 	return runElevatedTask()
 }
@@ -295,6 +302,7 @@ func taskXML(installed, sid string) string {
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
     <Description>Starts AgentTree with administrator rights at sign-in so remote control reaches elevated windows.</Description>
+    <SecurityDescriptor>` + esc(taskSDDL(sid)) + `</SecurityDescriptor>
   </RegistrationInfo>
   <Triggers>
     <LogonTrigger>
@@ -334,6 +342,12 @@ func taskXML(installed, sid string) string {
   </Actions>
 </Task>
 `
+}
+
+// taskSDDL lets the signed-in user read, run and end the task without administrator rights, as
+// update, start and stop do, but not change it. The default grants that user read access only.
+func taskSDDL(sid string) string {
+	return "D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;FRFX;;;" + sid + ")"
 }
 
 // utf16File encodes s as UTF-16LE with a byte-order mark, the encoding schtasks /XML expects.

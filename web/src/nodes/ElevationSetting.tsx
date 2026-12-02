@@ -3,8 +3,8 @@ import { elevation, type ElevationStatus } from "../api";
 import { text } from "../i18n";
 
 const POLL_MS = 2000;
-// Long enough to find and approve a UAC prompt and for the daemon to restart.
-const WAIT_MS = 120_000;
+// Long enough to approve a UAC prompt and restart the daemon, short enough that a declined prompt frees the switch soon.
+const WAIT_MS = 30_000;
 
 /** Whether the daemon reports the administrator mode that was asked for, both registered and running. */
 export function elevationSettled(status: ElevationStatus, wanted: boolean): boolean {

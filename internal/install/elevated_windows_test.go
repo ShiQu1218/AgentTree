@@ -106,7 +106,7 @@ func TestEnableElevatedModeRegistersTaskAndReplacesRunEntry(t *testing.T) {
 	if !f.taskExists || f.runValue != "" {
 		t.Fatalf("task = %v, run entry = %q", f.taskExists, f.runValue)
 	}
-	if !callsContain(f.calls, "run-clear", "kill", "schtasks /Run /TN AgentTree") {
+	if !callsContain(f.calls, "run-clear", "schtasks /End /TN AgentTree", "kill", "schtasks /Run /TN AgentTree") {
 		t.Fatalf("calls out of order: %v", f.calls)
 	}
 	for _, want := range []string{
@@ -117,6 +117,7 @@ func TestEnableElevatedModeRegistersTaskAndReplacesRunEntry(t *testing.T) {
 		"<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>",
 		"<Command>" + installed + "</Command>",
 		"<Arguments>run</Arguments>",
+		"<SecurityDescriptor>D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;FRFX;;;S-1-5-21-1-2-3-1001)</SecurityDescriptor>",
 	} {
 		if !strings.Contains(f.createXML, want) {
 			t.Errorf("task XML lacks %s", want)
@@ -248,5 +249,13 @@ func TestTaskXMLEscapesPaths(t *testing.T) {
 	}
 	if !strings.Contains(got, `<WorkingDirectory>C:\Users\A&amp;B\AppData\Local\AgentTree</WorkingDirectory>`) {
 		t.Fatalf("working directory not escaped:\n%s", got)
+	}
+}
+
+func TestTaskXMLGrantsUserRunAndEndOnly(t *testing.T) {
+	got := taskXML(`C:\AgentTree\agenttree.exe`, "S-1-5-21-9<&>")
+	want := "<SecurityDescriptor>D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;FRFX;;;S-1-5-21-9&lt;&amp;&gt;)</SecurityDescriptor>"
+	if !strings.Contains(got, want) {
+		t.Fatalf("security descriptor missing or not escaped:\n%s", got)
 	}
 }
