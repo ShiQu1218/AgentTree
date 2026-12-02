@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -30,14 +32,30 @@ var web = fstest.MapFS{
 	"assets/app.js": {Data: []byte("console.log(1)")},
 }
 
+// freePort returns a port free on both addresses a test daemon binds (loopback
+// and its fake tailnet address). It is drawn from below every OS's ephemeral
+// range (Linux 32768+, Windows and macOS 49152+): a port the kernel handed out
+// for ":0" is free again once probed, and the kernel may give it to any other
+// socket before the daemon binds it, failing with "address already in use".
 func freePort(t *testing.T) int {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	for range 200 {
+		port := 20000 + rand.IntN(12000)
+		if bindable("127.0.0.1", port) && bindable("127.0.0.2", port) {
+			return port
+		}
 	}
-	defer l.Close()
-	return l.Addr().(*net.TCPAddr).Port
+	t.Fatal("no free port below the ephemeral range")
+	return 0
+}
+
+func bindable(ip string, port int) bool {
+	l, err := net.Listen("tcp", net.JoinHostPort(ip, strconv.Itoa(port)))
+	if err != nil {
+		return false
+	}
+	l.Close()
+	return true
 }
 
 func mach(id, name, ip string) tailnet.Machine {
