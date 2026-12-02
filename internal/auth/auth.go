@@ -30,8 +30,11 @@ type modeKey struct{}
 type peerKey struct{}
 
 // IsLoopback reports the authenticated listener, never a forwarded address or header.
-func IsLoopback(r *http.Request) bool {
-	mode, ok := r.Context().Value(modeKey{}).(Mode)
+func IsLoopback(r *http.Request) bool { return IsLoopbackContext(r.Context()) }
+
+// IsLoopbackContext is IsLoopback for code that only holds the request's context.
+func IsLoopbackContext(ctx context.Context) bool {
+	mode, ok := ctx.Value(modeKey{}).(Mode)
 	return ok && mode == Loopback
 }
 

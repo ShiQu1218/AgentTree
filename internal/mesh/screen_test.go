@@ -29,10 +29,10 @@ func (f *meshFakeDesktop) Apply(in screen.Input) error {
 	}
 	return nil
 }
-func (f *meshFakeDesktop) Release() error              { return nil }
+func (f *meshFakeDesktop) Release() error                 { return nil }
 func (f *meshFakeDesktop) ReadClipboard() (string, error) { return "", nil }
-func (f *meshFakeDesktop) WriteClipboard(string) error { return nil }
-func (f *meshFakeDesktop) Close() error                { return nil }
+func (f *meshFakeDesktop) WriteClipboard(string) error    { return nil }
+func (f *meshFakeDesktop) Close() error                   { return nil }
 
 func TestScreenWebSocketForwarding(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

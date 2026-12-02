@@ -102,12 +102,32 @@ func (s *server) refuseLocalFields(w http.ResponseWriter, r *http.Request, typeN
 	return false
 }
 
+// refuseLoopbackOnlyFields answers 403 when a remote r sets a LoopbackOnly field of typeName.
+// Unlike Local fields, no setting of this computer lifts it.
+func (s *server) refuseLoopbackOnlyFields(w http.ResponseWriter, r *http.Request, typeName string, fields map[string]any) bool {
+	if len(fields) == 0 || auth.IsLoopback(r) {
+		return false
+	}
+	for _, typ := range s.o.Types.List() {
+		if typ.Name != typeName {
+			continue
+		}
+		for _, f := range typ.Fields {
+			if _, set := fields[f.Name]; f.LoopbackOnly && set {
+				auth.Error(w, http.StatusForbidden, "loopback_only", "Change that setting on that computer's own canvas.")
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (s *server) createNode(w http.ResponseWriter, r *http.Request) {
 	var n graph.Node
 	if !decode(w, r, &n) {
 		return
 	}
-	if s.refuseLocalFields(w, r, n.Type, n.Fields) {
+	if s.refuseLocalFields(w, r, n.Type, n.Fields) || s.refuseLoopbackOnlyFields(w, r, n.Type, n.Fields) {
 		return
 	}
 	created, err := s.o.Store.Create(n)
@@ -123,7 +143,7 @@ func (s *server) patchNode(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &p) {
 		return
 	}
-	if current, ok := s.o.Store.Get(r.PathValue("id")); ok && s.refuseLocalFields(w, r, current.Type, p.Fields) {
+	if current, ok := s.o.Store.Get(r.PathValue("id")); ok && (s.refuseLocalFields(w, r, current.Type, p.Fields) || s.refuseLoopbackOnlyFields(w, r, current.Type, p.Fields)) {
 		return
 	}
 	updated, err := s.o.Store.Update(r.PathValue("id"), p)

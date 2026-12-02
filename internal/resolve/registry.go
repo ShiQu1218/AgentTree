@@ -209,7 +209,9 @@ func RegisterBuiltins(r *Registry, self string) error {
 		"screen-view":  RuntimeFunc(func(context.Context, Request) (Result, error) { return Result{}, nil }),
 		"workspace":    &workspaceRuntime{Self: self},
 		"terminal":     RuntimeFunc(func(context.Context, Request) (Result, error) { return Result{}, nil }),
-		"status":       RuntimeFunc(func(context.Context, Request) (Result, error) { return Result{Status: Status{State: StateOK}}, nil }),
+		// Placeholder: the llmapi manager replaces this runtime when it registers.
+		"llm-api": RuntimeFunc(func(context.Context, Request) (Result, error) { return Result{}, nil }),
+		"status":  RuntimeFunc(func(context.Context, Request) (Result, error) { return Result{Status: Status{State: StateOK}}, nil }),
 	}
 	for _, t := range graph.SortedTypes(graph.Builtins()) {
 		if err := r.Register(t, runtimes[t.Name]); err != nil {
