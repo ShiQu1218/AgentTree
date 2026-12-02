@@ -93,6 +93,7 @@ type daemon struct {
 	mu       sync.Mutex
 	id       identity
 	ip       string // current Tailscale address, "" while unknown
+	llmIP    string // ip as llm-api sees it: kept through short blips, moved only by watch
 	tailnet  *http.Server
 	loopPort string
 
@@ -257,7 +258,10 @@ func Run(ctx context.Context, o Options) error {
 	if err := screens.Register(registry, engine, d.id.Machine); err != nil {
 		return err
 	}
-	llmAPI, err := llmapi.New(ctx, o.DataDir, d.reservedPorts(), d.selfIP, d.selfDNS)
+	d.mu.Lock()
+	d.llmIP = d.ip
+	d.mu.Unlock()
+	llmAPI, err := llmapi.New(ctx, o.DataDir, d.reservedPorts(), d.llmTailnetIP, d.selfDNS)
 	if err != nil {
 		return err
 	}
@@ -531,7 +535,6 @@ func (d *daemon) watch(ctx context.Context, handler http.Handler, networkChanged
 	}
 	ticker := time.NewTicker(d.o.Retry)
 	defer ticker.Stop()
-	known := d.selfIP() // last address networkChanged was told about
 	failures := 0
 	for {
 		select {
@@ -543,8 +546,7 @@ func (d *daemon) watch(ctx context.Context, handler http.Handler, networkChanged
 			d.adopt(st.Self)
 			d.bind(handler)
 			failures = 0
-			if ip := d.selfIP(); ip != "" && ip != known {
-				known = ip
+			if ip := d.selfIP(); ip != "" && d.setLLMIP(ip) {
 				networkChanged()
 			}
 		} else {
@@ -555,8 +557,7 @@ func (d *daemon) watch(ctx context.Context, handler http.Handler, networkChanged
 				d.tailnet = nil
 			}
 			d.mu.Unlock()
-			if failures++; failures == tailnetFailLimit {
-				known = ""
+			if failures++; failures == tailnetFailLimit && d.setLLMIP("") {
 				networkChanged()
 			}
 		}
@@ -611,11 +612,29 @@ func (d *daemon) selfIP() string {
 	return d.ip
 }
 
-// selfDNS is this machine's Tailscale name while Tailscale gives it an address, else "".
+// setLLMIP moves llmIP to ip and reports whether it changed.
+func (d *daemon) setLLMIP(ip string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if ip == d.llmIP {
+		return false
+	}
+	d.llmIP = ip
+	return true
+}
+
+// llmTailnetIP is the Tailscale address llm-api nodes bind, steady across short blips.
+func (d *daemon) llmTailnetIP() string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.llmIP
+}
+
+// selfDNS is this machine's Tailscale name while llm-api nodes have a Tailscale address, else "".
 func (d *daemon) selfDNS() string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.ip == "" || (d.link != nil && d.link.WithoutTailscale()) {
+	if d.llmIP == "" || (d.link != nil && d.link.WithoutTailscale()) {
 		return ""
 	}
 	return strings.ToLower(strings.TrimSuffix(d.id.DNSName, "."))

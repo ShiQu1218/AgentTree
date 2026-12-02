@@ -34,6 +34,7 @@ func llmTypes(apiBase string) func(context.Context, Core) error {
 }
 
 // eventuallyLong is eventually with room for tunnels to settle on a busy -race runner.
+// (Tests here set the package-level testSetup, so none of them may run in parallel.)
 func eventuallyLong(t *testing.T, what string, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(15 * time.Second)
@@ -56,7 +57,16 @@ func TestTwoDaemonLLMAPIRemoteStreamAndSecurity(t *testing.T) {
 			return
 		}
 		body, _ := io.ReadAll(r.Body)
-		upstream <- body
+		select {
+		case upstream <- body:
+		default:
+		}
+		var req struct{ Stream bool }
+		if json.Unmarshal(body, &req) != nil || !req.Stream { // answered at once so a regression fails fast
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"model":"remote-qwen","choices":[]}`)
+			return
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		for i := range chunks {
 			if i == 1 { // the rest only once the client has the first: proves no buffering
@@ -98,7 +108,7 @@ func TestTwoDaemonLLMAPIRemoteStreamAndSecurity(t *testing.T) {
 
 	// A remote peer may not create an exposed llm-api on B.
 	for _, fields := range []string{`{"enabled":true}`, `{"access":"lan"}`} {
-		if status, raw := a.do("POST", "/api/v1/m/nB/nodes", `{"type":"llm-api","title":"API","fields":`+fields+`,"inputs":`+wire+`}`); status != http.StatusForbidden {
+		if status, raw := a.do("POST", "/api/v1/m/nB/nodes", `{"type":"llm-api","title":"API","fields":`+fields+`,"inputs":`+wire+`}`); status != http.StatusForbidden || !strings.Contains(string(raw), "loopback_only") {
 			t.Fatalf("remote create with %s = %d %s", fields, status, raw)
 		}
 	}
@@ -106,6 +116,12 @@ func TestTwoDaemonLLMAPIRemoteStreamAndSecurity(t *testing.T) {
 	apiPort := freePort(t)
 	status, raw = b.do("POST", "/api/v1/local/nodes", fmt.Sprintf(`{"type":"llm-api","title":"API","fields":{"access":"local","port":%d,"enabled":true},"inputs":%s}`, apiPort, wire))
 	api := createdID(t, status, raw)
+
+	status, raw = b.do("POST", "/api/v1/local/nodes/"+api+"/call/info", "")
+	var before struct{ APIKey string }
+	if status != http.StatusOK || json.Unmarshal(raw, &before) != nil || before.APIKey == "" {
+		t.Fatalf("local info = %d %s", status, raw)
+	}
 
 	// A remote peer sees no key and cannot rotate it.
 	status, raw = a.do("POST", "/api/v1/m/nB/nodes/"+api+"/call/info", "")
@@ -116,7 +132,7 @@ func TestTwoDaemonLLMAPIRemoteStreamAndSecurity(t *testing.T) {
 	if status != http.StatusOK || json.Unmarshal(raw, &remoteInfo) != nil || remoteInfo.APIKey != nil || !remoteInfo.APIKeyRestricted {
 		t.Fatalf("remote info = %d %s", status, raw)
 	}
-	if status, raw := a.do("POST", "/api/v1/m/nB/nodes/"+api+"/call/regenerate", ""); status == http.StatusOK {
+	if status, raw := a.do("POST", "/api/v1/m/nB/nodes/"+api+"/call/regenerate", ""); status != http.StatusUnprocessableEntity {
 		t.Fatalf("remote regenerate = %d %s", status, raw)
 	}
 
@@ -133,10 +149,11 @@ func TestTwoDaemonLLMAPIRemoteStreamAndSecurity(t *testing.T) {
 		status, raw := b.do("POST", "/api/v1/local/nodes/"+api+"/call/info", "")
 		return status == http.StatusOK && json.Unmarshal(raw, &info) == nil && info.Running && len(info.Models) == 1 && info.Models[0].Online
 	})
-	if info.APIKey == "" || info.PrimaryURL != fmt.Sprintf("http://127.0.0.1:%d/v1", apiPort) {
+	if info.APIKey != before.APIKey || info.PrimaryURL != fmt.Sprintf("http://127.0.0.1:%d/v1", apiPort) {
 		t.Fatalf("local info = %+v", info)
 	}
 
+	client := &http.Client{Timeout: 30 * time.Second}
 	send := func(method, path, body string) *http.Response {
 		t.Helper()
 		req, _ := http.NewRequest(method, info.PrimaryURL+path, strings.NewReader(body))
@@ -144,7 +161,7 @@ func TestTwoDaemonLLMAPIRemoteStreamAndSecurity(t *testing.T) {
 		if body != "" {
 			req.Header.Set("Content-Type", "application/json")
 		}
-		res, err := http.DefaultClient.Do(req)
+		res, err := client.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -203,12 +220,17 @@ type flappySource struct {
 	failNext int  // fail this many polls, then answer
 	down     bool // fail every poll
 	polls    int
+	probe    func() string // what llm-api sees, recorded before each poll
+	seen     []string      // seen[i]: probe() just before poll i+1, so after poll i was handled
 }
 
 func (f *flappySource) Status(context.Context) (tailnet.Status, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.polls++
+	if f.probe != nil {
+		f.seen = append(f.seen, f.probe())
+	}
 	if f.down || f.failNext > 0 {
 		f.failNext--
 		return tailnet.Status{}, errors.New("tailscale: down")
@@ -230,6 +252,10 @@ func TestWatchDebouncesNetworkChanges(t *testing.T) {
 	d := &daemon{o: Options{DataDir: t.TempDir(), Port: freePort(t), Retry: fast}, source: newLatest(src)}
 	st, _ := d.source.refresh(context.Background())
 	d.adopt(st.Self)
+	d.llmIP = d.ip                  // as Run does before creating the llm-api manager
+	src.set(func(f *flappySource) { // from here on polls counts watch's polls only, so seen[i] pairs with poll i+1
+		f.polls, f.probe = 0, func() string { return d.llmTailnetIP() + "|" + d.selfDNS() }
+	})
 	var notified atomic.Int32
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -259,13 +285,36 @@ func TestWatchDebouncesNetworkChanges(t *testing.T) {
 	expect(0) // the address did not move
 	src.set(func(f *flappySource) { f.ip = "127.0.0.3" })
 	eventuallyLong(t, "new address", func() bool { return notified.Load() == 1 })
-	src.set(func(f *flappySource) { f.failNext = tailnetFailLimit - 1 })
+	const old = "127.0.0.3|alpha.example.ts.net"
+	seenAfter := func(p0, failures int) string { // what llm-api saw once failures polls since p0 had failed
+		t.Helper()
+		var v string
+		src.set(func(f *flappySource) { v = f.seen[p0+failures] })
+		return v
+	}
+	p0 := src.set(func(f *flappySource) { f.failNext = tailnetFailLimit - 1 })
 	after(tailnetFailLimit + 2)
 	expect(1) // a short flap back to the same address is not a change
-	src.set(func(f *flappySource) { f.down = true })
+	for i := 1; i < tailnetFailLimit; i++ {
+		if got := seenAfter(p0, i); got != old {
+			t.Fatalf("during a blip, after %d failed polls llm-api saw %q, want %q", i, got, old)
+		}
+	}
+	p0 = src.set(func(f *flappySource) { f.down = true })
 	eventuallyLong(t, "Tailscale down", func() bool { return notified.Load() == 2 })
 	after(5)
 	expect(2) // once, not on every failed poll
+	for i := 1; i < tailnetFailLimit; i++ {
+		if got := seenAfter(p0, i); got != old {
+			t.Fatalf("after %d failed polls llm-api saw %q, want %q", i, got, old)
+		}
+	}
+	if got := seenAfter(p0, tailnetFailLimit); got != "|" {
+		t.Fatalf("after %d failed polls llm-api saw %q, want no address", tailnetFailLimit, got)
+	}
 	src.set(func(f *flappySource) { f.down = false })
 	eventuallyLong(t, "Tailscale back", func() bool { return notified.Load() == 3 })
+	if got := d.llmTailnetIP() + "|" + d.selfDNS(); got != old {
+		t.Fatalf("after recovery llm-api sees %q, want %q", got, old)
+	}
 }
