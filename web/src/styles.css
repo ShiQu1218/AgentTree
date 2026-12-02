@@ -265,7 +265,6 @@ pre {
 }
 
 .react-flow__controls {
-  overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
 }
@@ -276,8 +275,14 @@ pre {
   padding: 7px;
 }
 
-.react-flow__controls-button:last-child {
+/* Rounded ends instead of overflow: hidden, which would clip the help hint opening beside the group. */
+.react-flow__controls-button:first-child {
+  border-radius: calc(var(--radius-card) - 1px) calc(var(--radius-card) - 1px) 0 0;
+}
+
+.react-flow__controls-button:last-of-type {
   border-bottom: 0;
+  border-radius: 0 0 calc(var(--radius-card) - 1px) calc(var(--radius-card) - 1px);
 }
 
 .react-flow__attribution {
@@ -448,34 +453,21 @@ pre {
   margin-bottom: 4px;
 }
 
-/* Canvas help: a button beside the zoom controls; the hint opens above it. */
-.canvas-help {
-  position: fixed;
-  bottom: 15px;
-  left: 56px;
-  z-index: 5;
+/* Canvas help: the last zoom-control button; the hint opens beside the group, level with its foot. */
+.react-flow__controls-button.canvas-help-button {
+  font: 600 14px / 1 var(--font);
 }
 
-.canvas-help-button {
-  width: 32px;
-  min-height: 32px;
-  padding: 0;
-  font-weight: 600;
-  color: var(--muted);
-  border-color: var(--border);
-  border-radius: var(--radius-card);
-}
-
-.canvas-help-button[aria-expanded="true"] {
+.react-flow__controls-button.canvas-help-button[aria-expanded="true"] {
   color: var(--text);
   background: var(--active);
 }
 
 .canvas-hint {
   position: absolute;
-  bottom: 40px;
-  left: 0;
-  width: min(340px, calc(100vw - 72px));
+  bottom: -1px;
+  left: calc(100% + 8px);
+  width: min(340px, calc(100vw - 88px));
   margin: 0;
   padding: 10px 12px;
   font-size: 13px;

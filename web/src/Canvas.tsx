@@ -744,11 +744,13 @@ function Graph() {
         fitViewOptions={{ maxZoom: 1, padding: 0.3 }}
       >
         <Background />
-        <Controls showInteractive={false} />
+        <Controls showInteractive={false}>
+          {nodes.length > 0 && <CanvasHelp onboarding={nodes.every((n) => n.data.node.type === "computer")} />}
+        </Controls>
       </ReactFlow>
 
       <Brand state={state} />
-      {nodes.length === 0 ? <p className="empty">{text.connecting}</p> : <CanvasHelp onboarding={nodes.every((n) => n.data.node.type === "computer")} />}
+      {nodes.length === 0 && <p className="empty">{text.connecting}</p>}
       {connected && <AddComputer state={state} />}
       {connected && state.tailnet?.available === false && <p className="bar" role="status" data-testid="tailnet-bar">{tailnetMessage(state.tailnet)}</p>}
       {!connected && (
