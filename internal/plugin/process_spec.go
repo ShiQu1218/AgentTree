@@ -19,7 +19,9 @@ type processSpec struct {
 	Models any    `yaml:"models"`
 	Load   string `yaml:"load"`
 	// Loaded lists the models the engine already holds, so load is skipped (or its failure forgiven) when match is among them.
-	Loaded any            `yaml:"loaded"`
+	Loaded any `yaml:"loaded"`
+	// Unload frees a model this node loaded itself, when the node is turned off or its load command changes.
+	Unload string         `yaml:"unload"`
 	Status *processStatus `yaml:"status"`
 	Offer  map[string]any `yaml:"offer"`
 	// StartTimeout bounds how long health may fail after start, for engines that load large models before listening.
@@ -69,6 +71,9 @@ func parseProcess(raw map[string]any, typ graph.Type) (processSpec, error) {
 			return spec, fmt.Errorf("process.loaded.match: %w", err)
 		}
 	}
+	if spec.Unload != "" && spec.Load == "" {
+		return spec, fmt.Errorf("process.unload needs process.load")
+	}
 	spec.startTimeout = defaultStartTimeout
 	if spec.StartTimeout != "" {
 		if spec.startTimeout, err = time.ParseDuration(spec.StartTimeout); err != nil || spec.startTimeout < time.Second || spec.startTimeout > maxStartTimeout {
@@ -81,7 +86,7 @@ func parseProcess(raw map[string]any, typ graph.Type) (processSpec, error) {
 		}
 	}
 	spec.commands = map[string][]string{}
-	for name, value := range map[string]string{"start": spec.Start, "stop": spec.Stop, "models": spec.models.command, "load": spec.Load, "loaded": spec.loaded.command} {
+	for name, value := range map[string]string{"start": spec.Start, "stop": spec.Stop, "models": spec.models.command, "load": spec.Load, "loaded": spec.loaded.command, "unload": spec.Unload} {
 		if value == "" {
 			continue
 		}

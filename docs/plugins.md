@@ -155,6 +155,7 @@ process:
   startTimeout: 30m                                           # optional: how long health may fail after start (1s–1h, default 120s)
   load:   "{field.cli} load {field.model} --ctx {field.context}"    # optional, after health passes
   loaded: {command: "{field.cli} ps --json", value: identifier, match: "{field.model}"}   # optional, needs load: models already in memory
+  unload: "{field.cli} unload {field.model}"                 # optional, needs load: frees a model this node loaded
   status:                                                     # optional, needs a status output
     url: http://127.0.0.1:1234/v1/stats
     rows: {Model: model.id, Speed: rates.tok_s}               # label: dotted JSON key
@@ -177,6 +178,11 @@ process:
   values, and treats a failed `load` as success when the model shows up there
   afterwards (for example "already exists" for a model loaded by hand).
   `list` and `value` work as in `models`.
+- With `unload`, AgentTree frees the model it loaded when Enabled is turned
+  off, and before loading another model when the expanded `unload` command
+  changes (for example a new Model field). A model AgentTree did not load
+  itself (one `loaded` showed was already there, or one `load` reported as
+  existing) is never unloaded. A failed unload is logged and does not stop the node.
 - The engine refuses to start while a `{field.*}` used by `start` or `load` is
   empty, reporting `Choose <label> before starting.`
 - If health still fails after `startTimeout`, the engine is stopped. Raise it
