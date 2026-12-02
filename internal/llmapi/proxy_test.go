@@ -665,6 +665,8 @@ func TestProxyRewritesNonJSONUpstreamErrors(t *testing.T) {
 		{"plain text error", http.StatusInternalServerError, "text/plain", "boom", true},
 		{"no content type", http.StatusServiceUnavailable, "", "busy", true},
 		{"json error kept", http.StatusBadRequest, "application/json; charset=utf-8", `{"error":{"message":"bad","type":"x","code":"y"}}`, false},
+		{"json 502 kept as 503", http.StatusBadGateway, "application/json", `{"error":{"message":"model crashed","type":"x","code":"y"}}`, false},
+		{"json 504 kept as 503", http.StatusGatewayTimeout, "application/json", `{"error":{"message":"slow","type":"x","code":"y"}}`, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
