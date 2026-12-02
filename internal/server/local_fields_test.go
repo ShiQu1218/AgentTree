@@ -12,7 +12,7 @@ import (
 	"github.com/ShiQu1218/AgentTree/internal/auth"
 	"github.com/ShiQu1218/AgentTree/internal/graph"
 	"github.com/ShiQu1218/AgentTree/internal/store"
-	"github.com/ShiQu1218/AgentTree/internal/tailnet"
+	"github.com/ShiQu1218/AgentTree/internal/tailnet/tailnettest"
 )
 
 func TestLocalFieldsNeedThisComputersCanvas(t *testing.T) {
@@ -31,7 +31,7 @@ func TestLocalFieldsNeedThisComputersCanvas(t *testing.T) {
 			Mode:     mode,
 			Token:    "secret",
 			Hosts:    func() []string { return []string{"local.test"} },
-			Source:   &tailnet.Fake{Users: map[string]int64{"127.0.0.1": 7}},
+			Source:   &tailnettest.Fake{Users: map[string]int64{"127.0.0.1": 7}},
 			SelfUser: func() int64 { return 7 },
 		})(h))
 		t.Cleanup(srv.Close)
@@ -102,7 +102,7 @@ func TestLoopbackOnlyFieldsNeverBypassed(t *testing.T) {
 			Mode:     mode,
 			Token:    "secret",
 			Hosts:    func() []string { return []string{"local.test"} },
-			Source:   &tailnet.Fake{Users: map[string]int64{"127.0.0.1": 7}},
+			Source:   &tailnettest.Fake{Users: map[string]int64{"127.0.0.1": 7}},
 			SelfUser: func() int64 { return 7 },
 		})(h))
 		t.Cleanup(srv.Close)

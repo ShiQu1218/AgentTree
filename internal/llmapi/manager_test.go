@@ -16,7 +16,7 @@ import (
 	"github.com/ShiQu1218/AgentTree/internal/auth"
 	"github.com/ShiQu1218/AgentTree/internal/graph"
 	"github.com/ShiQu1218/AgentTree/internal/resolve"
-	"github.com/ShiQu1218/AgentTree/internal/tailnet"
+	"github.com/ShiQu1218/AgentTree/internal/tailnet/tailnettest"
 )
 
 var testReserved = []int{7717, 7718}
@@ -56,7 +56,7 @@ func authContext(t *testing.T, mode auth.Mode) context.Context {
 		Mode:     mode,
 		Token:    "secret",
 		Hosts:    func() []string { return []string{"local.test"} },
-		Source:   &tailnet.Fake{Users: map[string]int64{"127.0.0.1": 7}},
+		Source:   &tailnettest.Fake{Users: map[string]int64{"127.0.0.1": 7}},
 		SelfUser: func() int64 { return 7 },
 	})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got <- r.Context() })))
 	defer srv.Close()

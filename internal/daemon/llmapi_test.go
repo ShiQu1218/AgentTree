@@ -19,6 +19,7 @@ import (
 	"github.com/ShiQu1218/AgentTree/internal/graph"
 	"github.com/ShiQu1218/AgentTree/internal/resolve"
 	"github.com/ShiQu1218/AgentTree/internal/tailnet"
+	"github.com/ShiQu1218/AgentTree/internal/tailnet/tailnettest"
 )
 
 // llmTypes registers test.llm, an engine that publishes an OpenAI-compatible LLM like the
@@ -93,7 +94,7 @@ func TestTwoDaemonLLMAPIRemoteStreamAndSecurity(t *testing.T) {
 
 	port := freePort(t)
 	ma, mb := mach("nA", "alpha", "127.0.0.2"), mach("nB", "beta", "127.0.0.3")
-	fa, fb := &tailnet.Fake{Users: users(7)}, &tailnet.Fake{Users: users(7)}
+	fa, fb := &tailnettest.Fake{Users: users(7)}, &tailnettest.Fake{Users: users(7)}
 	fa.Set(tailnet.Status{Self: ma, Peers: []tailnet.Machine{mb}}, nil)
 	fb.Set(tailnet.Status{Self: mb, Peers: []tailnet.Machine{ma}}, nil)
 	a, b := start(t, fa, port, ""), start(t, fb, port, "")

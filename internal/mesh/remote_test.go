@@ -10,6 +10,7 @@ import (
 	"github.com/ShiQu1218/AgentTree/internal/mesh"
 	"github.com/ShiQu1218/AgentTree/internal/server"
 	"github.com/ShiQu1218/AgentTree/internal/tailnet"
+	"github.com/ShiQu1218/AgentTree/internal/tailnet/tailnettest"
 )
 
 // counted is the remote client's transport: it counts what goes through Cloudflare.
@@ -20,7 +21,7 @@ func (c *counted) RoundTrip(r *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(r)
 }
 
-func (w *world) startWithRemotes(fake *tailnet.Fake, cacheDir string, remotes []mesh.Remote) (*mesh.Mesh, *counted) {
+func (w *world) startWithRemotes(fake *tailnettest.Fake, cacheDir string, remotes []mesh.Remote) (*mesh.Mesh, *counted) {
 	if cacheDir == "" {
 		cacheDir = w.t.TempDir()
 	}
@@ -37,7 +38,7 @@ func (w *world) startWithRemotes(fake *tailnet.Fake, cacheDir string, remotes []
 func TestRemotePeerIsReachedWithoutTailscale(t *testing.T) {
 	w := newWorld(t)
 	srv, _ := w.peer("n5", server.Protocol)
-	down := &tailnet.Fake{}
+	down := &tailnettest.Fake{}
 	down.Set(tailnet.Status{}, tailnet.ErrUnavailable)
 	m, transport := w.startWithRemotes(down, "", []mesh.Remote{{ID: "n5", Name: "far", URL: srv.URL}})
 	eventually(t, "remote peer online", func() bool { return state(m, "n5") == "online" })

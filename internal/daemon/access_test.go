@@ -9,6 +9,7 @@ import (
 
 	"github.com/ShiQu1218/AgentTree/internal/access"
 	"github.com/ShiQu1218/AgentTree/internal/tailnet"
+	"github.com/ShiQu1218/AgentTree/internal/tailnet/tailnettest"
 )
 
 func TestRemoteExecutionPolicy(t *testing.T) {
@@ -55,7 +56,7 @@ func TestRemoteExecutionPolicy(t *testing.T) {
 
 func TestAccessSettingsListenerBoundary(t *testing.T) {
 	port := freePort(t)
-	fake := &tailnet.Fake{Users: users(7)}
+	fake := &tailnettest.Fake{Users: users(7)}
 	fake.Set(tailnet.Status{Self: mach("nB", "beta", "127.0.0.3")}, nil)
 	b := start(t, fake, port, "")
 	for _, path := range []string{"/api/v1/local/access/settings", "/api/v1/m/nB/access/settings"} {

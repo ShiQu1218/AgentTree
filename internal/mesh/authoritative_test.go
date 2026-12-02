@@ -9,6 +9,7 @@ import (
 	"github.com/ShiQu1218/AgentTree/internal/graph"
 	"github.com/ShiQu1218/AgentTree/internal/server"
 	"github.com/ShiQu1218/AgentTree/internal/tailnet"
+	"github.com/ShiQu1218/AgentTree/internal/tailnet/tailnettest"
 )
 
 // drainObserve feeds pending peer lists to the access manager, as the daemon does.
@@ -35,7 +36,7 @@ func drainObserve(t *testing.T, ch <-chan event.Event, a *access.Manager, machin
 func TestGrantsSurviveRestartUntilDiscoverySucceeds(t *testing.T) {
 	w := newWorld(t)
 	w.peer("nB", server.Protocol)
-	fake := &tailnet.Fake{}
+	fake := &tailnettest.Fake{}
 	fake.Set(tailnet.Status{}, tailnet.ErrUnavailable)
 	a, err := access.New(t.TempDir(), "nSELF")
 	if err != nil {

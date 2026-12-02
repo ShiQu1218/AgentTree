@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -87,6 +88,33 @@ func TestCreateUpdateDeletePersist(t *testing.T) {
 	}
 	if _, err := s.Update(created.ID, Patch{Title: &title}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestCreateStopsAtNodeLimit(t *testing.T) {
+	dir := t.TempDir()
+	doc := document{Machine: self}
+	for range MaxNodes - 1 { // Open adds the computer node
+		n := loadNode(self)
+		n.ID = graph.NewID()
+		doc.Nodes = append(doc.Nodes, n)
+	}
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, fileName), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := open(t, dir, self)
+	if got := len(s.List()); got != MaxNodes {
+		t.Fatalf("loaded %d nodes, want %d", got, MaxNodes)
+	}
+	if _, err := s.Create(loadNode(self)); !errors.Is(err, ErrNodeLimit) {
+		t.Fatalf("err = %v, want ErrNodeLimit", err)
+	}
+	if got := len(open(t, dir, self).List()); got != MaxNodes {
+		t.Fatalf("after rejected create: %d nodes", got)
 	}
 }
 

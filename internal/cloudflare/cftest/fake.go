@@ -1,4 +1,6 @@
-package cloudflare
+// Package cftest holds a fake Cloudflare Access for tests. Only tests import
+// it, so its token signer never ships in the AgentTree binary.
+package cftest
 
 import (
 	"bytes"
@@ -15,8 +17,18 @@ import (
 	"time"
 )
 
-// FakeTeam is the team domain a Fake signs for.
-const FakeTeam = "test.cloudflareaccess.com"
+// Team is the team domain a Fake signs for.
+const Team = "test.cloudflareaccess.com"
+
+// Copies of the Cloudflare protocol constants in package cloudflare. Importing
+// that package here would stop its own tests from using this fake.
+const (
+	tokenHeader        = "Cf-Access-Jwt-Assertion"
+	clientIDHeader     = "Cf-Access-Client-Id"
+	clientSecretHeader = "Cf-Access-Client-Secret"
+	certsPath          = "/cdn-cgi/access/certs"
+	keyBits            = 2048
+)
 
 type fakeOrigin struct{ addr, audience string }
 
@@ -24,7 +36,7 @@ type fakeOrigin struct{ addr, audience string }
 // signing keys, checks service tokens, and carries a request for a served
 // hostname to a local listener with a signed token attached.
 type Fake struct {
-	key *rsa.PrivateKey
+	Key *rsa.PrivateKey // the signing key; tests may swap it
 
 	mu      sync.Mutex
 	Calls   int               // requests for the signing keys
@@ -32,12 +44,13 @@ type Fake struct {
 	origins map[string]fakeOrigin
 }
 
-func NewFake() *Fake {
-	key, err := rsa.GenerateKey(rand.Reader, minKeyBits)
+// New returns a Fake with a fresh signing key.
+func New() *Fake {
+	key, err := rsa.GenerateKey(rand.Reader, keyBits)
 	if err != nil {
 		panic(err)
 	}
-	return &Fake{key: key, secrets: map[string]string{}, origins: map[string]fakeOrigin{}}
+	return &Fake{Key: key, secrets: map[string]string{}, origins: map[string]fakeOrigin{}}
 }
 
 // Issue registers a service token.
@@ -57,11 +70,11 @@ func (f *Fake) Serve(hostname, audience, addr string) {
 // Token signs the claims Access issues to a service token; edit may change them.
 func (f *Fake) Token(clientID, audience string, edit func(claims map[string]any)) string {
 	now := time.Now().Unix()
-	claims := map[string]any{"type": "app", "aud": []string{audience}, "iss": "https://" + FakeTeam, "iat": now, "exp": now + 300, "common_name": clientID, "sub": ""}
+	claims := map[string]any{"type": "app", "aud": []string{audience}, "iss": "https://" + Team, "iat": now, "exp": now + 300, "common_name": clientID, "sub": ""}
 	if edit != nil {
 		edit(claims)
 	}
-	return Sign(f.key, map[string]any{"alg": "RS256", "kid": "fake", "typ": "JWT"}, claims)
+	return Sign(f.Key, map[string]any{"alg": "RS256", "kid": "fake", "typ": "JWT"}, claims)
 }
 
 // Sign builds a token from any header and claims, for tests of bad tokens.
@@ -83,13 +96,13 @@ func (f *Fake) RoundTrip(r *http.Request) (*http.Response, error) {
 	f.mu.Lock()
 	origin, served := f.origins[r.URL.Host]
 	secret, issued := f.secrets[r.Header.Get(clientIDHeader)]
-	if r.URL.Host == FakeTeam {
+	if r.URL.Host == Team {
 		f.Calls++
 	}
 	f.mu.Unlock()
-	if r.URL.Host == FakeTeam && r.URL.Path == certsPath {
-		e := base64.RawURLEncoding.EncodeToString(big.NewInt(int64(f.key.E)).Bytes())
-		n := base64.RawURLEncoding.EncodeToString(f.key.N.Bytes())
+	if r.URL.Host == Team && r.URL.Path == certsPath {
+		e := base64.RawURLEncoding.EncodeToString(big.NewInt(int64(f.Key.E)).Bytes())
+		n := base64.RawURLEncoding.EncodeToString(f.Key.N.Bytes())
 		raw, _ := json.Marshal(map[string]any{"keys": []map[string]string{{"kid": "fake", "kty": "RSA", "alg": "RS256", "e": e, "n": n}}})
 		return reply(r, http.StatusOK, raw), nil
 	}
@@ -101,7 +114,7 @@ func (f *Fake) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	out := r.Clone(r.Context())
 	out.URL.Scheme, out.URL.Host, out.Host = "http", origin.addr, r.URL.Host
-	out.Header.Set(TokenHeader, f.Token(r.Header.Get(clientIDHeader), origin.audience, nil))
+	out.Header.Set(tokenHeader, f.Token(r.Header.Get(clientIDHeader), origin.audience, nil))
 	// Assumed, not documented by Cloudflare: Access keeps the secret to itself.
 	out.Header.Del(clientIDHeader)
 	out.Header.Del(clientSecretHeader)

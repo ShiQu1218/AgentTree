@@ -59,6 +59,7 @@ type Types interface {
 // TypeSet is a fixed set of types.
 type TypeSet map[string]Type
 
+// Type looks up one type by name. Only tests call it (a test seam).
 func (s TypeSet) Type(name string) (Type, bool) {
 	t, ok := s[name]
 	return t, ok
