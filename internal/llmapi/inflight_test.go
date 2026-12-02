@@ -160,6 +160,20 @@ func holdOwnModel(t *testing.T, m *Manager, f *fakeLMStudio) chan reply {
 	return startStream(t, base, key, f, "qwen3-8b")
 }
 
+// switchSettled waits until no switch unload runs on refA's engine.
+func switchSettled(t *testing.T, m *Manager) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		m.mu.Lock()
+		busy := m.switching["m1/"+refA.Node]
+		m.mu.Unlock()
+		if !busy {
+			return
+		}
+	}
+	t.Fatal("the switch unload never ended")
+}
+
 func shorten(t *testing.T, v *time.Duration, d time.Duration) {
 	old := *v
 	*v = d
@@ -189,10 +203,9 @@ func TestModelSwitchKeepsABusyModelPastBusyTimeout(t *testing.T) {
 	stream := holdOwnModel(t, m, f)
 
 	startNode(t, m, "n1", nil, withRoot(refA, f.URL, "gemma-3-12b", nil))
-	time.Sleep(300 * time.Millisecond) // past busyTimeout: the switch gave up
+	switchSettled(t, m) // past busyTimeout: the switch gave up
 	release(f.gate)
 	streamDone(t, stream)
-	time.Sleep(200 * time.Millisecond)
 	if got := f.took(); !slices.Equal(got, []string{"stream end qwen3-8b"}) || !f.isLoaded("qwen3-8b") {
 		t.Fatalf("actions %v, loaded %v", got, f.isLoaded("qwen3-8b"))
 	}
@@ -214,7 +227,11 @@ func TestReleaseEngineWaitsForAStream(t *testing.T) {
 	}
 	release(f.gate)
 	streamDone(t, stream)
-	<-released
+	select {
+	case <-released:
+	case <-time.After(5 * time.Second):
+		t.Fatal("ReleaseEngine did not return")
+	}
 	if got := f.took(); !slices.Equal(got, []string{"stream end qwen3-8b", "unload qwen3-8b"}) {
 		t.Fatalf("actions: %v", got)
 	}
@@ -226,10 +243,29 @@ func TestReleaseEngineUnloadsAfterItsGrace(t *testing.T) {
 	f := newFakeLMStudio(t, true, downloaded)
 	stream := holdOwnModel(t, m, f)
 
+	start := time.Now()
 	m.ReleaseEngine(refA.Node) // the engine stops next and cuts the stream anyway
+	if d := time.Since(start); d < releaseGrace {
+		t.Fatalf("released after %v, before the grace of %v", d, releaseGrace)
+	}
 	if got := f.took(); !slices.Equal(got, []string{"unload qwen3-8b"}) {
 		t.Fatalf("actions: %v", got)
 	}
 	release(f.gate)
-	<-stream
+	await(t, stream)
+}
+
+func TestModelSwitchBackKeepsTheModel(t *testing.T) {
+	m := newTestManager(t, "", "")
+	f := newFakeLMStudio(t, true, downloaded)
+	stream := holdOwnModel(t, m, f)
+
+	startNode(t, m, "n1", nil, withRoot(refA, f.URL, "gemma-3-12b", nil)) // waits for the stream
+	startNode(t, m, "n1", nil, withRoot(refA, f.URL, "qwen3-8b", nil))    // and back again
+	release(f.gate)
+	streamDone(t, stream)
+	switchSettled(t, m)
+	if got := f.took(); !slices.Equal(got, []string{"stream end qwen3-8b"}) || !f.isLoaded("qwen3-8b") {
+		t.Fatalf("actions %v, loaded %v", got, f.isLoaded("qwen3-8b"))
+	}
 }

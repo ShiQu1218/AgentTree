@@ -17,8 +17,9 @@ import (
 const releaseTimeout = 10 * time.Second
 
 // releaseGrace is how long an engine being turned off or deleted lets requests in progress
-// on the model it unloads finish; stopping the engine cuts them anyway. A var for tests.
-var releaseGrace = releaseTimeout
+// on the model it unloads finish. It is short: the release blocks the canvas, and stopping
+// the engine cuts those requests anyway. A var for tests.
+var releaseGrace = 2 * time.Second
 
 // loadRecord is where AgentTree loaded the instance it keeps for an engine, persisted so a
 // restarted daemon can still free it after the engine's wire went offline: Root is the
@@ -140,8 +141,8 @@ func (m *Manager) unloadOwnLocked(ctx context.Context, engine string, root *url.
 	if !c.hasInstance(own) {
 		return nil, m.forget(engine) // unloaded already, by hand or by LM Studio
 	}
-	if mo, _ := c.find(own); only != "" && mo.id != only {
-		return nil, nil
+	if mo, _ := c.find(own); only != "" && (mo.id != only || m.publishes(engine, only)) {
+		return nil, nil // not the switched-away model, or the engine switched back to it
 	}
 	if evenBusy {
 		m.mu.Lock()
@@ -156,6 +157,20 @@ func (m *Manager) unloadOwnLocked(ctx context.Context, engine string, root *url.
 		m.mu.Unlock()
 	}()
 	return nil, m.unloadInstance(ctx, engine, root, own)
+}
+
+// publishes reports whether an online wire from engine publishes model as its own.
+func (m *Manager) publishes(engine, model string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, inst := range m.instances {
+		for ref, wb := range inst.wires {
+			if ref.Machine+"/"+ref.Node == engine && wb.online && wb.upstreamModel == model {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // unloadInstance unloads own from engine's LM Studio and forgets it.
@@ -190,12 +205,18 @@ func (m *Manager) unloadSwitchedLocked(inputs []resolve.Input) {
 		}
 		o := parseOffer(in.Offer, remote, m.tunnelPort)
 		root := validAPIBase(at.Root, remote, m.tunnelPort)
-		if !o.ok || o.model == at.Model || root == nil {
-			continue
+		if !o.ok || o.model == at.Model || root == nil || m.switching[engine] {
+			continue // one switch unload per engine at a time; it may wait for busyTimeout
 		}
+		m.switching[engine] = true
 		m.wg.Add(1)
 		go func() {
 			defer m.wg.Done()
+			defer func() {
+				m.mu.Lock()
+				delete(m.switching, engine)
+				m.mu.Unlock()
+			}()
 			ctx, cancel := context.WithTimeout(m.base, busyTimeout+releaseTimeout)
 			defer cancel()
 			if err := m.unloadOwn(ctx, engine, root, at.Model, busyTimeout, false); err != nil {
