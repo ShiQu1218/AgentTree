@@ -127,6 +127,7 @@ type Manager struct {
 	loadLocks  map[string]chan struct{}  // per engine; guarded by mu
 	inflight   map[string]map[string]int // per engine: requests in progress per upstream model; guarded by mu
 	unloading  map[string]bool           // engines whose own model is being swapped out; guarded by mu
+	switching  map[string]bool           // engines with a switch unload in progress; guarded by mu
 	idle       chan struct{}             // closed and replaced whenever a request ends; guarded by mu
 	loadedAt   *KeyStore                 // per engine: the loadRecord of what loaded holds
 	reserved   []int
@@ -161,7 +162,7 @@ func New(ctx context.Context, dir string, reservedPorts []int, tailnetIP, tailne
 	}
 	base, stop := context.WithCancel(ctx)
 	return &Manager{
-		base: base, stopBase: stop, keys: keys, loaded: loaded, loadLocks: map[string]chan struct{}{}, inflight: map[string]map[string]int{}, unloading: map[string]bool{}, idle: make(chan struct{}), loadedAt: loadedAt, reserved: slices.Clone(reservedPorts),
+		base: base, stopBase: stop, keys: keys, loaded: loaded, loadLocks: map[string]chan struct{}{}, inflight: map[string]map[string]int{}, unloading: map[string]bool{}, switching: map[string]bool{}, idle: make(chan struct{}), loadedAt: loadedAt, reserved: slices.Clone(reservedPorts),
 		tailnetIP: tailnetIP, tailnetDNS: tailnetDNS, instances: map[string]*instance{},
 	}, nil
 }

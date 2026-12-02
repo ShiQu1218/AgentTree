@@ -152,3 +152,120 @@ func TestWaitingSwitchLetsTheLoadedModelServe(t *testing.T) {
 		t.Fatalf("actions: %v", got)
 	}
 }
+
+// holdOwnModel has node n1 load its engine's own model qwen3-8b and keeps a stream on it open.
+func holdOwnModel(t *testing.T, m *Manager, f *fakeLMStudio) chan reply {
+	t.Helper()
+	base, key := startNode(t, m, "n1", nil, withRoot(refA, f.URL, "qwen3-8b", nil))
+	return startStream(t, base, key, f, "qwen3-8b")
+}
+
+// switchSettled waits until no switch unload runs on refA's engine.
+func switchSettled(t *testing.T, m *Manager) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		m.mu.Lock()
+		busy := m.switching["m1/"+refA.Node]
+		m.mu.Unlock()
+		if !busy {
+			return
+		}
+	}
+	t.Fatal("the switch unload never ended")
+}
+
+func shorten(t *testing.T, v *time.Duration, d time.Duration) {
+	old := *v
+	*v = d
+	t.Cleanup(func() { *v = old })
+}
+
+func TestModelSwitchWaitsForAStreamOnTheOldModel(t *testing.T) {
+	m := newTestManager(t, "", "")
+	f := newFakeLMStudio(t, true, downloaded)
+	stream := holdOwnModel(t, m, f)
+
+	// A switch that keeps the engine online: the stream on the old model goes on.
+	startNode(t, m, "n1", nil, withRoot(refA, f.URL, "gemma-3-12b", nil))
+	time.Sleep(200 * time.Millisecond)
+	if got := f.took(); len(got) != 0 {
+		t.Fatalf("acted while a stream used the old model: %v", got)
+	}
+	release(f.gate)
+	streamDone(t, stream)
+	waitActions(t, f, []string{"stream end qwen3-8b", "unload qwen3-8b"})
+}
+
+func TestModelSwitchKeepsABusyModelPastBusyTimeout(t *testing.T) {
+	shorten(t, &busyTimeout, 100*time.Millisecond)
+	m := newTestManager(t, "", "")
+	f := newFakeLMStudio(t, true, downloaded)
+	stream := holdOwnModel(t, m, f)
+
+	startNode(t, m, "n1", nil, withRoot(refA, f.URL, "gemma-3-12b", nil))
+	switchSettled(t, m) // past busyTimeout: the switch gave up
+	release(f.gate)
+	streamDone(t, stream)
+	if got := f.took(); !slices.Equal(got, []string{"stream end qwen3-8b"}) || !f.isLoaded("qwen3-8b") {
+		t.Fatalf("actions %v, loaded %v", got, f.isLoaded("qwen3-8b"))
+	}
+	if m.loaded.get("m1/"+refA.Node) != "qwen3-8b" {
+		t.Fatal("the record of the model it loaded is gone")
+	}
+}
+
+func TestReleaseEngineWaitsForAStream(t *testing.T) {
+	m := newTestManager(t, "", "")
+	f := newFakeLMStudio(t, true, downloaded)
+	stream := holdOwnModel(t, m, f)
+
+	released := make(chan struct{})
+	go func() { m.ReleaseEngine(refA.Node); close(released) }()
+	time.Sleep(200 * time.Millisecond)
+	if got := f.took(); len(got) != 0 {
+		t.Fatalf("acted while a stream used the model: %v", got)
+	}
+	release(f.gate)
+	streamDone(t, stream)
+	select {
+	case <-released:
+	case <-time.After(5 * time.Second):
+		t.Fatal("ReleaseEngine did not return")
+	}
+	if got := f.took(); !slices.Equal(got, []string{"stream end qwen3-8b", "unload qwen3-8b"}) {
+		t.Fatalf("actions: %v", got)
+	}
+}
+
+func TestReleaseEngineUnloadsAfterItsGrace(t *testing.T) {
+	shorten(t, &releaseGrace, 100*time.Millisecond)
+	m := newTestManager(t, "", "")
+	f := newFakeLMStudio(t, true, downloaded)
+	stream := holdOwnModel(t, m, f)
+
+	start := time.Now()
+	m.ReleaseEngine(refA.Node) // the engine stops next and cuts the stream anyway
+	if d := time.Since(start); d < releaseGrace {
+		t.Fatalf("released after %v, before the grace of %v", d, releaseGrace)
+	}
+	if got := f.took(); !slices.Equal(got, []string{"unload qwen3-8b"}) {
+		t.Fatalf("actions: %v", got)
+	}
+	release(f.gate)
+	await(t, stream)
+}
+
+func TestModelSwitchBackKeepsTheModel(t *testing.T) {
+	m := newTestManager(t, "", "")
+	f := newFakeLMStudio(t, true, downloaded)
+	stream := holdOwnModel(t, m, f)
+
+	startNode(t, m, "n1", nil, withRoot(refA, f.URL, "gemma-3-12b", nil)) // waits for the stream
+	startNode(t, m, "n1", nil, withRoot(refA, f.URL, "qwen3-8b", nil))    // and back again
+	release(f.gate)
+	streamDone(t, stream)
+	switchSettled(t, m)
+	if got := f.took(); !slices.Equal(got, []string{"stream end qwen3-8b"}) || !f.isLoaded("qwen3-8b") {
+		t.Fatalf("actions %v, loaded %v", got, f.isLoaded("qwen3-8b"))
+	}
+}
