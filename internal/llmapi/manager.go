@@ -28,7 +28,8 @@ const (
 	minPort       = 1024
 	maxPort       = 65535
 	lanCacheTTL   = 10 * time.Second
-	fallbackModel = "llm" // exposed name for a backend that never published a model
+	fallbackModel = "llm"     // exposed name for a backend that never published a model
+	defaultAlias  = "default" // model name meaning the node's default; never a wire's exposed ID
 )
 
 // Endpoint is one URL a client may use to reach a node.
@@ -332,7 +333,8 @@ func parseOffer(raw json.RawMessage) (apiBase, model string, ok bool) {
 		return "", "", false
 	}
 	base, _ := o.APIBase.(string) // an undelivered {"$tunnel": ...} is not reachable from here
-	return base, o.Model, base != ""
+	// A backend outside loopback or on the daemon's control API counts as offline (SSRF).
+	return base, o.Model, validAPIBase(base) != nil
 }
 
 // reconcileWires keeps the context of every unchanged online wire and cancels the rest (B3).
@@ -360,6 +362,8 @@ func (inst *instance) reconcileWires(base context.Context, inputs []resolve.Inpu
 		w.online = ok
 		if ok {
 			w.apiBase, w.upstreamModel = apiBase, model
+		} else if model != "" { // a refused apiBase still names its model
+			w.upstreamModel = model
 		}
 		next[in.Ref] = w
 		order = append(order, in.Ref)
@@ -380,7 +384,7 @@ func short(s string) string { return s[:min(6, len(s))] }
 // (and then full IDs and port) only when that still collides. Offline wires keep their slot
 // so the IDs of the others never drift (R3, R5).
 func assignModelIDs(order []graph.Ref, wires map[graph.Ref]*wiredBackend) {
-	taken := map[string]bool{}
+	taken := map[string]bool{defaultAlias: true}
 	for _, ref := range order {
 		w := wires[ref]
 		name := w.upstreamModel
@@ -402,23 +406,18 @@ func assignModelIDs(order []graph.Ref, wires map[graph.Ref]*wiredBackend) {
 	}
 }
 
-// defaultWire is what model "default" means: the wire named by defaultModel if it is
-// online, else the first online wire. Nil when none is online.
+// defaultWire is what model "default" means: the online wire named by defaultModel, else
+// (no defaultModel set) the first online wire. Nil when that wire is offline or missing, so
+// a chosen default never silently switches to another model.
 func (inst *instance) defaultWire() *wiredBackend {
-	var first *wiredBackend
+	want := inst.cfg.defaultModel
 	for _, ref := range inst.order {
 		w := inst.wires[ref]
-		if !w.online {
-			continue
-		}
-		if w.exposedID == inst.cfg.defaultModel {
+		if w.online && (want == "" || want == defaultAlias || w.exposedID == want) {
 			return w
 		}
-		if first == nil {
-			first = w
-		}
 	}
-	return first
+	return nil
 }
 
 // Remove stops a deleted node and forgets its key.
@@ -655,23 +654,4 @@ func (m *Manager) hostPolicy(nodeID string) hostPolicy {
 		p.lanIPs = m.cachedLANIPs
 	}
 	return p
-}
-
-// handler is a placeholder until the OpenAI proxy (proxy.go) replaces it: it applies the
-// Host allowlist and answers 503.
-func (m *Manager) handler(nodeID string) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if ok, hint := hostAllowed(r, m.hostPolicy(nodeID)); !ok {
-			writeError(w, http.StatusForbidden, "host_not_allowed", hint)
-			return
-		}
-		writeError(w, http.StatusServiceUnavailable, "unavailable", "The LLM API proxy is not available yet.")
-	})
-}
-
-// writeError writes an OpenAI-style error body.
-func writeError(w http.ResponseWriter, status int, code, message string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"message": message, "type": code, "code": code}})
 }

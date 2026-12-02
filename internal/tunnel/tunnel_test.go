@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ShiQu1218/AgentTree/internal/graph"
 	"github.com/ShiQu1218/AgentTree/internal/resolve"
@@ -217,5 +218,18 @@ func TestLocalhostIPv6(t *testing.T) {
 	m.Provider(rec, httptest.NewRequest("GET", ProviderPrefix+marker.Tunnel.ID+"/", nil))
 	if rec.Code != 200 || rec.Body.String() != "IPv6" {
 		t.Fatalf("localhost: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestExportedPathHelpersAndLongHeaderWait(t *testing.T) {
+	if !SafePath("/v1/chat/completions") || SafePath("/v1/%2e%2e/admin") || SafePath("/v1/%252e%252e/admin") {
+		t.Fatal("SafePath")
+	}
+	if LocalURL("http://127.0.0.1:1234/v1") == nil || LocalURL("http://169.254.169.254:80/latest") != nil {
+		t.Fatal("LocalURL")
+	}
+	// Remote LLM prefill may take minutes before the first response header.
+	if transport.ResponseHeaderTimeout != 10*time.Minute {
+		t.Fatalf("ResponseHeaderTimeout = %v", transport.ResponseHeaderTimeout)
 	}
 }

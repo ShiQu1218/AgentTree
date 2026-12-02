@@ -27,7 +27,7 @@ const ProviderPrefix = "/api/v1/local/tunnel/"
 var transport = &http.Transport{
 	Proxy:                 nil,
 	DialContext:           dialLocal,
-	ResponseHeaderTimeout: 30 * time.Second,
+	ResponseHeaderTimeout: 10 * time.Minute, // remote LLM prefill can be slow before the first header
 	IdleConnTimeout:       time.Minute,
 }
 
@@ -165,7 +165,7 @@ func (m *Manager) Publish(node string, outputs map[string]resolve.Output) map[st
 	for port, out := range outputs {
 		out.Value = rewrite(out.Value, func(raw json.RawMessage) any {
 			var target string
-			if json.Unmarshal(raw, &target) != nil || localURL(target) == nil {
+			if json.Unmarshal(raw, &target) != nil || LocalURL(target) == nil {
 				log.Printf("tunnel: node %s: dropped target; use http://127.0.0.1:<port> or http://localhost:<port> with a safe path", node)
 				return nil
 			}
@@ -282,8 +282,9 @@ func validID(id string) bool {
 	return err == nil && len(b) == 16 && strings.ToLower(id) == id
 }
 
-// safePath also rejects nested escapes so upstream frameworks cannot decode traversal again.
-func safePath(path string) bool {
+// SafePath rejects dot segments, control characters and embedded URLs, including
+// nested escapes, so upstream frameworks cannot decode traversal again.
+func SafePath(path string) bool {
 	for depth := 0; depth < 4; depth++ {
 		if strings.ContainsAny(path, "\\\x00\r\n") {
 			return false
@@ -309,9 +310,10 @@ func safePath(path string) bool {
 	return false
 }
 
-func localURL(raw string) *url.URL {
+// LocalURL parses an http URL on 127.0.0.1 or localhost with a safe path; nil otherwise.
+func LocalURL(raw string) *url.URL {
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "http" || u.User != nil || u.Fragment != "" || u.RawQuery != "" || u.Opaque != "" || !safePath(u.Path) {
+	if err != nil || u.Scheme != "http" || u.User != nil || u.Fragment != "" || u.RawQuery != "" || u.Opaque != "" || !SafePath(u.Path) {
 		return nil
 	}
 	if u.Hostname() != "127.0.0.1" && u.Hostname() != "localhost" {
@@ -325,7 +327,7 @@ func localURL(raw string) *url.URL {
 }
 
 func route(w http.ResponseWriter, r *http.Request, prefix string) (string, string, bool) {
-	if r.URL.IsAbs() || r.URL.Host != "" || !safePath(r.URL.Path) {
+	if r.URL.IsAbs() || r.URL.Host != "" || !SafePath(r.URL.Path) {
 		http.Error(w, "Invalid tunnel path.", 400)
 		return "", "", false
 	}
@@ -387,7 +389,7 @@ func (m *Manager) Provider(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	target := localURL(p.target)
+	target := LocalURL(p.target)
 	ctx, cancel := context.WithCancel(r.Context())
 	stop := context.AfterFunc(p.ctx, cancel)
 	defer stop()

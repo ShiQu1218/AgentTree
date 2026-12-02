@@ -33,6 +33,7 @@ const (
 	probeTimeout     = 2 * time.Second
 	remoteTimeout    = 5 * time.Second // a probe through Cloudflare crosses the internet twice
 	headerTimeout    = 5 * time.Second
+	tunnelHeaderWait = 10*time.Minute + 10*time.Second
 	saveInterval     = time.Second
 	subscriberBuffer = 256
 	maxInfoBytes     = 64 << 10
@@ -111,6 +112,9 @@ type Mesh struct {
 	dirty            bool
 	lastSaved        time.Time
 	forwardTransport http.RoundTripper
+	// tunnelTransport serves local tunnel routes: LLM prefill and MCP tool calls may take
+	// ten minutes before the first header. Built once so keep-alive connections are reused.
+	tunnelTransport http.RoundTripper
 }
 
 func New(c Config) *Mesh {
@@ -146,6 +150,12 @@ func New(c Config) *Mesh {
 		}
 		forward.ResponseHeaderTimeout = 30 * time.Second
 		m.forwardTransport = forward
+	}
+	m.tunnelTransport = m.forwardTransport
+	if t, ok := m.forwardTransport.(*http.Transport); ok {
+		tunnel := t.Clone()
+		tunnel.ResponseHeaderTimeout = tunnelHeaderWait
+		m.tunnelTransport = tunnel
 	}
 	m.loadCache()
 	return m
@@ -704,7 +714,7 @@ func (m *Mesh) Forward(machine string) (http.Handler, bool) {
 		m.mu.Unlock()
 		return nil, false
 	}
-	base, transport, remote := p.base, m.forwardTransport, p.remote
+	base, transport, tunnelTransport, remote := p.base, m.forwardTransport, m.tunnelTransport, p.remote
 	if remote {
 		// Cloudflare ends a request that has not answered within 100 seconds,
 		// whatever this side would wait.
@@ -734,19 +744,18 @@ func (m *Mesh) Forward(machine string) (http.Handler, bool) {
 			auth.Error(w, http.StatusBadGateway, "offline", "That computer is offline.")
 		},
 	}
+	tunnelProxy := *proxy
+	tunnelProxy.Transport = tunnelTransport
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// JSON MCP tool replies may take ten minutes; git installation may take two.
-		headerWait := time.Duration(0)
+		if !remote && strings.HasPrefix(r.URL.Path, "/api/v1/local/tunnel/") {
+			tunnelProxy.ServeHTTP(w, r)
+			return
+		}
+		// Git installation may take two minutes.
 		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/local/plugins" {
-			headerWait = 2*time.Minute + headerTimeout
-		}
-		if strings.HasPrefix(r.URL.Path, "/api/v1/local/tunnel/") && r.Header.Get("Mcp-Protocol-Version") != "" {
-			headerWait = 10*time.Minute + 10*time.Second
-		}
-		if headerWait > 0 {
 			if transport, ok := proxy.Transport.(*http.Transport); ok {
 				transport = transport.Clone()
-				transport.ResponseHeaderTimeout = headerWait
+				transport.ResponseHeaderTimeout = 2*time.Minute + headerTimeout
 				defer transport.CloseIdleConnections()
 				installProxy := *proxy
 				installProxy.Transport = transport
