@@ -152,3 +152,84 @@ func TestWaitingSwitchLetsTheLoadedModelServe(t *testing.T) {
 		t.Fatalf("actions: %v", got)
 	}
 }
+
+// holdOwnModel has node n1 load its engine's own model qwen3-8b and keeps a stream on it open.
+func holdOwnModel(t *testing.T, m *Manager, f *fakeLMStudio) chan reply {
+	t.Helper()
+	base, key := startNode(t, m, "n1", nil, withRoot(refA, f.URL, "qwen3-8b", nil))
+	return startStream(t, base, key, f, "qwen3-8b")
+}
+
+func shorten(t *testing.T, v *time.Duration, d time.Duration) {
+	old := *v
+	*v = d
+	t.Cleanup(func() { *v = old })
+}
+
+func TestModelSwitchWaitsForAStreamOnTheOldModel(t *testing.T) {
+	m := newTestManager(t, "", "")
+	f := newFakeLMStudio(t, true, downloaded)
+	stream := holdOwnModel(t, m, f)
+
+	// A switch that keeps the engine online: the stream on the old model goes on.
+	startNode(t, m, "n1", nil, withRoot(refA, f.URL, "gemma-3-12b", nil))
+	time.Sleep(200 * time.Millisecond)
+	if got := f.took(); len(got) != 0 {
+		t.Fatalf("acted while a stream used the old model: %v", got)
+	}
+	release(f.gate)
+	streamDone(t, stream)
+	waitActions(t, f, []string{"stream end qwen3-8b", "unload qwen3-8b"})
+}
+
+func TestModelSwitchKeepsABusyModelPastBusyTimeout(t *testing.T) {
+	shorten(t, &busyTimeout, 100*time.Millisecond)
+	m := newTestManager(t, "", "")
+	f := newFakeLMStudio(t, true, downloaded)
+	stream := holdOwnModel(t, m, f)
+
+	startNode(t, m, "n1", nil, withRoot(refA, f.URL, "gemma-3-12b", nil))
+	time.Sleep(300 * time.Millisecond) // past busyTimeout: the switch gave up
+	release(f.gate)
+	streamDone(t, stream)
+	time.Sleep(200 * time.Millisecond)
+	if got := f.took(); !slices.Equal(got, []string{"stream end qwen3-8b"}) || !f.isLoaded("qwen3-8b") {
+		t.Fatalf("actions %v, loaded %v", got, f.isLoaded("qwen3-8b"))
+	}
+	if m.loaded.get("m1/"+refA.Node) != "qwen3-8b" {
+		t.Fatal("the record of the model it loaded is gone")
+	}
+}
+
+func TestReleaseEngineWaitsForAStream(t *testing.T) {
+	m := newTestManager(t, "", "")
+	f := newFakeLMStudio(t, true, downloaded)
+	stream := holdOwnModel(t, m, f)
+
+	released := make(chan struct{})
+	go func() { m.ReleaseEngine(refA.Node); close(released) }()
+	time.Sleep(200 * time.Millisecond)
+	if got := f.took(); len(got) != 0 {
+		t.Fatalf("acted while a stream used the model: %v", got)
+	}
+	release(f.gate)
+	streamDone(t, stream)
+	<-released
+	if got := f.took(); !slices.Equal(got, []string{"stream end qwen3-8b", "unload qwen3-8b"}) {
+		t.Fatalf("actions: %v", got)
+	}
+}
+
+func TestReleaseEngineUnloadsAfterItsGrace(t *testing.T) {
+	shorten(t, &releaseGrace, 100*time.Millisecond)
+	m := newTestManager(t, "", "")
+	f := newFakeLMStudio(t, true, downloaded)
+	stream := holdOwnModel(t, m, f)
+
+	m.ReleaseEngine(refA.Node) // the engine stops next and cuts the stream anyway
+	if got := f.took(); !slices.Equal(got, []string{"unload qwen3-8b"}) {
+		t.Fatalf("actions: %v", got)
+	}
+	release(f.gate)
+	<-stream
+}
