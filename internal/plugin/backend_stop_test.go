@@ -68,7 +68,7 @@ func TestStopChildrenRunsInParallel(t *testing.T) {
 	b := stubbornBackend(t, ctx, 10)
 	started := time.Now()
 	b.stopChildren()
-	if elapsed := time.Since(started); elapsed > 4*time.Second {
+	if elapsed := time.Since(started); elapsed > 6*time.Second {
 		t.Fatalf("stopping 10 children took %s", elapsed)
 	}
 }

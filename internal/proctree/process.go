@@ -88,6 +88,7 @@ func (p *Process) Stop(grace time.Duration) error {
 }
 
 // waitGrace waits up to grace for done, so an exited process is not waited on.
+// A Linux KeepTree guardian outlives its launcher, so done never fires early there.
 func waitGrace(grace time.Duration, done <-chan struct{}) {
 	timer := time.NewTimer(grace)
 	defer timer.Stop()
