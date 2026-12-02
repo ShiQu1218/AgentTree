@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import type { VideoProfile } from "./HardwareVideo";
 import { text } from "../i18n";
+// Hardware decoders normally hold a few frames; only a backlog of about half a second means the stream is stuck.
+const minStuckQueue = 8;
 export function DirectVideo({ machine, profile, display, generation, canvasRef, original, onReady, onClosed }: {
     machine: string;
     profile: VideoProfile;
@@ -24,7 +26,9 @@ export function DirectVideo({ machine, profile, display, generation, canvasRef, 
             return;
         let stopped = false, failed = false, socket: WebSocket | undefined, decoder: VideoDecoder | undefined;
         let waitingKey = true, ready = false, rtt = NaN;
-        let frames = 0, statsAt = performance.now(), incoming = 0, resets = 0, outputs = 0;
+        let frames = 0, statsAt = performance.now(), incoming = 0, resets = 0, outputs = 0, dropped = 0;
+        let pending: { frame: VideoFrame; receivedAt: number } | undefined, drawId = 0;
+        const stuckQueue = Math.max(minStuckQueue, Math.round(profile.fps / 2));
         for (const key of Object.keys(canvas.dataset))
             delete canvas.dataset[key];
         setStats(text.screenVideoStarting);
@@ -40,10 +44,17 @@ export function DirectVideo({ machine, profile, display, generation, canvasRef, 
             if (stopped || failed)
                 return;
             failed = true;
+            discardPending();
             socket?.close();
             if (decoder && decoder.state !== "closed")
                 decoder.close();
             callbacks.current.onClosed(message);
+        };
+        const discardPending = () => {
+            cancelAnimationFrame(drawId);
+            drawId = 0;
+            pending?.frame.close();
+            pending = undefined;
         };
         const draw = (frame: VideoFrame, receivedAt: number) => {
             try {
@@ -69,6 +80,7 @@ export function DirectVideo({ machine, profile, display, generation, canvasRef, 
                     canvas.dataset.incoming = String(incoming);
                     canvas.dataset.resets = String(resets);
                     canvas.dataset.outputs = String(outputs);
+                    canvas.dataset.dropped = String(dropped);
                     frames = 0;
                     statsAt = now;
                 }
@@ -107,13 +119,22 @@ export function DirectVideo({ machine, profile, display, generation, canvasRef, 
                             frame.close();
                             return;
                         }
-                        const arrival = arrivals.get(frame.timestamp);
+                        const arrival = arrivals.get(frame.timestamp) ?? performance.now();
                         arrivals.delete(frame.timestamp);
-                        if (arrival === undefined || performance.now() - arrival > 150) {
-                            frame.close();
-                            return;
+                        // Draw only the newest frame once per display refresh; a superseded frame is closed unseen.
+                        if (pending) {
+                            dropped++;
+                            pending.frame.close();
                         }
-                        draw(frame, arrival);
+                        pending = { frame, receivedAt: arrival };
+                        if (!drawId)
+                            drawId = requestAnimationFrame(() => {
+                                drawId = 0;
+                                const next = pending;
+                                pending = undefined;
+                                if (next)
+                                    draw(next.frame, next.receivedAt);
+                            });
                     }, error: () => fail(text.screenVideoFailed) });
                 decoder.configure(config);
             }
@@ -169,24 +190,19 @@ export function DirectVideo({ machine, profile, display, generation, canvasRef, 
                     fail(text.screenVideoFailed);
                     return;
                 }
-                if (decoder.decodeQueueSize > 2) {
+                if (decoder.decodeQueueSize > stuckQueue) {
+                    // Far behind: skip to the next keyframe instead of decoding a backlog nobody will see.
                     resets++;
                     decoder.reset();
                     decoder.configure(config);
                     arrivals.clear();
+                    discardPending();
                     waitingKey = true;
                 }
                 if (waitingKey && !key)
                     return;
                 waitingKey = false;
                 // Timestamps are media time, not wall time; receipt-to-draw timing is local only.
-                if (arrivals.size >= 16) {
-                    decoder.reset();
-                    decoder.configure(config);
-                    arrivals.clear();
-                    waitingKey = true;
-                    return;
-                }
                 arrivals.set(timestamp, performance.now());
                 try {
                     decoder.decode(new EncodedVideoChunk({ type: key ? "key" : "delta", timestamp, data: bytes.subarray(9) }));
@@ -209,6 +225,7 @@ export function DirectVideo({ machine, profile, display, generation, canvasRef, 
             clearInterval(ping);
             socket?.close();
             arrivals.clear();
+            discardPending();
             if (decoder && decoder.state !== "closed")
                 decoder.close();
         };

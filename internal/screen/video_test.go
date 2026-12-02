@@ -39,13 +39,22 @@ func TestVideoOptionsAndSourceSize(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	directArgs := strings.Join(videoArgs(3840, 2160, 3840, 2160, 0, VideoOptions{3840, 2160, 60}, true), " ")
-	for _, want := range []string{"-zerolatency 1", "-delay 0", "-aud 1", "-g 15", "-f h264"} {
+	for _, want := range []string{"dup_frames=0", "-zerolatency 1", "-delay 0", "-g 120", "-fps_mode passthrough", "-f flv"} {
 		if !strings.Contains(directArgs, want) {
 			t.Fatal(directArgs)
 		}
 	}
-	if strings.Contains(directArgs, "mp4") {
-		t.Fatal("direct video still uses player container")
+	if strings.Contains(directArgs, "mp4") || strings.Contains(directArgs, "hwdownload") {
+		t.Fatal("direct native video left the GPU path or uses the player container: " + directArgs)
+	}
+	if !strings.Contains(args, "dup_frames=1") {
+		t.Fatal("MSE video needs a steady frame rate: " + args)
+	}
+	scaled := strings.Join(videoArgs(3840, 2160, 1920, 1080, 0, VideoOptions{1920, 1080, 60}, true), " ")
+	for _, want := range []string{"scale=1920:1080", "format=nv12", "-b:v 12441600", "-maxrate 12441600", "-bufsize 829440"} {
+		if !strings.Contains(scaled, want) {
+			t.Fatal(scaled)
+		}
 	}
 	defer cancel()
 	m, err := New(ctx, t.TempDir(), false, nil)
@@ -54,6 +63,20 @@ func TestVideoOptionsAndSourceSize(t *testing.T) {
 	}
 	if _, err = m.StartVideo(ctx, VideoOptions{3840, 2160, 60}, 0); err == nil {
 		t.Fatal("unsupported host started video")
+	}
+}
+
+func TestVideoBitrateScalesWithResolution(t *testing.T) {
+	for _, c := range []struct{ w, h, fps, want int }{
+		{1920, 1080, 60, 12_441_600},
+		{3840, 2160, 60, 49_766_400},
+		{7680, 4320 / 2, 60, 50_000_000},
+		{1280, 720, 30, 2_764_800},
+		{128, 128, 1, 2_000_000},
+	} {
+		if got := videoBitrate(c.w, c.h, c.fps); got != c.want {
+			t.Errorf("%dx%d@%d = %d, want %d", c.w, c.h, c.fps, got, c.want)
+		}
 	}
 }
 
