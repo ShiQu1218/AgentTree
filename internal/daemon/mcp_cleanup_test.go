@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/ShiQu1218/AgentTree/internal/tailnet"
+	"github.com/ShiQu1218/AgentTree/internal/tailnet/tailnettest"
 )
 
 func TestStartupRemovesLeftoverMCPConfigs(t *testing.T) {
@@ -17,7 +18,7 @@ func TestStartupRemovesLeftoverMCPConfigs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	fake := &tailnet.Fake{Users: users(7)}
+	fake := &tailnettest.Fake{Users: users(7)}
 	fake.Set(tailnet.Status{Self: mach("nA", "alpha", "127.0.0.2")}, nil)
 	start(t, fake, freePort(t), dir)
 	if _, err := os.Stat(leftover); !os.IsNotExist(err) {
