@@ -321,3 +321,68 @@ func TestWatchDebouncesNetworkChanges(t *testing.T) {
 		t.Fatalf("after recovery llm-api sees %q, want %q", got, old)
 	}
 }
+
+// A Tailscale poll that fails for less than tailnetFailLimit polls in a row must not
+// drop the tailnet listener or the address its auth checks, so phones and peers stay connected.
+func TestWatchKeepsTailnetListenerDuringBlip(t *testing.T) {
+	src := &flappySource{ip: "127.0.0.2"}
+	d := &daemon{o: Options{DataDir: t.TempDir(), Port: freePort(t), Retry: fast}, source: newLatest(src)}
+	st, _ := d.source.refresh(context.Background())
+	d.adopt(st.Self)
+	d.llmIP = d.ip
+	d.bind(http.NotFoundHandler())
+	d.mu.Lock()
+	first := d.tailnet
+	d.mu.Unlock()
+	if first == nil {
+		t.Fatal("no tailnet listener after bind")
+	}
+	src.set(func(f *flappySource) {
+		f.polls, f.probe = 0, func() string {
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			if d.tailnet != first {
+				return "replaced"
+			}
+			return d.ip
+		}
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); d.watch(ctx, http.NotFoundHandler(), func() {}) }()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+		d.mu.Lock()
+		if d.tailnet != nil {
+			_ = d.tailnet.Close()
+		}
+		d.mu.Unlock()
+	})
+	polls := func() int { return src.set(func(*flappySource) {}) }
+
+	src.set(func(f *flappySource) { f.failNext = tailnetFailLimit - 1 })
+	eventuallyLong(t, "blip and recovery", func() bool { return polls() >= tailnetFailLimit+2 })
+	var seen []string
+	src.set(func(f *flappySource) { seen = append(seen, f.seen...) })
+	for i, got := range seen[1:] {
+		if got != "127.0.0.2" {
+			t.Fatalf("after poll %d (fewer than %d failures in a row) the listener state was %q, want the original listener on 127.0.0.2", i+1, tailnetFailLimit, got)
+		}
+	}
+
+	p0 := src.set(func(f *flappySource) { f.down = true })
+	eventuallyLong(t, "Tailscale down", func() bool { return polls() >= p0+tailnetFailLimit+1 })
+	d.mu.Lock()
+	gone := d.tailnet == nil && d.ip == ""
+	d.mu.Unlock()
+	if !gone {
+		t.Fatalf("after %d failed polls the tailnet listener is still up", tailnetFailLimit)
+	}
+	src.set(func(f *flappySource) { f.down = false })
+	eventuallyLong(t, "listener rebuilt after recovery", func() bool {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return d.tailnet != nil && d.ip == "127.0.0.2"
+	})
+}
