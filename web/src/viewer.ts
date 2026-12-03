@@ -8,14 +8,15 @@ export interface Viewer {
   mobileUrl?: string;
 }
 
-// Until the daemon answers, nothing is hidden: the daemon refuses remote changes either way.
-let current: Viewer = { loopback: true };
+// Until the daemon answers, and if it never does, host controls stay hidden: a remote viewer must
+// not be offered settings the daemon will refuse, and the loopback canvas shows them once it answers.
+let current: Viewer = { loopback: false };
 const listeners = new Set<() => void>();
 
-/** Reads the viewer from /api/v1/local/info; anything unexpected keeps the loopback default. */
+/** Reads the viewer from /api/v1/local/info; only an explicit loopback: true is this computer's own canvas. */
 export function viewerFrom(info: unknown): Viewer {
   const raw = (typeof info === "object" && info !== null ? info : {}) as { loopback?: unknown; mobileUrl?: unknown };
-  const loopback = raw.loopback !== false;
+  const loopback = raw.loopback === true;
   const mobileUrl = loopback && typeof raw.mobileUrl === "string" && /^https?:\/\//.test(raw.mobileUrl) ? raw.mobileUrl : undefined;
   return mobileUrl ? { loopback, mobileUrl } : { loopback };
 }
@@ -30,8 +31,12 @@ function subscribe(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
+export function getViewer(): Viewer {
+  return current;
+}
+
 export function useViewer(): Viewer {
-  return useSyncExternalStore(subscribe, () => current);
+  return useSyncExternalStore(subscribe, getViewer);
 }
 
 /** Whether host-local settings of machine may be changed here: on that computer's own loopback canvas only. */

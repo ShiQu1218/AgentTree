@@ -4,7 +4,7 @@
 
 把多台電腦接在一起的節點畫布。每台電腦執行同一個小程式，透過 Tailscale 互相發現，並出現在彼此的畫布上。
 
-**目前進度：第 1 階段。**畫布會顯示你的電腦與即時負載（CPU、記憶體、GPU、VRAM）。推論引擎、agent、終端與插件會在後續階段加入，詳見[設計文件](docs/superpowers/specs/2026-11-10-agenttree-design.md)。
+**目前功能：**每台電腦會顯示即時負載（CPU、記憶體、GPU、VRAM）；可以檢視並操作電腦畫面、載入本機 LLM 推論引擎並以 API 分享、在任一台電腦的工作區執行 AI agent 與終端機，並以[插件](docs/plugins.md)擴充畫布。手機也能使用。後續方向請見[設計文件](docs/superpowers/specs/2026-11-10-agenttree-design.md)。
 
 ## 需求
 
@@ -47,7 +47,9 @@ curl -fsSL https://github.com/ShiQu1218/AgentTree/releases/latest/download/insta
 
 ## 手機（選用）
 
-讓手機登入同一個 Tailscale 帳號即可開啟畫布：在電腦上開啟**連線設定**，掃描「在手機上開啟」下的 QR 碼，或輸入那裡顯示的網址（`http://<電腦>.<tailnet>.ts.net:<埠>/`）。加入主畫面後即可像 App 一樣全螢幕開啟，手機上不需安裝任何東西。
+讓手機登入同一個 Tailscale 帳號即可開啟畫布：在電腦上開啟**連線設定**，掃描「在手機上開啟」下的 QR 碼，或輸入那裡顯示的網址（`http://<電腦>.<tailnet>.ts.net:<埠>/`）。在 iPhone 上加入主畫面後即可像 App 一樣全螢幕開啟，手機上不需安裝任何東西。
+
+在 Android 上，因為網址是一般的 `http`，Chrome 的**加到主畫面**只會建立在瀏覽器中開啟的捷徑，不會成為全螢幕 App；Chrome 只會在 HTTPS 下安裝網頁 App。同樣的原因，手機上無法使用低延遲解碼，遠端螢幕會使用標準串流。
 
 - 工具列的**節點**列出所有電腦與即時負載，點按節點即可前往。
 - 終端機下方有按鍵列：Esc、Tab、Ctrl+C、方向鍵，以及可鎖定的 Ctrl 與 Alt。
