@@ -3,11 +3,14 @@ package install
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf16"
+
+	"golang.org/x/sys/windows"
 )
 
 // fakeElevation replaces every external effect of elevated mode and records what ran.
@@ -412,5 +415,206 @@ func TestDisableElevatedModeSucceedsWhenAdminFolderStaysBehind(t *testing.T) {
 	}
 	if f.taskExists || f.runValue != "" {
 		t.Fatalf("uninstall must finish its cleanup: task = %v, run entry = %q", f.taskExists, f.runValue)
+	}
+}
+
+// useRemoveAll replaces the folder removal with fail, which receives the attempt number from 1,
+// and shortens the retry window to wait.
+func useRemoveAll(t *testing.T, wait time.Duration, fail func(attempt int) error) *int {
+	t.Helper()
+	attempts := 0
+	oldRemove, oldWait := removeAll, replaceWait
+	removeAll = func(dir string) error {
+		attempts++
+		if err := fail(attempts); err != nil {
+			return err
+		}
+		return os.RemoveAll(dir)
+	}
+	replaceWait = wait
+	t.Cleanup(func() { removeAll, replaceWait = oldRemove, oldWait })
+	return &attempts
+}
+
+// A plugin or ffmpeg the daemon started lets go of its file a moment later; the removal waits for it.
+func TestRemoveAdminCopyRetriesUntilFolderIsFree(t *testing.T) {
+	f := &fakeElevation{elevated: true}
+	installed := useFakeElevation(t, f)
+	admin := filepath.Dir(adminCopy(installed))
+	if err := os.MkdirAll(filepath.Join(admin, "plugins", "demo"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(adminCopy(installed), []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	attempts := useRemoveAll(t, 5*time.Second, func(n int) error {
+		if n < 3 {
+			return errors.New("file in use")
+		}
+		return nil
+	})
+
+	if err := removeAdminCopy(); err != nil {
+		t.Fatal(err)
+	}
+	if *attempts != 3 {
+		t.Fatalf("attempts = %d, want 3", *attempts)
+	}
+	if _, err := os.Stat(admin); !os.IsNotExist(err) {
+		t.Fatalf("admin folder still there: %v", err)
+	}
+	if !callsContain(f.calls, "kill-admin") {
+		t.Fatalf("the elevated daemon must end first: %v", f.calls)
+	}
+}
+
+func TestRemoveAdminCopyGivesUpAfterTheWait(t *testing.T) {
+	f := &fakeElevation{elevated: true}
+	installed := useFakeElevation(t, f)
+	admin := filepath.Dir(adminCopy(installed))
+	if err := os.MkdirAll(admin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	inUse := errors.New("file in use")
+	const wait = 300 * time.Millisecond
+	attempts := useRemoveAll(t, wait, func(int) error { return inUse })
+
+	start := time.Now()
+	err := removeAdminCopy()
+	elapsed := time.Since(start)
+
+	if !errors.Is(err, inUse) || !strings.Contains(err.Error(), admin) {
+		t.Fatalf("err = %v, want the in-use error naming %s", err, admin)
+	}
+	if *attempts < 2 || elapsed < wait {
+		t.Fatalf("gave up after %d attempts in %v, want retries for %v", *attempts, elapsed, wait)
+	}
+}
+
+func TestRemoveAdminCopyWithoutFolderDoesNothing(t *testing.T) {
+	f := &fakeElevation{elevated: true}
+	useFakeElevation(t, f)
+	attempts := useRemoveAll(t, time.Second, func(int) error { return nil })
+
+	if err := removeAdminCopy(); err != nil {
+		t.Fatal(err)
+	}
+	if *attempts != 0 || len(f.calls) != 0 {
+		t.Fatalf("nothing to remove, but attempts = %d, calls = %v", *attempts, f.calls)
+	}
+}
+
+// Windows paths are case-insensitive: a path spelled in another case is still the installed
+// binary or its administrator-only copy, and starts through the elevated task.
+func TestStartsElevatedMatchesPathsIgnoringCase(t *testing.T) {
+	f := &fakeElevation{taskExists: true}
+	installed := useFakeElevation(t, f)
+	other := filepath.Join(filepath.Dir(filepath.Dir(installed)), "Downloads", "agenttree.exe")
+
+	for _, exe := range []string{strings.ToUpper(installed), strings.ToLower(adminCopy(installed))} {
+		if !startsElevated(exe) {
+			t.Errorf("startsElevated(%s) = false, want true", exe)
+		}
+	}
+	if startsElevated(other) {
+		t.Errorf("startsElevated(%s) = true for a program that is neither copy", other)
+	}
+	f.taskExists = false
+	if startsElevated(installed) {
+		t.Error("startsElevated = true with elevated mode off")
+	}
+}
+
+// An 8.3 short name spells the installed binary differently, but it is the same file.
+func TestStartsElevatedMatchesShortPathName(t *testing.T) {
+	f := &fakeElevation{taskExists: true}
+	installed := useFakeElevation(t, f)
+	if err := os.MkdirAll(filepath.Dir(installed), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(installed, []byte("installed"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	short := shortPathName(t, installed)
+
+	if !startsElevated(short) {
+		t.Fatalf("startsElevated(%s) = false for the installed binary's short name", short)
+	}
+}
+
+// A path through a directory junction, such as a redirected profile folder, spells the
+// installed binary differently, but it is the same file.
+func TestStartsElevatedMatchesPathThroughJunction(t *testing.T) {
+	f := &fakeElevation{taskExists: true}
+	installed := useFakeElevation(t, f)
+	if err := os.MkdirAll(filepath.Dir(installed), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(installed, []byte("installed"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(t.TempDir(), "alias")
+	cmd := filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe")
+	if out, err := exec.Command(cmd, "/c", "mklink", "/J", alias, filepath.Dir(installed)).CombinedOutput(); err != nil {
+		t.Fatalf("create junction: %v: %s", err, out)
+	}
+	t.Cleanup(func() { _ = os.Remove(alias) })
+
+	if !startsElevated(filepath.Join(alias, "agenttree.exe")) {
+		t.Fatal("startsElevated = false for the installed binary reached through a junction")
+	}
+}
+
+func shortPathName(t *testing.T, long string) string {
+	t.Helper()
+	in, err := windows.UTF16PtrFromString(long)
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]uint16, windows.MAX_PATH)
+	n, err := windows.GetShortPathName(in, &buf[0], uint32(len(buf)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	short := windows.UTF16ToString(buf[:n])
+	if strings.EqualFold(short, long) {
+		t.Skip("8.3 short names are disabled on this volume")
+	}
+	return short
+}
+
+func TestRunAsAdminRefusesAStandardAccount(t *testing.T) {
+	old := adminAccount
+	adminAccount = func() bool { return false }
+	t.Cleanup(func() { adminAccount = old })
+
+	if err := RunAsAdmin(filepath.Join(t.TempDir(), "agenttree.exe"), "elevate"); !errors.Is(err, ErrNotAdminAccount) {
+		t.Fatalf("err = %v, want ErrNotAdminAccount before any UAC prompt", err)
+	}
+}
+
+func TestSpawnDetachedStartsTheProgram(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "started")
+	cmd := filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe")
+
+	if err := SpawnDetached(cmd, "/c", "type nul > "+marker); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, err := os.Stat(marker); err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the detached program did not run")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func TestSpawnDetachedReportsAMissingProgram(t *testing.T) {
+	err := SpawnDetached(filepath.Join(t.TempDir(), "missing.exe"), "run")
+	if err == nil || !strings.Contains(err.Error(), "start run") {
+		t.Fatalf("err = %v, want a start error naming the arguments", err)
 	}
 }
