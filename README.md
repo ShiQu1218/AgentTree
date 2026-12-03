@@ -28,7 +28,7 @@ Linux:
 curl -fsSL https://raw.githubusercontent.com/ShiQu1218/AgentTree/main/scripts/install.sh | sh
 ```
 
-The script downloads the program, checks the release signature on the checksum file and then the checksum (Linux needs `openssl` 3.0 or newer for this), installs it for your user, sets it to start when you sign in, and opens the canvas. Run the same command again to update.
+The script downloads the program, checks the release signature on the checksum file and then the checksum (Linux needs `openssl` 3.0 or newer for this), installs it for your user, sets it to start when you sign in, and opens the canvas. Run the same command again to update. The signed checksum file names its release, so the script and `agenttree update` refuse a release older than the one installed; to downgrade on purpose, set `AGENTTREE_ALLOW_DOWNGRADE=1` for the script or run `agenttree update --allow-downgrade`.
 
 On Linux the program runs as a systemd user service, so it stops when you sign out. On a computer with no screen, run `loginctl enable-linger` once to keep it running.
 

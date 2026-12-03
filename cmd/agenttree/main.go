@@ -39,7 +39,8 @@ const usage = `AgentTree wires your computers, engines and agents together on on
 Usage:
   agenttree            install or start in the background, and open the canvas
   agenttree install    install for this user, start at sign-in, open the canvas
-  agenttree update     download, verify and install the latest release
+  agenttree update     download, verify and install the latest release; it refuses
+                       an older release unless you add --allow-downgrade
   agenttree uninstall  stop and remove it (your settings are kept)
   agenttree open       open the canvas in your browser (starts if needed)
   agenttree run        run in this terminal
@@ -72,6 +73,10 @@ func dispatch(args []string) error {
 		if len(args) == 2 && args[1] == uacFlag {
 			return runUACInstall()
 		}
+	case "update":
+		if len(args) == 2 && args[1] == allowDowngradeFlag {
+			return updateSelf(true)
+		}
 	}
 	if len(args) != 1 {
 		fmt.Fprint(os.Stderr, usage)
@@ -99,7 +104,7 @@ func dispatch(args []string) error {
 	case "install":
 		return installSelf()
 	case "update":
-		return updateSelf()
+		return updateSelf(false)
 	case "uninstall":
 		if install.ElevatedModeEnabled() {
 			if err := uninstallElevated(defaultElevationOps()); err != nil {

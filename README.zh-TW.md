@@ -30,7 +30,7 @@ Linux：
 curl -fsSL https://raw.githubusercontent.com/ShiQu1218/AgentTree/main/scripts/install.sh | sh
 ```
 
-腳本會下載程式、先驗證校驗碼檔案的發行簽章、再核對校驗碼（Linux 需要 `openssl` 3.0 以上），安裝到你的使用者帳號、設定登入時自動啟動，然後開啟畫布。更新時重新執行同一行指令即可。
+腳本會下載程式、先驗證校驗碼檔案的發行簽章、再核對校驗碼（Linux 需要 `openssl` 3.0 以上），安裝到你的使用者帳號、設定登入時自動啟動，然後開啟畫布。更新時重新執行同一行指令即可。簽過章的校驗碼檔案寫明了它屬於哪個版本，所以腳本與 `agenttree update` 會拒絕比已安裝版本舊的發行版；若要刻意降版，腳本請設定 `AGENTTREE_ALLOW_DOWNGRADE=1`，或執行 `agenttree update --allow-downgrade`。
 
 在 Linux 上，程式以 systemd 使用者服務執行，登出後會停止。沒有螢幕的電腦請執行一次 `loginctl enable-linger`，讓它持續執行。
 

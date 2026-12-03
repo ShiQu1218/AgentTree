@@ -15,6 +15,8 @@ import (
 )
 
 // Ported from RaspAgent's update tests: a bad checksum must never reach installation.
+// The signed SHA256SUMS also names its release, so an older, validly signed release
+// served as the latest one must be refused too.
 func TestDownloadUpdate(t *testing.T) {
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -24,7 +26,9 @@ func TestDownloadUpdate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range []string{"ok", "same", "checksum", "missing", "empty", "http", "redirect", "status", "badsig", "nosig"} {
+	modes := []string{"ok", "same", "checksum", "missing", "empty", "http", "redirect", "status", "badsig", "nosig",
+		"legacy", "legacy-allowed", "older", "older-allowed", "tag-mismatch", "two-versions", "dev-current"}
+	for _, mode := range modes {
 		t.Run(mode, func(t *testing.T) {
 			binary := "new binary"
 			if mode == "empty" {
@@ -38,7 +42,25 @@ func TestDownloadUpdate(t *testing.T) {
 			if mode == "missing" {
 				asset = "other"
 			}
-			sums := fmt.Sprintf("%s  %s\n", sum, asset)
+			tag, signed, current := "v2.0.0", "v2.0.0", "v1.4.0"
+			switch mode {
+			case "same":
+				current = "v2.0.0"
+			case "older", "older-allowed":
+				tag, signed = "v1.3.9", "v1.3.9"
+			case "tag-mismatch":
+				tag = "v2.0.1"
+			case "dev-current":
+				current = "dev"
+			}
+			header := "# agenttree-release " + signed + "\n"
+			switch mode {
+			case "legacy", "legacy-allowed":
+				header = ""
+			case "two-versions":
+				header += "# agenttree-release v9.0.0\n"
+			}
+			sums := header + fmt.Sprintf("%s  %s\n", sum, asset)
 			signer := priv
 			if mode == "badsig" {
 				signer = otherKey
@@ -60,7 +82,7 @@ func TestDownloadUpdate(t *testing.T) {
 					if mode == "nosig" {
 						sigName = "unrelated"
 					}
-					fmt.Fprintf(w, `{"tag_name":"v2","assets":[{"name":"agenttree-linux-arm64","browser_download_url":%q},{"name":"SHA256SUMS","browser_download_url":%q},{"name":%q,"browser_download_url":%q}]}`, scheme+"/binary", base+"/sums", sigName, base+"/sig")
+					fmt.Fprintf(w, `{"tag_name":%q,"assets":[{"name":"agenttree-linux-arm64","browser_download_url":%q},{"name":"SHA256SUMS","browser_download_url":%q},{"name":%q,"browser_download_url":%q}]}`, tag, scheme+"/binary", base+"/sums", sigName, base+"/sig")
 				case "/binary":
 					if mode == "redirect" {
 						http.Redirect(w, r, "http://"+r.Host+"/unsafe", http.StatusFound)
@@ -74,15 +96,20 @@ func TestDownloadUpdate(t *testing.T) {
 				}
 			}))
 			defer srv.Close()
-			current := "v1"
-			if mode == "same" {
-				current = "v2"
-			}
-			data, err := downloadUpdate(context.Background(), srv.Client(), srv.URL, "agenttree-linux-arm64", current, pub)
+			allow := strings.HasSuffix(mode, "-allowed")
+			var warnings strings.Builder
+			data, err := downloadUpdate(context.Background(), srv.Client(), srv.URL, "agenttree-linux-arm64", current, pub, allow, &warnings)
 			switch mode {
-			case "ok":
+			case "ok", "dev-current":
+				if err != nil || string(data) != binary || warnings.Len() != 0 {
+					t.Fatalf("%q: %v (warnings %q)", data, err, warnings.String())
+				}
+			case "legacy-allowed", "older-allowed":
 				if err != nil || string(data) != binary {
-					t.Fatalf("%q: %v", data, err)
+					t.Fatalf("allowed downgrade refused: %q %v", data, err)
+				}
+				if !strings.Contains(warnings.String(), "WARNING") {
+					t.Fatalf("allowed downgrade was not logged: %q", warnings.String())
 				}
 			case "same":
 				if err != nil || data != nil {
@@ -94,6 +121,29 @@ func TestDownloadUpdate(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestSignedReleaseVersion(t *testing.T) {
+	for _, tc := range []struct{ sums, want string }{
+		{"# agenttree-release v1.2.3\nabc  agenttree-linux-amd64\n", "v1.2.3"},
+		{"abc  agenttree-linux-amd64\n# agenttree-release v1.20.3\n", "v1.20.3"},
+		{"# agenttree-release v1.2.3-rc.1\n", ""},
+		{"abc  agenttree-linux-amd64\n", ""},
+		{"# agenttree-release v1.2\n", ""},
+		{"# agenttree-release v1.2.3 extra\n", ""},
+		{"# agenttree-release v1.2.3\r\n", ""},
+		{"# agenttree-release v1.2.3\n# agenttree-release v1.2.3\n", ""},
+	} {
+		if got := signedReleaseVersion([]byte(tc.sums)); got != tc.want {
+			t.Errorf("signedReleaseVersion(%q) = %q, want %q", tc.sums, got, tc.want)
+		}
+	}
+}
+
+func TestUpdateRejectsUnknownFlag(t *testing.T) {
+	if err := dispatch([]string{"update", "--force"}); err == nil {
+		t.Fatal("accepted an unknown update flag")
 	}
 }
 
