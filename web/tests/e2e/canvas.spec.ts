@@ -139,12 +139,13 @@ test("access settings are editable only on this computer", async ({ page }) => {
 
 test("a refused access change shows the setting still in force", async ({ page }) => {
   await page.route("**/api/v1/m/*/access/settings", (route) => route.fulfill({ json: { allowAccess: "on", folders: [], allowRemotePluginInstall: false } }));
-  await page.route("**/api/v1/local/access/settings", (route) => route.fulfill({ status: 403, json: { error: { message: "local only" } } }));
+  await page.route("**/api/v1/local/access/settings", (route) => route.fulfill({ status: 403, json: { error: { code: "loopback_only", message: "Change that setting on that computer's own canvas." } } }));
   await open(page, twoMachines);
   const local = page.locator('[data-id="nA/computer"]');
   await openSharing(local);
   await local.locator("select").selectOption("off");
-  await expect(local.getByRole("alert")).toBeVisible();
+  // The server's reason, not a generic "could not be saved".
+  await expect(local.getByRole("alert")).toHaveText("Change that setting on that computer's own canvas.");
   // Showing "Off" here would hide that remote shells are still allowed.
   await expect(local.locator("select")).toHaveValue("on");
   // click, not check: the refused change is undone before check() could confirm it.
