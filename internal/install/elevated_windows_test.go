@@ -5,10 +5,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf16"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -629,5 +631,101 @@ func TestSpawnDetachedReportsAMissingProgram(t *testing.T) {
 	err := SpawnDetached(filepath.Join(t.TempDir(), "missing.exe"), "run")
 	if err == nil || !strings.Contains(err.Error(), "start run") {
 		t.Fatalf("err = %v, want a start error naming the arguments", err)
+	}
+}
+
+// fakeShellExecute stands in for ShellExecuteExW so no UAC prompt appears. It records the
+// request and answers with err, or with a handle to a real process that exits with exitCode.
+func fakeShellExecute(t *testing.T, err error, exitCode int) *shellExecuteInfo {
+	t.Helper()
+	oldShell, oldAdmin := shellExecute, adminAccount
+	adminAccount = func() bool { return true }
+	t.Cleanup(func() { shellExecute, adminAccount = oldShell, oldAdmin })
+	seen := &shellExecuteInfo{}
+	shellExecute = func(info *shellExecuteInfo) error {
+		*seen = *info
+		if err != nil {
+			return err
+		}
+		child := exec.Command(filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe"), "/c", "exit "+strconv.Itoa(exitCode))
+		if startErr := child.Start(); startErr != nil {
+			t.Fatal(startErr)
+		}
+		t.Cleanup(func() { _ = child.Wait() })
+		h, openErr := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(child.Process.Pid))
+		if openErr != nil {
+			t.Fatal(openErr)
+		}
+		info.hProcess = h
+		return nil
+	}
+	return seen
+}
+
+func TestRunAsAdminAsksForTheRunasVerbWithQuotedArguments(t *testing.T) {
+	seen := fakeShellExecute(t, nil, 0)
+	exe := filepath.Join(t.TempDir(), "Agent Tree", "agenttree.exe")
+
+	if err := RunAsAdmin(exe, "elevate", "a b"); err != nil {
+		t.Fatal(err)
+	}
+	if got := windows.UTF16PtrToString(seen.lpVerb); got != "runas" {
+		t.Errorf("verb = %q, want runas", got)
+	}
+	if got := windows.UTF16PtrToString(seen.lpFile); got != exe {
+		t.Errorf("file = %q, want %q", got, exe)
+	}
+	if got := windows.UTF16PtrToString(seen.lpParameters); got != `elevate "a b"` {
+		t.Errorf("parameters = %q, want the arguments quoted for the command line", got)
+	}
+	if got := windows.UTF16PtrToString(seen.lpDirectory); got != filepath.Dir(exe) {
+		t.Errorf("directory = %q, want %q", got, filepath.Dir(exe))
+	}
+	if seen.fMask&0x40 == 0 {
+		t.Error("SEE_MASK_NOCLOSEPROCESS is not set, so there is no process to wait for")
+	}
+	if seen.cbSize != uint32(unsafe.Sizeof(shellExecuteInfo{})) {
+		t.Errorf("cbSize = %d, want the size of the structure", seen.cbSize)
+	}
+}
+
+func TestRunAsAdminReportsADeclinedPrompt(t *testing.T) {
+	fakeShellExecute(t, windows.ERROR_CANCELLED, 0)
+
+	if err := RunAsAdmin(`C:\agenttree.exe`, "elevate"); err == nil || err.Error() != "the administrator prompt was declined" {
+		t.Fatalf("err = %v, want the prompt reported as declined", err)
+	}
+}
+
+func TestRunAsAdminWrapsOtherShellErrors(t *testing.T) {
+	fakeShellExecute(t, windows.ERROR_FILE_NOT_FOUND, 0)
+
+	err := RunAsAdmin(`C:\missing.exe`, "elevate")
+	if !errors.Is(err, windows.ERROR_FILE_NOT_FOUND) || !strings.Contains(err.Error(), "ask for administrator rights") {
+		t.Fatalf("err = %v, want the shell error wrapped", err)
+	}
+}
+
+func TestRunAsAdminWithoutAProcessFails(t *testing.T) {
+	old, oldAdmin := shellExecute, adminAccount
+	adminAccount = func() bool { return true }
+	shellExecute = func(*shellExecuteInfo) error { return nil }
+	t.Cleanup(func() { shellExecute, adminAccount = old, oldAdmin })
+
+	if err := RunAsAdmin(`C:\agenttree.exe`, "elevate"); err == nil || !strings.Contains(err.Error(), "did not start") {
+		t.Fatalf("err = %v, want a missing process reported", err)
+	}
+}
+
+func TestRunAsAdminWaitsForTheExitCode(t *testing.T) {
+	for _, tc := range []struct {
+		code int
+		want string
+	}{{0, ""}, {3, "exit code 3"}} {
+		fakeShellExecute(t, nil, tc.code)
+		err := RunAsAdmin(`C:\agenttree.exe`, "elevate")
+		if (tc.want == "" && err != nil) || (tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want))) {
+			t.Errorf("exit %d: err = %v, want %q", tc.code, err, tc.want)
+		}
 	}
 }

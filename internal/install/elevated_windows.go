@@ -309,7 +309,7 @@ func RunAsAdmin(exe string, args ...string) error {
 		nShow:        swHide,
 	}
 	info.cbSize = uint32(unsafe.Sizeof(info))
-	if ok, _, callErr := procShellExecuteExW.Call(uintptr(unsafe.Pointer(&info))); ok == 0 {
+	if callErr := shellExecute(&info); callErr != nil {
 		if errors.Is(callErr, windows.ERROR_CANCELLED) {
 			return errors.New("the administrator prompt was declined")
 		}
@@ -379,6 +379,14 @@ type shellExecuteInfo struct {
 }
 
 var procShellExecuteExW = windows.NewLazySystemDLL("shell32.dll").NewProc("ShellExecuteExW")
+
+// shellExecute calls ShellExecuteExW, which shows the UAC prompt; tests replace it.
+var shellExecute = func(info *shellExecuteInfo) error {
+	if ok, _, err := procShellExecuteExW.Call(uintptr(unsafe.Pointer(info))); ok == 0 {
+		return err
+	}
+	return nil
+}
 
 // taskXML describes the elevated sign-in task. It runs in the user's interactive session,
 // so screen capture, the tray, the user's profile and their tools all work as usual.
