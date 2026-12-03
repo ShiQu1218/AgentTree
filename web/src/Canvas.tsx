@@ -24,7 +24,7 @@ import { NodeSwitcher } from "./NodeSwitcher";
 import { setViewer, useViewer } from "./viewer";
 import { captureDeleted, restoreDeleted, type Deleted } from "./undoDelete";
 import { BUILTIN_TYPES, empty, inputPort, modelUseCount, outputPort, reduce, toFlow, typesOf, type FlowEdge, type FlowNode, type State } from "./graph";
-import { text } from "./i18n";
+import { errorText, text } from "./i18n";
 import { PluginControls } from "./Plugins";
 import { NodeView } from "./nodes/NodeView";
 import { agentStopped } from "./nodes/terminalSession";
@@ -199,7 +199,7 @@ function Graph() {
   const edges = useMemo(() => flow.edges.map((e) => (selectedWires.has(e.id) ? { ...e, selected: true } : e)), [flow.edges, selectedWires]);
 
   const fail = useCallback((reason: unknown) => {
-    setError(reason instanceof ApiError && reason.message ? reason.message : text.requestFailed);
+    setError(errorText(reason));
     bumpResync();
   }, []);
 

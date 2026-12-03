@@ -2,7 +2,7 @@ import { createContext, useEffect, useRef, useState, type ReactNode } from "reac
 import { ApiError, installPlugin, listPlugins, uninstallPlugin, type PluginInfo, type PluginSource } from "./api";
 import type { State } from "./graph";
 import { DialogHeader } from "./DialogHeader";
-import { text } from "./i18n";
+import { errorText, text } from "./i18n";
 
 export const PluginsContext = createContext<{ canInstall: (type: string) => boolean; installMissing: (machine: string, type: string) => void }>({ canInstall: () => false, installMissing: () => {} });
 
@@ -33,7 +33,7 @@ export function PluginControls({ state, toolbar, children }: { state: State; too
   const selected = machine || machines.find((m) => m.self)?.id || machines[0]?.id || "";
   const online = machines.filter((m) => m.state === "online");
   const sourcesFor = (type: string) => online.filter((m) => state.types[m.id]?.[type]?.plugin);
-  const failure = (reason: unknown) => reason instanceof ApiError && reason.message ? reason.message : text.requestFailed;
+  const failure = (reason: unknown) => errorText(reason);
 
   useEffect(() => {
     if (open) dialog.current?.showModal();
@@ -84,7 +84,7 @@ export function PluginControls({ state, toolbar, children }: { state: State; too
     for (const [index, id] of request.machines.entries()) {
       try {
         const info = await installPlugin(id, { url: request.url, commit: pinned }, request.replace);
-        if (!info.source?.commit) throw new Error("Missing resolved commit");
+        if (!info.source?.commit) throw new ApiError(text.pluginCommitMissing);
         pinned = info.source.commit;
         setResults((previous) => ({ ...previous, [id]: `${text.pluginInstalled} ${pinned}` }));
       } catch (reason) {
