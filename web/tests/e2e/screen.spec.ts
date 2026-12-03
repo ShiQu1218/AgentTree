@@ -1,5 +1,11 @@
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
 
+// These tests use this computer's own canvas, which the daemon reports as the loopback viewer;
+// a test that serves its own answer registers it later, and later routes take precedence.
+test.beforeEach(async ({ page }) => {
+  await page.route("**/api/v1/local/info", (route) => route.fulfill({ json: { loopback: true } }));
+});
+
 async function makeJpeg(page: Page, width: number, height = 2): Promise<Buffer> {
   const data = await page.evaluate(
     ({ w, h }) => {
