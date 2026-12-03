@@ -110,7 +110,7 @@ func (h *Host) reload(name string) error {
 			info.Types = append(info.Types, n.Type.Name)
 		}
 	}
-	if err != nil {
+	fail := func(err error) error {
 		if backends, ok := h.kinds["backend"].(*Backends); ok {
 			backends.discard(dir)
 		}
@@ -123,6 +123,9 @@ func (h *Host) reload(name string) error {
 		h.plugins[name] = info
 		return err
 	}
+	if err != nil {
+		return fail(err)
+	}
 	// Register first so a refused replacement cannot remove a working type.
 	types := make([]graph.Type, len(m.Nodes))
 	kept := map[string]bool{}
@@ -131,10 +134,7 @@ func (h *Host) reload(name string) error {
 		kept[n.Type.Name] = true
 	}
 	if err := h.registry.RegisterAll(types, runtimes); err != nil {
-		if backends, ok := h.kinds["backend"].(*Backends); ok {
-			backends.discard(dir)
-		}
-		return err
+		return fail(err)
 	}
 	for _, old := range h.plugins[name].Types {
 		if !kept[old] {

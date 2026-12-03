@@ -8,8 +8,8 @@ const COPIED_MS = 2000;
 
 /** The same one-line installs as the README. */
 const INSTALLS = [
-  { os: "Windows (PowerShell)", command: "irm https://github.com/ShiQu1218/AgentTree/releases/latest/download/install.ps1 | iex" },
-  { os: "Linux", command: "curl -fsSL https://github.com/ShiQu1218/AgentTree/releases/latest/download/install.sh | sh" },
+  { os: "Windows (PowerShell)", command: "irm https://raw.githubusercontent.com/ShiQu1218/AgentTree/main/scripts/install.ps1 | iex" },
+  { os: "Linux", command: "curl -fsSL https://raw.githubusercontent.com/ShiQu1218/AgentTree/main/scripts/install.sh | sh" },
 ];
 
 function readDismissed(): boolean {

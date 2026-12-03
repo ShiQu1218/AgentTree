@@ -77,25 +77,37 @@ func saveIdentity(dir string, id identity) error {
 }
 
 // latest is a tailnet.Source that answers Status from the daemon's own poll,
-// so the tailscale command runs once per interval no matter who asks.
+// so the tailscale command runs once per interval no matter who asks. After a
+// success it keeps answering that status until tailnetFailLimit polls in a row
+// fail, the same grace watch gives the listener, so one slow tailscale command
+// does not take every peer offline.
 type latest struct {
 	source tailnet.Source
 
-	mu     sync.Mutex
-	status tailnet.Status
-	err    error
+	mu       sync.Mutex
+	status   tailnet.Status
+	err      error
+	failures int // failed polls in a row
 }
 
 func newLatest(source tailnet.Source) *latest {
 	return &latest{source: source, err: errors.Join(tailnet.ErrUnavailable, errors.New("not polled yet"))}
 }
 
-// refresh asks Tailscale and remembers the answer.
+// refresh asks Tailscale and returns its raw answer. Status sees a failure only
+// once there was no success yet or tailnetFailLimit polls in a row have failed.
 func (l *latest) refresh(ctx context.Context) (tailnet.Status, error) {
 	st, err := l.source.Status(ctx)
 	l.mu.Lock()
-	l.status, l.err = st, err
-	l.mu.Unlock()
+	defer l.mu.Unlock()
+	if err != nil {
+		l.failures++
+	} else {
+		l.failures = 0
+	}
+	if err == nil || l.err != nil || l.failures >= tailnetFailLimit {
+		l.status, l.err = st, err
+	}
 	return st, err
 }
 
