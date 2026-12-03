@@ -195,3 +195,11 @@ func TestNodeLimitIsABadRequest(t *testing.T) {
 		t.Fatalf("status = %d, body = %s", w.Code, w.Body)
 	}
 }
+
+func TestSizeLimitIsABadRequest(t *testing.T) {
+	w := httptest.NewRecorder()
+	fail(w, store.ErrSizeLimit)
+	if w.Code != http.StatusBadRequest || errCode(t, w.Body.Bytes()) != "node_limit" || !strings.Contains(w.Body.String(), "too much") {
+		t.Fatalf("status = %d, body = %s", w.Code, w.Body)
+	}
+}

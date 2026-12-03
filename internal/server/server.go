@@ -234,6 +234,8 @@ func fail(w http.ResponseWriter, err error) {
 		auth.Error(w, http.StatusNotFound, "not_found", "The node does not exist.")
 	case errors.Is(err, store.ErrNodeLimit):
 		auth.Error(w, http.StatusBadRequest, "node_limit", fmt.Sprintf("This computer already has %d nodes. Delete some before adding more.", store.MaxNodes))
+	case errors.Is(err, store.ErrSizeLimit):
+		auth.Error(w, http.StatusBadRequest, "node_limit", "The nodes on this computer hold too much text. Shorten or delete some before adding more.")
 	case errors.Is(err, store.ErrProtected):
 		auth.Error(w, http.StatusConflict, "protected", "This node cannot be created or deleted.")
 	default:
