@@ -28,10 +28,17 @@ const (
 // the machine shown offline everywhere.
 const MaxNodes = 1000
 
+// MaxNodesBytes caps the encoded size of this machine's nodes for the same
+// reason: a node can hold several text fields of up to 4 KiB, so the count
+// alone does not keep the snapshot under the 4 MiB event limit. The other
+// half of the event is left for node types and runtime states.
+const MaxNodesBytes = 2 << 20
+
 var (
 	ErrNotFound  = errors.New("node not found")
 	ErrProtected = errors.New("node is protected")
 	ErrNodeLimit = errors.New("node limit reached")
+	ErrSizeLimit = errors.New("node size limit reached")
 )
 
 // Patch changes part of a node. Fields are merged by name, and a null value
@@ -60,6 +67,7 @@ type Store struct {
 
 	mu       sync.Mutex
 	nodes    map[string]graph.Node
+	size     int // encoded size of nodes, kept under MaxNodesBytes by commit
 	subs     map[chan Change]struct{}
 	warnings []string
 }
@@ -91,8 +99,20 @@ func Open(dir, self, computerTitle string, types graph.Types) (*Store, error) {
 			return nil, err
 		}
 	}
+	if s.size, err = encodedSize(nodes); err != nil {
+		return nil, err
+	}
 	s.nodes = nodes
 	return s, nil
+}
+
+// encodedSize is the size of nodes as a snapshot sends them, before secrets are hidden.
+func encodedSize(nodes map[string]graph.Node) (int, error) {
+	raw, err := json.Marshal(sorted(nodes))
+	if err != nil {
+		return 0, fmt.Errorf("encode nodes: %w", err)
+	}
+	return len(raw), nil
 }
 
 func (s *Store) path() string { return filepath.Join(s.dir, fileName) }
@@ -195,11 +215,20 @@ func writeSynced(path string, raw []byte) error {
 }
 
 // commit persists next, then swaps it in and notifies subscribers. The caller holds s.mu.
+// A change that grows the nodes past MaxNodesBytes is refused; one that does not
+// grow them still passes, so a store saved before the limit can be trimmed.
 func (s *Store) commit(next map[string]graph.Node, changes ...Change) error {
+	size, err := encodedSize(next)
+	if err != nil {
+		return err
+	}
+	if size > MaxNodesBytes && size > s.size {
+		return ErrSizeLimit
+	}
 	if err := s.write(next); err != nil {
 		return err
 	}
-	s.nodes = next
+	s.nodes, s.size = next, size
 	for ch := range s.subs {
 		for _, c := range changes {
 			select {
