@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -22,7 +23,7 @@ import (
 	"github.com/ShiQu1218/AgentTree/internal/proc"
 )
 
-func updateSelf() error {
+func updateSelf(allowDowngrade bool) error {
 	if runtime.GOOS != "windows" && runtime.GOOS != "linux" || runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64" || runtime.GOOS == "windows" && runtime.GOARCH != "amd64" {
 		return errors.New("no AgentTree release for this OS and architecture")
 	}
@@ -36,7 +37,7 @@ func updateSelf() error {
 	if err != nil || len(key) != ed25519.PublicKeySize {
 		return errors.New("invalid built-in release signing key")
 	}
-	data, err := downloadUpdate(ctx, &http.Client{Timeout: 2 * time.Minute}, "https://api.github.com", asset, version, key)
+	data, err := downloadUpdate(ctx, &http.Client{Timeout: 2 * time.Minute}, "https://api.github.com", asset, version, key, allowDowngrade, os.Stderr)
 	if err != nil {
 		return fmt.Errorf("download update: %w", err)
 	}
@@ -68,7 +69,9 @@ func updateSelf() error {
 const releasePublicKey = "zk4puuQKozY5WTzPT6b+CgtX6FJt2zGzf06yNMfxWAw="
 
 // Download and checksum validation are ported from RaspAgent's internal/hub/update.
-func downloadUpdate(ctx context.Context, client *http.Client, base, asset, current string, key ed25519.PublicKey) ([]byte, error) {
+// downloadUpdate refuses a release older than current, or one whose SHA256SUMS names no
+// version, unless allowDowngrade is set; then it writes a warning to warn instead.
+func downloadUpdate(ctx context.Context, client *http.Client, base, asset, current string, key ed25519.PublicKey, allowDowngrade bool, warn io.Writer) ([]byte, error) {
 	raw, err := releaseGet(ctx, client, base+"/repos/ShiQu1218/AgentTree/releases/latest", 2<<20)
 	if err != nil {
 		return nil, err
@@ -116,6 +119,9 @@ func downloadUpdate(ctx context.Context, client *http.Client, base, asset, curre
 	if !ed25519.Verify(key, sums, sig) {
 		return nil, errors.New("SHA256SUMS signature is not valid")
 	}
+	if err := checkReleaseVersion(sums, release.Tag, current, allowDowngrade, warn); err != nil {
+		return nil, err
+	}
 	expected := ""
 	for _, line := range strings.Split(string(sums), "\n") {
 		fields := strings.Fields(line)
@@ -144,6 +150,53 @@ func downloadUpdate(ctx context.Context, client *http.Client, base, asset, curre
 	}
 	return data, nil
 }
+
+// releaseVersionLine is the line the release workflow adds to SHA256SUMS before signing it.
+// It binds the signature to one release, so an older, validly signed release cannot be
+// served as the latest one. Older clients skip it: it has three fields, not two.
+var releaseVersionLine = regexp.MustCompile(`^# agenttree-release (v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)$`)
+
+// signedReleaseVersion returns the version that SHA256SUMS names, or "" when it names
+// none or more than one.
+func signedReleaseVersion(sums []byte) string {
+	found := ""
+	for _, line := range strings.Split(string(sums), "\n") {
+		if !strings.HasPrefix(line, "# agenttree-release") {
+			continue
+		}
+		m := releaseVersionLine.FindStringSubmatch(line)
+		if m == nil || found != "" {
+			return ""
+		}
+		found = m[1]
+	}
+	return found
+}
+
+// checkReleaseVersion compares the signed version, never the unsigned release tag, with
+// the running version. Releases signed before the version line existed name no version
+// and count as older than any current release.
+func checkReleaseVersion(sums []byte, tag, current string, allowDowngrade bool, warn io.Writer) error {
+	signed := signedReleaseVersion(sums)
+	var problem string
+	switch {
+	case signed == "":
+		problem = "SHA256SUMS names no release version, so it may be an old release"
+	case signed != tag:
+		return fmt.Errorf("SHA256SUMS is signed for %s, but the release is %s", signed, tag)
+	case newerVersion(current, signed):
+		problem = fmt.Sprintf("release %s is older than this AgentTree (%s)", signed, current)
+	default:
+		return nil
+	}
+	if !allowDowngrade {
+		return errors.New(problem + "; run agenttree update " + allowDowngradeFlag + " to install it on purpose")
+	}
+	fmt.Fprintf(warn, "WARNING: %s; installing it anyway because of %s.\n", problem, allowDowngradeFlag)
+	return nil
+}
+
+const allowDowngradeFlag = "--allow-downgrade"
 
 func releaseGet(ctx context.Context, client *http.Client, raw string, limit int64) ([]byte, error) {
 	parsed, err := url.Parse(raw)

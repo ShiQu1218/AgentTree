@@ -74,6 +74,39 @@ function Test-Ed25519Signature([byte[]]$PublicKey, [byte[]]$Message, [byte[]]$Si
     (& $mod ($left[0] * $right[2] - $right[0] * $left[2]) $p).IsZero -and (& $mod ($left[1] * $right[2] - $right[1] * $left[2]) $p).IsZero
 }
 
+# The version named by the signed "# agenttree-release vX.Y.Z" line, or $null when there is
+# no such line or more than one. The line binds the signature to one release, so an older,
+# validly signed release cannot pass as the latest.
+function Get-ReleaseVersion([string]$Sums) {
+    $lines = @($Sums -split "`n" | Where-Object { $_.StartsWith('# agenttree-release') })
+    if ($lines.Count -ne 1 -or $lines[0] -cnotmatch '^# agenttree-release (v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?)$') { return $null }
+    $Matches[1]
+}
+
+# True when version A is older than version B; false when either is not a vX.Y.Z version
+# (a "dev" build, say), as agenttree's own comparison does.
+function Test-VersionOlder([string]$A, [string]$B) {
+    $pattern = '^v?(\d+)\.(\d+)\.(\d+)(-.*)?$'
+    if ($A -cnotmatch $pattern) { return $false }
+    $x = $Matches[1..3] | ForEach-Object { [System.Numerics.BigInteger]::Parse($_) }
+    if ($B -cnotmatch $pattern) { return $false }
+    $y = $Matches[1..3] | ForEach-Object { [System.Numerics.BigInteger]::Parse($_) }
+    for ($i = 0; $i -lt 3; $i++) {
+        if ($x[$i] -ne $y[$i]) { return $x[$i] -lt $y[$i] }
+    }
+    $false
+}
+
+# Stops the install, unless AGENTTREE_ALLOW_DOWNGRADE=1 asks for the downgrade on purpose; then it only warns.
+function Assert-NoDowngrade([string]$Reason) {
+    if ($env:AGENTTREE_ALLOW_DOWNGRADE -eq '1') {
+        # Not Write-Warning: its prefix is translated, and this line should read the same everywhere.
+        [Console]::Error.WriteLine("WARNING: $Reason Installing it anyway because AGENTTREE_ALLOW_DOWNGRADE=1.")
+        return
+    }
+    throw "$Reason Nothing was installed. To downgrade on purpose, set `$env:AGENTTREE_ALLOW_DOWNGRADE = '1' and run this again."
+}
+
 $base = 'https://github.com/ShiQu1218/AgentTree/releases/latest/download'
 $asset = 'agenttree-windows-amd64.exe'
 # The release signing key (releasePublicKey in cmd/agenttree/update.go). SHA256SUMS is
@@ -95,6 +128,19 @@ try {
     # -ne $true, not -not: stray output would turn the result into an array, which -not reads as true.
     if ((Test-Ed25519Signature ([Convert]::FromBase64String($releaseKey)) ([IO.File]::ReadAllBytes($sums)) ([IO.File]::ReadAllBytes($sig))) -ne $true) {
         throw 'SHA256SUMS is not signed by the AgentTree release key. Nothing was installed.'
+    }
+
+    $version = Get-ReleaseVersion ([IO.File]::ReadAllText($sums))
+    $installedExe = Join-Path (Join-Path $env:LOCALAPPDATA 'AgentTree') 'agenttree.exe'
+    $installed = ''
+    if (Test-Path -LiteralPath $installedExe -PathType Leaf) {
+        try { $installed = "$(& $installedExe version)".Trim() } catch { $installed = '' }
+    }
+    if (-not $version) {
+        Assert-NoDowngrade 'SHA256SUMS names no release version, so it may be an old release.'
+    }
+    elseif (Test-VersionOlder $version $installed) {
+        Assert-NoDowngrade "This release ($version) is older than the installed AgentTree ($installed)."
     }
 
     $line = Get-Content $sums | Where-Object { $_ -match "\s\*?$([regex]::Escape($asset))$" } | Select-Object -First 1

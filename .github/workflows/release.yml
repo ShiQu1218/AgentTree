@@ -55,7 +55,13 @@ jobs:
           build linux arm64 agenttree-linux-arm64
           # The install scripts are not release assets: whoever can replace release
           # assets could replace them too. Users fetch them from the main branch.
-          cd out && sha256sum agenttree-* > SHA256SUMS
+          # The signed version line binds SHA256SUMS to this release, so install and update can
+          # refuse an older, validly signed release. Older clients skip the three-field line.
+          if ! printf '%s' "$VERSION" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "Tag $VERSION is not vX.Y.Z; install and update would refuse this release." >&2
+            exit 1
+          fi
+          cd out && { echo "# agenttree-release $VERSION"; sha256sum agenttree-*; } > SHA256SUMS
       - name: Sign the checksums
         env:
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
