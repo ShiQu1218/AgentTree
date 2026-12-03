@@ -279,7 +279,7 @@ func (m *Manager) startLocked(nodeID string, inst *instance, port int, hosts []s
 			}
 			return fmt.Errorf("Could not listen on %s: %w", net.JoinHostPort(host, strconv.Itoa(port)), err)
 		}
-		if port == 0 { // tests only: every host shares the first ephemeral port
+		if port == 0 { // tests only, one host: the kernel picks the port free on this host, not on the next
 			port = ln.Addr().(*net.TCPAddr).Port
 		}
 		lns = append(lns, ln)

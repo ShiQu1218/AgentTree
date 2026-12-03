@@ -17,6 +17,7 @@ import (
 	"github.com/ShiQu1218/AgentTree/internal/graph"
 	"github.com/ShiQu1218/AgentTree/internal/resolve"
 	"github.com/ShiQu1218/AgentTree/internal/tailnet/tailnettest"
+	"github.com/ShiQu1218/AgentTree/internal/testport"
 )
 
 var testReserved = []int{7717, 7718}
@@ -197,7 +198,8 @@ func TestPortValidationAndReservedPorts(t *testing.T) {
 
 func TestDualListenerTailnetAndRollback(t *testing.T) {
 	m := newTestManager(t, "127.0.0.2", "box.tail1.ts.net.")
-	n := apiNode("aaaaaaaaaaaaaaaa", map[string]any{"enabled": true, "access": "tailnet", "port": 0.0})
+	// Not port 0: the kernel picks it free on 127.0.0.2 only, and may have handed it out on 127.0.0.1.
+	n := apiNode("aaaaaaaaaaaaaaaa", map[string]any{"enabled": true, "access": "tailnet", "port": float64(testport.Free(t))})
 	res, err := m.Resolve(context.Background(), apiRequest(n))
 	if err != nil || res.Status.State != resolve.StateOK {
 		t.Fatalf("resolve: %+v, %v", res, err)
@@ -223,12 +225,14 @@ func TestDualListenerTailnetAndRollback(t *testing.T) {
 	}
 
 	// The second bind fails: the first listener must be closed again.
-	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	// Not an ephemeral port: the kernel may hand the same number out on 127.0.0.2 to another
+	// socket, and the rollback check below would then fail with "address already in use".
+	busyPort := testport.Free(t)
+	busy, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(busyPort))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer busy.Close()
-	busyPort := busy.Addr().(*net.TCPAddr).Port
 	m2 := newTestManager(t, "127.0.0.2", "")
 	n2 := apiNode("bbbbbbbbbbbbbbbb", map[string]any{"enabled": true, "access": "tailnet", "port": float64(busyPort)})
 	if res, err = m2.Resolve(context.Background(), apiRequest(n2)); err != nil || res.Status.State != resolve.StateError {

@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/ShiQu1218/AgentTree/internal/graph"
 	"github.com/ShiQu1218/AgentTree/internal/resolve"
 	"github.com/ShiQu1218/AgentTree/internal/store"
+	"github.com/ShiQu1218/AgentTree/internal/testport"
 )
 
 func testStore(t *testing.T) *store.Store {
@@ -198,7 +200,15 @@ func TestRejectTargets(t *testing.T) {
 }
 
 func TestLocalhostIPv6(t *testing.T) {
-	listener, err := net.Listen("tcp6", "[::1]:0")
+	if l, err := net.Listen("tcp6", "[::1]:0"); err != nil {
+		t.Skipf("IPv6 loopback unavailable: %v", err)
+	} else {
+		l.Close()
+	}
+	// Not an ephemeral port: the kernel may give that number to another socket on 127.0.0.1,
+	// and "localhost" would then reach it instead of this engine.
+	port := testport.Free(t, "127.0.0.1", "::1")
+	listener, err := net.Listen("tcp6", net.JoinHostPort("::1", strconv.Itoa(port)))
 	if err != nil {
 		t.Skipf("IPv6 loopback unavailable: %v", err)
 	}
@@ -207,7 +217,7 @@ func TestLocalhostIPv6(t *testing.T) {
 	engine.Listener = listener
 	engine.Start()
 	defer engine.Close()
-	target := "http://localhost:" + fmt.Sprint(listener.Addr().(*net.TCPAddr).Port)
+	target := "http://localhost:" + strconv.Itoa(port)
 	m := New("B", testStore(t), "", nil)
 	out := m.Publish("node", map[string]resolve.Output{"x": {Value: json.RawMessage(`{"$tunnel":"` + target + `"}`)}})
 	var marker struct {
