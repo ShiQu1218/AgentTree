@@ -79,14 +79,14 @@ function Test-Ed25519Signature([byte[]]$PublicKey, [byte[]]$Message, [byte[]]$Si
 # validly signed release cannot pass as the latest.
 function Get-ReleaseVersion([string]$Sums) {
     $lines = @($Sums -split "`n" | Where-Object { $_.StartsWith('# agenttree-release') })
-    if ($lines.Count -ne 1 -or $lines[0] -cnotmatch '^# agenttree-release (v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?)$') { return $null }
+    if ($lines.Count -ne 1 -or $lines[0] -cnotmatch '^# agenttree-release (v[0-9]+\.[0-9]+\.[0-9]+)$') { return $null }
     $Matches[1]
 }
 
 # True when version A is older than version B; false when either is not a vX.Y.Z version
 # (a "dev" build, say), as agenttree's own comparison does.
 function Test-VersionOlder([string]$A, [string]$B) {
-    $pattern = '^v?(\d+)\.(\d+)\.(\d+)(-.*)?$'
+    $pattern = '^v?([0-9]+)\.([0-9]+)\.([0-9]+)(-.*)?$'
     if ($A -cnotmatch $pattern) { return $false }
     $x = $Matches[1..3] | ForEach-Object { [System.Numerics.BigInteger]::Parse($_) }
     if ($B -cnotmatch $pattern) { return $false }

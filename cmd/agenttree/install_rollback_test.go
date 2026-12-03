@@ -53,6 +53,7 @@ var rollbackCases = []rollbackCase{
 	{name: "older", installed: "v2.0.0", release: "v1.10.0"},
 	{name: "older allowed", installed: "v2.0.0", release: "v1.10.0", allow: true, installs: true, warns: true},
 	{name: "legacy", release: ""},
+	{name: "pre-release suffix", installed: "v2.0.0", release: "v2.0.0-rc1"},
 	{name: "legacy over install", installed: "v1.0.0", release: ""},
 	{name: "legacy allowed", installed: "v2.0.0", release: "", allow: true, installs: true, warns: true},
 }

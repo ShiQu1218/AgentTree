@@ -154,7 +154,8 @@ func downloadUpdate(ctx context.Context, client *http.Client, base, asset, curre
 // releaseVersionLine is the line the release workflow adds to SHA256SUMS before signing it.
 // It binds the signature to one release, so an older, validly signed release cannot be
 // served as the latest one. Older clients skip it: it has three fields, not two.
-var releaseVersionLine = regexp.MustCompile(`^# agenttree-release (v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)$`)
+// No pre-release suffix: version comparison ignores it, so v1.2.3-rc1 would pass as v1.2.3.
+var releaseVersionLine = regexp.MustCompile(`^# agenttree-release (v[0-9]+\.[0-9]+\.[0-9]+)$`)
 
 // signedReleaseVersion returns the version that SHA256SUMS names, or "" when it names
 // none or more than one.

@@ -23,7 +23,7 @@ verify_signature() {
 # line, or nothing when there is no such line or more than one. The line binds the
 # signature to one release, so an older, validly signed release cannot pass as the latest.
 release_version() {
-  awk '/^# agenttree-release/ { n++; if ($0 ~ /^# agenttree-release v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$/) v = $3; else bad = 1 }
+  awk '/^# agenttree-release/ { n++; if ($0 ~ /^# agenttree-release v[0-9]+\.[0-9]+\.[0-9]+$/) v = $3; else bad = 1 }
     END { if (n == 1 && !bad) print v }' "$1"
 }
 

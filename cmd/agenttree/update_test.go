@@ -127,7 +127,8 @@ func TestDownloadUpdate(t *testing.T) {
 func TestSignedReleaseVersion(t *testing.T) {
 	for _, tc := range []struct{ sums, want string }{
 		{"# agenttree-release v1.2.3\nabc  agenttree-linux-amd64\n", "v1.2.3"},
-		{"abc  agenttree-linux-amd64\n# agenttree-release v1.2.3-rc.1\n", "v1.2.3-rc.1"},
+		{"abc  agenttree-linux-amd64\n# agenttree-release v1.20.3\n", "v1.20.3"},
+		{"# agenttree-release v1.2.3-rc.1\n", ""},
 		{"abc  agenttree-linux-amd64\n", ""},
 		{"# agenttree-release v1.2\n", ""},
 		{"# agenttree-release v1.2.3 extra\n", ""},
