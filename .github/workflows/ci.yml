@@ -34,6 +34,7 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
+      - run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
       # The Windows binary is the main release; its tray, screen capture and
       # elevation code (and deps like x/sys/windows, go-ole) never build on Linux,
       # so the race detector and govulncheck must also run here.
@@ -54,7 +55,7 @@ jobs:
       - run: npm ci
       - run: npm audit --audit-level=high
       - run: npm run typecheck
-      - run: npm test
+      - run: npm run test:coverage
       - run: npm run build
       - run: npx playwright install --with-deps chromium
       - run: npx playwright test
