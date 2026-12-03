@@ -96,4 +96,7 @@ func TestUpdateCannotGrowPastSizeLimit(t *testing.T) {
 	if _, err := s.Update(id, Patch{Position: &moved}); err != nil {
 		t.Fatalf("an update that does not grow the store must pass: %v", err)
 	}
+	if err := s.Delete(id); err != nil {
+		t.Fatalf("a delete must pass over the limit: %v", err)
+	}
 }
