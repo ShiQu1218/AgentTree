@@ -36,7 +36,7 @@ const twoMachines = [
   { type: "snapshot", machine: "nB", data: { nodes: [computer(220), load("nB", 220)] } },
 ];
 
-/** Waits until the initial fit-view has stopped moving the canvas; a move closes any open menu. */
+/** Waits until the initial fit-view has stopped moving the canvas, so positions read from the page stay put. */
 async function settled(page: Page): Promise<void> {
   const transform = () => page.locator(".react-flow__viewport").evaluate((el) => getComputedStyle(el).transform);
   let last = "";
@@ -586,6 +586,21 @@ test("Enter in the add-node filter adds the first match", async ({ page }) => {
   await page.keyboard.press("Enter");
   await expect.poll(() => seen.length).toBe(1);
   expect(seen[0].postDataJSON()).toMatchObject({ type: "terminal" });
+});
+
+test("the first fit of the canvas does not close a menu opened before it", async ({ page }) => {
+  // The canvas is empty when the menu opens, so the initial fit-view runs while it is showing.
+  await open(page, []);
+  await page.locator(".react-flow__pane").click({ button: "right", position: emptySpot });
+  await expect(page.getByRole("menu")).toContainText("No computer is online");
+  const viewport = page.locator(".react-flow__viewport");
+  const before = await viewport.evaluate((el) => getComputedStyle(el).transform);
+  for (const event of twoMachines) await emit(page, event);
+  await expect(page.getByTestId("node-computer")).toHaveCount(2);
+  // The fit has run only once the canvas has moved.
+  await expect.poll(() => viewport.evaluate((el) => getComputedStyle(el).transform)).not.toBe(before);
+  await settled(page);
+  await expect(page.getByRole("menu")).toBeVisible();
 });
 
 test("an offline computer says when it was last seen", async ({ page }) => {
