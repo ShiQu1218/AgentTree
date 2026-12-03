@@ -73,6 +73,8 @@ type Options struct {
 	Elevation func() install.ElevationStatus
 	// SetElevation starts turning elevated mode on or off behind a UAC prompt on this computer.
 	SetElevation func(enabled bool) error
+	// MobileURL is the Tailscale address a phone of the same user opens; "" or nil: none.
+	MobileURL func() string
 }
 
 type server struct{ o Options }
@@ -86,13 +88,7 @@ func New(o Options) http.Handler {
 	}
 	s := &server{o: o}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/v1/local/info", func(w http.ResponseWriter, _ *http.Request) {
-		info := o.Info()
-		if o.Store != nil {
-			info.Warnings = o.Store.Warnings()
-		}
-		writeJSON(w, http.StatusOK, info)
-	})
+	mux.HandleFunc("GET /api/v1/local/info", s.localInfo)
 	mux.HandleFunc("GET /api/v1/local/nodes", s.listNodes)
 	mux.HandleFunc("GET /api/v1/local/access/settings", s.accessSettings)
 	mux.HandleFunc("PATCH /api/v1/local/access/settings", s.accessSettings)
@@ -137,6 +133,24 @@ func New(o Options) http.Handler {
 		}
 		mux.ServeHTTP(w, r)
 	})
+}
+
+// localInfo describes this machine, and tells the canvas whether it is this
+// computer's own loopback canvas, which alone may change host-local settings.
+func (s *server) localInfo(w http.ResponseWriter, r *http.Request) {
+	info := s.o.Info()
+	if s.o.Store != nil {
+		info.Warnings = s.o.Store.Warnings()
+	}
+	out := struct {
+		Info
+		Loopback  bool   `json:"loopback"`
+		MobileURL string `json:"mobileUrl,omitempty"`
+	}{Info: info, Loopback: auth.IsLoopback(r)}
+	if out.Loopback && s.o.MobileURL != nil {
+		out.MobileURL = s.o.MobileURL()
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *server) nodeLog(w http.ResponseWriter, r *http.Request) {
@@ -196,6 +210,9 @@ func (s *server) web(w http.ResponseWriter, r *http.Request) {
 		h.Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write(raw)
 		return
+	}
+	if path.Ext(name) == ".webmanifest" {
+		h.Set("Content-Type", "application/manifest+json")
 	}
 	http.ServeFileFS(w, r, s.o.Web, name)
 }
