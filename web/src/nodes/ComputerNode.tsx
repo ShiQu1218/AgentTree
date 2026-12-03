@@ -1,5 +1,5 @@
 import type { NodeData } from "../graph";
-import { text } from "../i18n";
+import { errorText, text } from "../i18n";
 import { useContext, useEffect, useRef, useState } from "react";
 import { accessSettings, browseLocal, screenSettings, type AccessSettings } from "../api";
 import { FolderBrowser } from "./Path";
@@ -17,7 +17,7 @@ function AccessSetting({ data }: { data: NodeData }) {
   const [folders, setFolders] = useState("");
   const [busy, setBusy] = useState(false);
   const [browsing, setBrowsing] = useState(false);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState("");
   const viewer = useViewer();
   const saveSeq = useRef(0);
   // What the daemon last confirmed, shown again when a change is refused.
@@ -34,7 +34,7 @@ function AccessSetting({ data }: { data: NodeData }) {
   const save = (next: AccessSettings, { lock, syncFolders }: { lock: boolean; syncFolders: boolean }) => {
     const seq = ++saveSeq.current;
     if (lock) setBusy(true);
-    setError(false);
+    setError("");
     void accessSettings(data.machine.id, next)
       .then((saved) => {
         if (seq > confirmedSeq.current) { confirmedSeq.current = seq; confirmed.current = saved; }
@@ -42,9 +42,9 @@ function AccessSetting({ data }: { data: NodeData }) {
         setSettings(saved);
         if (syncFolders) setFolders(saved.folders.join("\n"));
       })
-      .catch(() => {
+      .catch((reason) => {
         if (seq !== saveSeq.current) return;
-        setError(true);
+        setError(errorText(reason));
         if (confirmed.current) setSettings(confirmed.current);
       })
       .finally(() => { if (lock) setBusy(false); });
@@ -92,14 +92,14 @@ function AccessSetting({ data }: { data: NodeData }) {
       </>
     )}
     <p className="sub">{text.accessWarning}</p>
-    {error && <p role="alert">{text.requestFailed}</p>}
+    {error && <p role="alert">{error}</p>}
   </div>;
 }
 
 function ScreenSetting() {
   const [settings, setSettings] = useState<{ allowScreenView: boolean; allowScreenControl: boolean; allowClipboard: boolean }>();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState("");
   useEffect(() => {
     let active = true;
     void screenSettings()
@@ -121,7 +121,7 @@ function ScreenSetting() {
     const optimistic = { ...settings, ...patch };
     setSettings(optimistic);
     setBusy(true);
-    setError(false);
+    setError("");
     void screenSettings(patch)
       .then((s) => {
         setSettings({
@@ -130,9 +130,9 @@ function ScreenSetting() {
           allowClipboard: s.allowClipboard !== undefined ? Boolean(s.allowClipboard) : optimistic.allowClipboard,
         });
       })
-      .catch(() => {
+      .catch((reason) => {
         setSettings(prev);
-        setError(true);
+        setError(errorText(reason));
       })
       .finally(() => setBusy(false));
   };
@@ -141,7 +141,7 @@ function ScreenSetting() {
     <label><input type="checkbox" checked={settings.allowScreenControl} disabled={busy} onChange={(e) => update({ allowScreenControl: e.target.checked })} />{text.allowScreenControl}</label>
     <label><input type="checkbox" checked={settings.allowClipboard} disabled={busy} onChange={(e) => update({ allowClipboard: e.target.checked })} />{text.allowClipboard}</label>
     <p className="sub">{text.screenWarning}</p>
-    {error && <p role="alert">{text.requestFailed}</p>}
+    {error && <p role="alert">{error}</p>}
   </div>;
 }
 
