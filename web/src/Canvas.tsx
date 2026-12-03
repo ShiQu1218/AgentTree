@@ -737,7 +737,8 @@ function Graph() {
         onPaneContextMenu={onPaneContextMenu}
         onNodeContextMenu={onNodeContextMenu}
         onEdgeContextMenu={onEdgeContextMenu}
-        onMoveStart={() => setMenu(null)}
+        // Only a pan or zoom the user makes closes the menu; a programmatic move (the first fit-view) has no event.
+        onMoveStart={(event) => { if (event) setMenu(null); }}
         onEdgesDelete={onEdgesDelete}
         onConnect={onConnect}
         onConnectEnd={onConnectEnd}
