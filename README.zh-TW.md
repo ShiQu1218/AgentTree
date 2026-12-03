@@ -21,16 +21,16 @@ Windows 正式發行版已內附遠端 GPU 視訊所需的 FFmpeg，不需要另
 Windows（PowerShell）：
 
 ```powershell
-irm https://github.com/ShiQu1218/AgentTree/releases/latest/download/install.ps1 | iex
+irm https://raw.githubusercontent.com/ShiQu1218/AgentTree/main/scripts/install.ps1 | iex
 ```
 
 Linux：
 
 ```sh
-curl -fsSL https://github.com/ShiQu1218/AgentTree/releases/latest/download/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/ShiQu1218/AgentTree/main/scripts/install.sh | sh
 ```
 
-腳本會下載程式、核對發行版本的校驗碼、安裝到你的使用者帳號、設定登入時自動啟動，然後開啟畫布。更新時重新執行同一行指令即可。
+腳本會下載程式、先驗證校驗碼檔案的發行簽章、再核對校驗碼（Linux 需要 `openssl` 3.0 以上），安裝到你的使用者帳號、設定登入時自動啟動，然後開啟畫布。更新時重新執行同一行指令即可。
 
 在 Linux 上，程式以 systemd 使用者服務執行，登出後會停止。沒有螢幕的電腦請執行一次 `loginctl enable-linger`，讓它持續執行。
 

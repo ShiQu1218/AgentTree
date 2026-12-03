@@ -53,7 +53,8 @@ jobs:
             -ldflags "-s -w -X main.version=${VERSION}" -o out/agenttree-windows-amd64.exe ./cmd/agenttree
           build linux amd64 agenttree-linux-amd64
           build linux arm64 agenttree-linux-arm64
-          cp scripts/install.ps1 scripts/install.sh out/
+          # The install scripts are not release assets: whoever can replace release
+          # assets could replace them too. Users fetch them from the main branch.
           cd out && sha256sum agenttree-* > SHA256SUMS
       - name: Sign the checksums
         env:
