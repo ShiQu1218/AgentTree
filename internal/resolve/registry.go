@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"sort"
 	"sync"
 
@@ -119,9 +120,14 @@ func (r *Registry) RegisterAll(types []graph.Type, runtimes []Runtime) error {
 			return fmt.Errorf("type %q is already provided by %s", t.Name, pluginName(old.typ.Plugin))
 		}
 	}
+	next := maps.Clone(r.entries)
 	for i, t := range types {
-		r.entries[t.Name] = entry{typ: t, runtime: runtimes[i]}
+		next[t.Name] = entry{typ: t, runtime: runtimes[i]}
 	}
+	if size := typesSize(next); size > MaxTypesBytes && size > typesSize(r.entries) {
+		return ErrTypesLimit
+	}
+	r.entries = next
 	if len(types) > 0 {
 		r.notify()
 	}
@@ -173,8 +179,21 @@ func (r *Registry) runtime(name string) (graph.Type, Runtime, bool) {
 func (r *Registry) List() []graph.Type {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	out := make([]graph.Type, 0, len(r.entries))
-	for _, e := range r.entries {
+	return sortedTypes(r.entries)
+}
+
+// typesSize is the size of the types as a snapshot sends them, before secret defaults are hidden.
+func typesSize(entries map[string]entry) int {
+	raw, err := json.Marshal(sortedTypes(entries))
+	if err != nil {
+		return MaxTypesBytes + 1
+	}
+	return len(raw)
+}
+
+func sortedTypes(entries map[string]entry) []graph.Type {
+	out := make([]graph.Type, 0, len(entries))
+	for _, e := range entries {
 		out = append(out, e.typ)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
