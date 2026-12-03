@@ -1,10 +1,12 @@
 package resolve
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/ShiQu1218/AgentTree/internal/event"
@@ -58,8 +60,16 @@ func TestStatesStayUnderTheirBudget(t *testing.T) {
 		st, _ := w.state(a.ID)
 		return string(st.Outputs["llm"].Value) == `"small"`
 	})
+	// b is resolved again on its own once there is room.
+	st = w.waitStatus(b.ID, StateOK)
+	if string(st.Outputs["llm"].Value) != `{"model":"m"}` {
+		t.Fatalf("b after retry: %s", st.Outputs["llm"].Value)
+	}
 	w.engine.Emit(b.ID, Result{Outputs: map[string]json.RawMessage{"llm": bigOffer(MaxStatesBytes / 2)}})
-	w.waitStatus(b.ID, StateOK)
+	eventually(t, "b publishes its large offer", func() bool {
+		st, _ := w.state(b.ID)
+		return len(st.Outputs["llm"].Value) > MaxStatesBytes/4
+	})
 
 	// A deleted node returns its share.
 	must(t, w.store.Delete(b.ID))
@@ -108,4 +118,39 @@ func TestSnapshotBudgetsFitInOneEvent(t *testing.T) {
 	if total > event.MaxBytes {
 		t.Fatalf("worst-case snapshot is %d bytes, event limit %d", total, event.MaxBytes)
 	}
+}
+
+// A replaced state publishes no outputs, so what Publish set up for them is released.
+func TestReplacedStateReleasesPublishedOutputs(t *testing.T) {
+	reg := NewRegistry()
+	must(t, RegisterBuiltins(reg, self))
+	must(t, reg.Register(graph.Type{Name: "test.big", Title: "Big", Outputs: []graph.Port{{Name: "llm", Type: "llm"}}}, RuntimeFunc(func(context.Context, Request) (Result, error) {
+		return Result{Outputs: map[string]json.RawMessage{"llm": bigOffer(MaxStatesBytes)}}, nil
+	})))
+	st, err := store.Open(t.TempDir(), self, "Computer", reg)
+	must(t, err)
+	n, err := st.Create(graph.Node{Type: "test.big", Title: "Big"})
+	must(t, err)
+	var mu sync.Mutex
+	var last map[string]Output
+	calls := 0
+	e := New(Options{Self: self, Store: st, Registry: reg, Publish: func(id string, outputs map[string]Output) map[string]Output {
+		if id == n.ID {
+			mu.Lock()
+			last, calls = outputs, calls+1
+			mu.Unlock()
+		}
+		return outputs
+	}})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); e.Run(ctx) }()
+	defer func() { cancel(); <-done }()
+	eventually(t, "the big state is replaced and released", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		states, _, stop := e.Subscribe()
+		stop()
+		return states[n.ID].Status.State == StateError && calls >= 2 && last == nil
+	})
 }

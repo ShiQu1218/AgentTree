@@ -19,7 +19,7 @@ var ErrTypesLimit = errors.New("node types size limit reached")
 // It is small and fixed, so even one per node keeps the snapshot bounded.
 func tooLarge() State {
 	return State{Outputs: map[string]Output{}, Status: Status{State: StateError,
-		Message: "This node's outputs are too large to share with other computers."}}
+		Message: "The outputs of the nodes on this computer are too large to share with other computers. Shrink or delete some."}}
 }
 
 // stateSize is a state's share of the encoded states map, including its key.

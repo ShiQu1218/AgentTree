@@ -83,6 +83,7 @@ type Engine struct {
 	states  map[string]State
 	sizes   map[string]int // stateSize of each state; their sum stays under MaxStatesBytes
 	total   int
+	tooBig  map[string]bool // nodes whose state was replaced by tooLarge
 	subs    map[chan Update]struct{}
 	pending []Update // results pushed by runtimes, waiting for the loop
 	refresh []string
@@ -104,6 +105,7 @@ func New(o Options) *Engine {
 		o:      o,
 		states: map[string]State{},
 		sizes:  map[string]int{},
+		tooBig: map[string]bool{},
 		subs:   map[chan Update]struct{}{},
 		kick:   make(chan struct{}, 1),
 		nodes:  map[string]graph.Node{},
@@ -283,6 +285,8 @@ func (e *Engine) forget(n graph.Node) {
 		delete(e.states, n.ID)
 		e.total -= e.sizes[n.ID]
 		delete(e.sizes, n.ID)
+		delete(e.tooBig, n.ID)
+		e.retryTooBig()
 		e.publish(Update{ID: n.ID, Deleted: true})
 	}
 }
@@ -464,26 +468,64 @@ func (e *Engine) store(id string, next State, dirty map[string]bool) {
 	if e.o.Publish != nil {
 		next.Outputs = e.o.Publish(id, next.Outputs)
 	}
-	size := stateSize(id, next)
 	e.mu.Lock()
-	// A state that grows all states past the budget is replaced, not sent:
-	// the snapshot event would exceed the peers' limit.
-	if rest := e.total - e.sizes[id]; rest+size > MaxStatesBytes && size > e.sizes[id] {
-		next = tooLarge()
-		size = stateSize(id, next)
-	}
 	old, had := e.states[id]
 	if had && reflect.DeepEqual(old, next) {
 		e.mu.Unlock()
 		return
 	}
+	size := stateSize(id, next)
+	// A state that grows all states past the budget is replaced, not sent:
+	// the snapshot event would exceed the peers' limit.
+	replaced := e.total-e.sizes[id]+size > MaxStatesBytes && size > e.sizes[id]
+	if replaced {
+		next = tooLarge()
+		size = stateSize(id, next)
+	}
+	if had && reflect.DeepEqual(old, next) {
+		e.mu.Unlock()
+		e.unpublish(id, replaced)
+		return
+	}
+	freed := size < e.sizes[id]
 	e.states[id] = next
 	e.total += size - e.sizes[id]
 	e.sizes[id] = size
+	if replaced {
+		e.tooBig[id] = true
+	} else {
+		delete(e.tooBig, id)
+		if freed {
+			e.retryTooBig()
+		}
+	}
 	e.publish(Update{ID: id, State: next})
 	e.mu.Unlock()
+	e.unpublish(id, replaced)
 	if !reflect.DeepEqual(old.Outputs, next.Outputs) {
 		e.markDependents(id, dirty)
+	}
+}
+
+// unpublish releases what Publish set up for outputs that were then replaced.
+func (e *Engine) unpublish(id string, replaced bool) {
+	if replaced && e.o.Publish != nil {
+		e.o.Publish(id, nil)
+	}
+}
+
+// retryTooBig resolves again the nodes refused for lack of room, now that
+// some is free. The caller holds e.mu.
+func (e *Engine) retryTooBig() {
+	if len(e.tooBig) == 0 {
+		return
+	}
+	for id := range e.tooBig {
+		e.refresh = append(e.refresh, id)
+	}
+	select {
+	case e.kick <- struct{}{}:
+	default:
 	}
 }
 
