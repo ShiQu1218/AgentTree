@@ -24,6 +24,7 @@ import (
 	"github.com/ShiQu1218/AgentTree/internal/graph"
 	"github.com/ShiQu1218/AgentTree/internal/proctree"
 	"github.com/ShiQu1218/AgentTree/internal/resolve"
+	"github.com/ShiQu1218/AgentTree/internal/testport"
 )
 
 func fakeEngine(t *testing.T) string {
@@ -38,12 +39,8 @@ func fakeEngine(t *testing.T) string {
 
 func processFixture(t *testing.T, binary string) (*Processes, *processRuntime, resolve.Request, string, string, string, context.CancelFunc) {
 	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := listener.Addr().String()
-	listener.Close()
+	// Not an ephemeral port: the child binds it later, and the kernel may give it away meanwhile.
+	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(testport.Free(t, "127.0.0.1")))
 	base := "http://" + addr
 	dir := t.TempDir()
 	pidFile := filepath.Join(dir, "pid")
