@@ -5,6 +5,11 @@ on:
 permissions:
   contents: write
 jobs:
+  # A tag can point at a commit CI never ran on; run the full CI before building.
+  ci:
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
   ffmpeg-windows:
     runs-on: windows-latest
     steps:
@@ -17,7 +22,7 @@ jobs:
       - run: go vet -tags ffmpeg_bundle ./...
       - run: go test -tags ffmpeg_bundle ./...
   release:
-    needs: ffmpeg-windows
+    needs: [ci, ffmpeg-windows]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
