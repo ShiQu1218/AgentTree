@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
+	"math/big"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -56,8 +57,13 @@ func signatureCases(t *testing.T) []signatureCase {
 	sig := ed25519.Sign(priv, data)
 	badS := append([]byte(nil), sig...)
 	badS[40] ^= 1
+	// s + L is the same signature in a non-canonical form; RFC 8032 requires rejecting it.
+	order, _ := new(big.Int).SetString("7237005577332262213973186563042994240857116359379907606001950938285454250989", 10)
+	sPlusL := new(big.Int).Add(new(big.Int).SetBytes(reversed(sig[32:])), order)
+	malleable := append(append([]byte(nil), sig[:32]...), reversed(sPlusL.FillBytes(make([]byte, 32)))...)
 	return []signatureCase{
 		{"valid", data, sig, pub, true},
+		{"non-canonical s", data, malleable, pub, false},
 		{"tampered data", []byte("9999abcd  agenttree-linux-amd64\n"), sig, pub, false},
 		{"other key", data, sig, otherPub, false},
 		{"tampered signature", data, badS, pub, false},
@@ -112,7 +118,7 @@ $ast = [System.Management.Automation.Language.Parser]::ParseFile($Script, [ref]$
 $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Test-Ed25519Signature' }, $true)
 if (-not $fn) { throw 'Test-Ed25519Signature not found' }
 . ([ScriptBlock]::Create($fn.Extent.Text))
-if (Test-Ed25519Signature ([Convert]::FromBase64String($Key)) ([IO.File]::ReadAllBytes($Data)) ([IO.File]::ReadAllBytes($Sig))) { exit 0 }
+if ((Test-Ed25519Signature ([Convert]::FromBase64String($Key)) ([IO.File]::ReadAllBytes($Data)) ([IO.File]::ReadAllBytes($Sig))) -eq $true) { exit 0 }
 exit 3`
 	harnessFile := writeFile(t, t.TempDir(), "harness.ps1", []byte(harness))
 	for _, tc := range signatureCases(t) {
@@ -131,6 +137,28 @@ exit 3`
 			}
 		})
 	}
+}
+
+// The scripts must refuse before they read a checksum from SHA256SUMS or run the download.
+func TestInstallScriptsVerifyBeforeTrusting(t *testing.T) {
+	for _, tc := range []struct{ script, verify, checksum, run string }{
+		{"install.sh", "if ! verify_signature ", `expected="$(awk`, `"$dir/agenttree" install`},
+		{"install.ps1", "if ((Test-Ed25519Signature ", "$line = Get-Content $sums", "& $exe install"},
+	} {
+		s := readScript(t, tc.script)
+		v, c, r := strings.Index(s, tc.verify), strings.Index(s, tc.checksum), strings.Index(s, tc.run)
+		if v < 0 || c < 0 || r < 0 || !(v < c && c < r) {
+			t.Errorf("%s: signature check at %d must come before checksum at %d and install at %d", tc.script, v, c, r)
+		}
+	}
+}
+
+func reversed(b []byte) []byte {
+	out := make([]byte, len(b))
+	for i, v := range b {
+		out[len(b)-1-i] = v
+	}
+	return out
 }
 
 func readScript(t *testing.T, name string) string {

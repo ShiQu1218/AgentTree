@@ -92,7 +92,8 @@ try {
     Invoke-WebRequest -UseBasicParsing -Uri "$base/SHA256SUMS" -OutFile $sums
     Invoke-WebRequest -UseBasicParsing -Uri "$base/SHA256SUMS.sig" -OutFile $sig
 
-    if (-not (Test-Ed25519Signature ([Convert]::FromBase64String($releaseKey)) ([IO.File]::ReadAllBytes($sums)) ([IO.File]::ReadAllBytes($sig)))) {
+    # -ne $true, not -not: stray output would turn the result into an array, which -not reads as true.
+    if ((Test-Ed25519Signature ([Convert]::FromBase64String($releaseKey)) ([IO.File]::ReadAllBytes($sums)) ([IO.File]::ReadAllBytes($sig))) -ne $true) {
         throw 'SHA256SUMS is not signed by the AgentTree release key. Nothing was installed.'
     }
 
