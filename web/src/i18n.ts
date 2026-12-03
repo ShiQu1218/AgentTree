@@ -272,6 +272,17 @@ const en = {
   llmHintCloudflareCmd: "Quick Tunnel command:",
   llmCurl: "Test with curl",
   llmCopyCommand: "Copy command",
+  mobileTitle: "Open on your phone",
+  mobileUrl: "Phone address",
+  mobileHelp: "Sign the phone in to the same Tailscale account, then open this address or scan the code. To use it like an app, add it to the Home Screen. Settings of this computer can only be changed here.",
+  mobileQrLabel: "QR code of the phone address",
+  terminalKeys: "Terminal keys",
+  screenTouchPan: "Touch: pan",
+  screenTouchControl: "Touch: control",
+  screenTouchControlHint: "Pan moves the canvas; control taps and drags on the remote screen.",
+  screenTouchRightClick: "Right-click next tap",
+  nodeList: "Nodes",
+  nodeListHelp: "Every computer with its live load. Tap a node to go to it.",
 };
 
 export type Text = typeof en;
@@ -548,6 +559,17 @@ const zhTW: Text = {
   llmHintCloudflareCmd: "Quick Tunnel 指令：",
   llmCurl: "用 curl 測試",
   llmCopyCommand: "複製指令",
+  mobileTitle: "在手機上開啟",
+  mobileUrl: "手機網址",
+  mobileHelp: "讓手機登入同一個 Tailscale 帳號，再開啟這個網址或掃描 QR 碼。加入主畫面即可像 App 一樣使用。這台電腦的設定只能在這裡變更。",
+  mobileQrLabel: "手機網址的 QR 碼",
+  terminalKeys: "終端機按鍵",
+  screenTouchPan: "觸控：平移",
+  screenTouchControl: "觸控：操作",
+  screenTouchControlHint: "平移模式移動畫布；操作模式在遠端螢幕上點按與拖曳。",
+  screenTouchRightClick: "下次點按為右鍵",
+  nodeList: "節點",
+  nodeListHelp: "所有電腦與即時負載。點按節點即可前往。",
 };
 
 /** The person's choice, or else the browser's language. */

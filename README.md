@@ -43,6 +43,15 @@ On Linux the program runs as a systemd user service, so it stops when you sign o
 - Drag a node to move it, double-click its name to rename it, and select it and press Delete to remove it.
 - A computer that is switched off stays on the canvas, greyed out, with its last known nodes.
 
+## Phone (optional)
+
+Open the canvas on a phone signed in to the same Tailscale account: on the computer, open **Connection** and scan the QR code under **Open on your phone**, or type the address shown there (`http://<computer>.<tailnet>.ts.net:<port>/`). Add it to the Home Screen to open it full screen like an app. Nothing is installed on the phone.
+
+- **Nodes** in the toolbar lists every computer with its live load; tap a node to go to it.
+- Terminals show a key bar with Esc, Tab, Ctrl+C, arrows and latching Ctrl and Alt.
+- Remote screens start in **Touch: pan**, so swipes move the canvas; switch to **Touch: control** to tap and drag on the remote computer, and use **Right-click next tap** for a right-click.
+- A phone is a remote device like any other: **Allow access**, screen sharing, administrator mode and Cloudflare can only be changed on that computer's own canvas.
+
 ## Administrator mode (Windows, optional)
 
 Windows blocks remote input while an elevated window such as Task Manager or an Administrator terminal has focus. To control those windows too, turn on administrator mode on that computer:

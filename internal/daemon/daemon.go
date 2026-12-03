@@ -325,6 +325,7 @@ func Run(ctx context.Context, o Options) error {
 		UninstallPlugin: o.UninstallPlugin,
 		Elevation:       o.Elevation,
 		SetElevation:    o.SetElevation,
+		MobileURL:       d.mobileURL,
 	})
 
 	protected := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -670,6 +671,21 @@ func (d *daemon) reservedPorts() []int {
 		}
 	}
 	return ports
+}
+
+// mobileURL is the canvas address a phone signed in to the same Tailscale user
+// opens, or "" while this computer has no Tailscale listener.
+func (d *daemon) mobileURL() string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.ip == "" || d.tailnet == nil {
+		return ""
+	}
+	host := strings.ToLower(strings.TrimSuffix(d.id.DNSName, "."))
+	if host == "" {
+		host = d.ip
+	}
+	return "http://" + net.JoinHostPort(host, strconv.Itoa(d.o.Port)) + "/"
 }
 
 func (d *daemon) loopbackHosts() []string {

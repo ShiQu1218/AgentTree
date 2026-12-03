@@ -9,6 +9,7 @@ import {
 } from "./api";
 import { DialogHeader } from "./DialogHeader";
 import { text } from "./i18n";
+import { MobileAccess } from "./MobileAccess";
 
 function emptyConfig(): CloudflareConfig {
   return {
@@ -162,6 +163,7 @@ export function ConnectionSettings() {
               <p id="connection-machine-help" className="field-note">{text.machineIdHelp}</p>
             </div>
           </section>
+          <MobileAccess />
           <form id="connection-form" className="sheet-section secondary" aria-labelledby="connection-cloudflare-title" onSubmit={(e) => void submit(e)}>
             <div className="section-title">
               <h3 id="connection-cloudflare-title">{text.cloudflareTitle}</h3>

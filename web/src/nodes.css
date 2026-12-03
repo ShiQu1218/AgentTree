@@ -603,3 +603,38 @@
 .llm-qr { display: grid; gap: 8px; justify-items: start; }
 .llm-qr p { margin: 0; }
 .qr-code { width: 168px; height: 168px; padding: 8px; background: #fff; border-radius: var(--radius-control); }
+
+/* Touch: keys a soft keyboard lacks, and how the remote screen takes touches. Hidden with a mouse. */
+.terminal-keys, .touch-only { display: none; }
+.terminal-keys {
+  gap: 4px;
+  padding: 4px;
+  overflow-x: auto;
+  background: var(--raised);
+  scrollbar-width: none;
+}
+.terminal-keys button {
+  flex: 0 0 auto;
+  min-width: 40px;
+  min-height: 36px;
+  padding: 4px 8px;
+  font: 500 13px / 1 var(--mono);
+  touch-action: manipulation;
+}
+.terminal-keys button[aria-pressed="true"], .screen-touch-modes button[aria-pressed="true"] {
+  color: var(--on-primary);
+  background: var(--primary);
+  border-color: var(--primary);
+}
+.screen-touch-modes { gap: 4px; }
+/* In control mode every touch goes to the remote computer, not to the browser or the canvas. */
+.screen-display.touch-control { touch-action: none; }
+.screen-display, .terminal-face { -webkit-touch-callout: none; }
+
+@media (pointer: coarse) {
+  .terminal-keys { display: flex; }
+  .touch-only { display: inline-flex; }
+  .screen-toolbar button { min-height: 36px; }
+  /* iOS zooms the page into any focused field under 16px; xterm's and the screen's hidden inputs included. */
+  .xterm-helper-textarea, .screen-ime-input { font-size: 16px !important; }
+}
