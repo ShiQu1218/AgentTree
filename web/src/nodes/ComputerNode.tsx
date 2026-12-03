@@ -6,6 +6,7 @@ import { FolderBrowser } from "./Path";
 import { ElevationSetting } from "./ElevationSetting";
 import { lastSeenAgo } from "../lastSeen";
 import { ActionsContext } from "./Title";
+import { hostControls, useViewer } from "../viewer";
 
 function parseFolders(raw: string): string[] {
   return raw.split("\n").map((p) => p.trim()).filter(Boolean);
@@ -17,6 +18,7 @@ function AccessSetting({ data }: { data: NodeData }) {
   const [busy, setBusy] = useState(false);
   const [browsing, setBrowsing] = useState(false);
   const [error, setError] = useState(false);
+  const viewer = useViewer();
   const saveSeq = useRef(0);
   // What the daemon last confirmed, shown again when a change is refused.
   const confirmed = useRef<AccessSettings>(undefined);
@@ -28,7 +30,7 @@ function AccessSetting({ data }: { data: NodeData }) {
     return () => { active = false; };
   }, [data.machine.id]);
   if (!settings) return null;
-  const editable = data.machine.self && !data.offline;
+  const editable = hostControls(data.machine, viewer) && !data.offline;
   const save = (next: AccessSettings, { lock, syncFolders }: { lock: boolean; syncFolders: boolean }) => {
     const seq = ++saveSeq.current;
     if (lock) setBusy(true);
@@ -180,6 +182,7 @@ export function ComputerFace({ data }: { data: NodeData }) {
   const { machine, offline, node, type } = data;
   const { addFromOutput, canQuickSetupAgent, quickSetupAgent } = useContext(ActionsContext);
   const hostPort = type?.outputs?.find((p) => p.type === "host")?.name;
+  const host = hostControls(machine, useViewer());
   return (
     <>
       {!offline && machine.state === "online" && (hostPort || canQuickSetupAgent?.(machine.id)) && (
@@ -205,8 +208,8 @@ export function ComputerFace({ data }: { data: NodeData }) {
       {machine.state === "online" && (
         <details className="node-section nodrag" onKeyDown={(e) => e.stopPropagation()}>
           <summary>{text.sharingAccess}</summary>
-          {machine.self && <ScreenSetting />}
-          {machine.self && <ElevationSetting />}
+          {host && <ScreenSetting />}
+          {host && <ElevationSetting />}
           <AccessSetting data={data} />
         </details>
       )}

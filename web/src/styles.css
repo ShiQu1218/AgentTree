@@ -111,10 +111,21 @@
 }
 
 html,
-body,
-#root {
+body {
   height: 100%;
   margin: 0;
+}
+
+/* --app-height follows the part of the screen a soft keyboard leaves visible (viewport.ts). */
+#root {
+  height: var(--app-height, 100%);
+  margin: 0;
+}
+
+html,
+body {
+  /* No pull-to-refresh or rubber-band scroll: the canvas owns every swipe. */
+  overscroll-behavior: none;
 }
 
 body {
@@ -389,8 +400,8 @@ button.primary:disabled {
   border-color: color-mix(in srgb, var(--danger) 30%, var(--pill-danger-bg));
 }
 
-/* Below the canvas hint area, so it never covers an error bar. */
-.bar.undo { top: auto; bottom: 56px; }
+/* Below the canvas hint area, so it never covers an error bar; above a soft keyboard. */
+.bar.undo { top: auto; bottom: calc(56px + var(--keyboard-inset, 0px)); }
 
 .bar button {
   min-height: 26px;
@@ -717,3 +728,30 @@ button.danger:hover:not(:disabled) { color: var(--danger); background: var(--pil
   .add-computer { top: 62px; }
 }
 .sheet input.mono:placeholder-shown { font-family: var(--font); }
+
+/* Phones: the node list replaces hunting across the canvas; fixed controls stay clear of a notch. */
+.top-actions .node-switcher-button { display: none; }
+.node-switcher-list { display: grid; gap: 4px; margin: 8px 0 0; padding: 0; list-style: none; }
+.node-switcher-list button { width: 100%; min-height: 40px; justify-content: flex-start; text-align: left; }
+
+@media (max-width: 640px) {
+  .top-actions .node-switcher-button { display: inline-flex; }
+  .top-actions .plugins-button,
+  .top-actions .connection-button,
+  .top-actions .node-switcher-button { min-height: 36px; }
+  .brand { top: calc(16px + env(safe-area-inset-top)); left: calc(16px + env(safe-area-inset-left)); }
+  .top-actions { top: calc(16px + env(safe-area-inset-top)); right: calc(16px + env(safe-area-inset-right)); max-width: calc(100vw - 32px - env(safe-area-inset-left) - env(safe-area-inset-right)); flex-wrap: wrap; justify-content: flex-end; }
+  .bar { top: calc(64px + env(safe-area-inset-top)); }
+  .bar.error { top: calc(112px + env(safe-area-inset-top)); }
+  .bar.undo { top: auto; bottom: calc(56px + max(var(--keyboard-inset, 0px), env(safe-area-inset-bottom))); }
+  .react-flow__controls { margin-bottom: calc(15px + env(safe-area-inset-bottom)); margin-left: calc(15px + env(safe-area-inset-left)); }
+  .react-flow__controls-button { width: 40px; height: 40px; padding: 10px; }
+  .menu { max-width: calc(100vw - 24px); }
+  .menu button { min-height: 40px; }
+}
+
+/* The canvas takes pinch and pan itself; long-press must not open the browser's own menu. */
+.react-flow { -webkit-touch-callout: none; }
+@media (pointer: coarse) {
+  input, select, textarea { font-size: max(16px, 1em); }
+}

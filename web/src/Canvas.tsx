@@ -20,6 +20,8 @@ import { CanvasHelp } from "./CanvasHelp";
 import { ConnectionSettings } from "./ConnectionSettings";
 import { filterGroups, nextQuery } from "./menuFilter";
 import { LanguageSwitch } from "./LanguageSwitch";
+import { NodeSwitcher } from "./NodeSwitcher";
+import { setViewer, useViewer } from "./viewer";
 import { captureDeleted, restoreDeleted, type Deleted } from "./undoDelete";
 import { BUILTIN_TYPES, empty, inputPort, modelUseCount, outputPort, reduce, toFlow, typesOf, type FlowEdge, type FlowNode, type State } from "./graph";
 import { text } from "./i18n";
@@ -174,13 +176,16 @@ function Graph() {
   // Bumped after a failed request so the canvas returns to what the server last reported.
   const [resync, bumpResync] = useReducer((n: number) => n + 1, 0);
   const { screenToFlowPosition } = useReactFlow();
+  const viewer = useViewer();
 
   useEffect(() => connect(dispatch, setConnected, setExpired), []);
 
   useEffect(() => {
     let active = true;
     void localInfo().then((info) => {
-      if (active && info.warnings?.length) setError(info.warnings.join("\n"));
+      if (!active) return;
+      setViewer(info);
+      if (info.warnings?.length) setError(info.warnings.join("\n"));
     }).catch(() => undefined);
     return () => { active = false; };
   }, []);
@@ -716,7 +721,7 @@ function Graph() {
 
   return (
     <ActionsContext.Provider value={actions}>
-      <PluginControls state={state} toolbar={<><LanguageSwitch /><ConnectionSettings /></>}>
+      <PluginControls state={state} toolbar={<><NodeSwitcher state={state} /><LanguageSwitch />{viewer.loopback && <ConnectionSettings />}</>}>
       <ReactFlow
         nodes={nodes}
         edges={edges}

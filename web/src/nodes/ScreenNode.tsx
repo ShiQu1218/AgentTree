@@ -26,6 +26,7 @@ import {
   isAllowedKeyCode,
   loadDisplayChoice,
   isPointerButton,
+  remoteButton,
   mapPointerToFrame,
   normalizeWheelDelta,
   parseControlMessage,
@@ -113,6 +114,14 @@ function ScreenSession({ data }: { data: NodeData }) {
   const cursorShapesRef = useRef(new CursorShapeStore());
   const remoteCursorRef = useRef<{ id: number; x: number; y: number; visible: boolean } | null>(null);
   const pointerOverRef = useRef(false);
+  // Touch starts in pan mode, so a swipe moves the canvas instead of clicking the remote computer.
+  const [touchControl, setTouchControl] = useState(false);
+  const touchControlRef = useRef(false);
+  touchControlRef.current = touchControl;
+  // A phone has no right button: the next tap is a right-click while this is on.
+  const [touchRight, setTouchRight] = useState(false);
+  const touchRightRef = useRef(false);
+  touchRightRef.current = touchRight;
   const applyCursorRef = useRef<() => void>(() => {});
   const controlAllowedRef = useRef(false);
   const clipboardAllowedRef = useRef(false);
@@ -636,7 +645,13 @@ function ScreenSession({ data }: { data: NodeData }) {
 
   const handlePointerDown = (e: PointerEvent<HTMLDivElement>) => {
     if (!isRemoteDesktop || !image || !frameRef.current) return;
-    if (!isPointerButton(e.button)) return;
+    if (e.pointerType === "touch" && !touchControlRef.current) {
+      // The canvas pans on touch events; this only keeps the tap from moving focus out, which would drop control.
+      e.preventDefault();
+      return;
+    }
+    const button = remoteButton(e, touchRightRef.current);
+    if (!isPointerButton(button)) return;
 
     const coords = getPointerCoords(e.clientX, e.clientY, false);
     // Clicking in letterbox black bars (黑邊) or resize gutter does not click the remote screen.
@@ -652,18 +667,19 @@ function ScreenSession({ data }: { data: NodeData }) {
 
     if (controlStateRef.current === "granted") {
       flushQueuedMove();
-      sendControl(sessionRef.current.recordPointerDown(e.button, coords));
+      sendControl(sessionRef.current.recordPointerDown(button, coords));
       return;
     }
 
     if (controlAllowedRef.current && !protocolErrorRef.current) {
-      sessionRef.current.startPendingClick(e.button, coords);
+      sessionRef.current.startPendingClick(button, coords);
       requestAcquire();
     }
   };
 
   const handlePointerMove = (e: PointerEvent<HTMLDivElement>) => {
     if (!isRemoteDesktop || !image || !frameRef.current) return;
+    if (e.pointerType === "touch" && !touchControlRef.current) return;
     const hasHeld = sessionRef.current.heldButtons.size > 0;
 
     if (controlStateRef.current === "acquiring" && sessionRef.current.pendingClick) {
@@ -693,11 +709,14 @@ function ScreenSession({ data }: { data: NodeData }) {
   };
 
   const handlePointerUp = (e: PointerEvent<HTMLDivElement>) => {
-    if (!isRemoteDesktop || !isPointerButton(e.button)) return;
+    if (e.pointerType === "touch" && !touchControlRef.current) return;
+    const button = remoteButton(e, touchRightRef.current);
+    if (!isRemoteDesktop || !isPointerButton(button)) return;
+    if (button === 2 && e.pointerType === "touch") setTouchRight(false);
 
     preventBrowserNavButtons(e);
 
-    if (sessionRef.current.pendingClick && sessionRef.current.pendingClick.button === e.button) {
+    if (sessionRef.current.pendingClick && sessionRef.current.pendingClick.button === button) {
       const coords =
         getPointerCoords(e.clientX, e.clientY, true) ?? {
           x: sessionRef.current.pendingClick.lastX,
@@ -705,10 +724,10 @@ function ScreenSession({ data }: { data: NodeData }) {
           width: sessionRef.current.pendingClick.width,
           height: sessionRef.current.pendingClick.height,
         };
-      sessionRef.current.finishPendingClickUp(e.button, coords);
+      sessionRef.current.finishPendingClickUp(button, coords);
     }
 
-    if (controlStateRef.current === "granted" && sessionRef.current.heldButtons.has(e.button)) {
+    if (controlStateRef.current === "granted" && sessionRef.current.heldButtons.has(button)) {
       flushQueuedMove();
       const coords =
         getPointerCoords(e.clientX, e.clientY, true) ??
@@ -718,7 +737,7 @@ function ScreenSession({ data }: { data: NodeData }) {
           width: frameRef.current?.width ?? 1,
           height: frameRef.current?.height ?? 1,
         };
-      const upMsg = sessionRef.current.recordPointerUp(e.button, coords);
+      const upMsg = sessionRef.current.recordPointerUp(button, coords);
       if (upMsg) sendControl(upMsg);
     }
 
@@ -1104,6 +1123,18 @@ function ScreenSession({ data }: { data: NodeData }) {
                 {specialKeyLabels[chord.id]}
               </button>
             ))}
+          {isRemoteDesktop && (
+            <span className="touch-only screen-touch-modes">
+              <button type="button" aria-pressed={touchControl} title={text.screenTouchControlHint} onClick={() => { sendHeldRelease(); setTouchControl((v) => !v); setTouchRight(false); }}>
+                {touchControl ? text.screenTouchControl : text.screenTouchPan}
+              </button>
+              {touchControl && (
+                <button type="button" aria-pressed={touchRight} onClick={() => setTouchRight((v) => !v)}>
+                  {text.screenTouchRightClick}
+                </button>
+              )}
+            </span>
+          )}
           <button type="button" aria-pressed={isFullscreen} onClick={toggleFullscreen}>
             {isFullscreen ? text.screenExitFullscreen : text.screenFullscreen}
           </button>
@@ -1176,7 +1207,7 @@ function ScreenSession({ data }: { data: NodeData }) {
 
       <div
         ref={displayRef}
-        className={`screen-display nodrag nowheel scale-${scaleMode}${controlState === "granted" ? " controlling" : ""}`}
+        className={`screen-display nodrag nowheel scale-${scaleMode}${controlState === "granted" ? " controlling" : ""}${touchControl ? " touch-control nopan" : ""}`}
         onPointerEnter={() => {
           pointerOverRef.current = true;
           applyCursor();

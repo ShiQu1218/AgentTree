@@ -8,6 +8,7 @@ import {
   cursorCss,
   isAllowedKeyCode,
   isPointerButton,
+  remoteButton,
   loadDisplayChoice,
   mapPointerToFrame,
   MAX_CLIPBOARD_TEXT_BYTES,
@@ -460,5 +461,18 @@ describe("display selection", () => {
     expect(loadDisplayChoice("alpha")).toBe(0);
     expect(() => saveDisplayChoice("alpha", 1)).not.toThrow();
     vi.unstubAllGlobals();
+  });
+});
+
+describe("remoteButton", () => {
+  test("a touch is a left click unless the right-click toggle is on", () => {
+    expect(remoteButton({ pointerType: "touch", button: 0 }, false)).toBe(0);
+    expect(remoteButton({ pointerType: "touch", button: 0 }, true)).toBe(2);
+  });
+
+  test("a mouse or pen keeps its own button", () => {
+    expect(remoteButton({ pointerType: "mouse", button: 0 }, true)).toBe(0);
+    expect(remoteButton({ pointerType: "mouse", button: 2 }, false)).toBe(2);
+    expect(remoteButton({ pointerType: "pen", button: 0 }, true)).toBe(0);
   });
 });

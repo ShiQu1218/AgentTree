@@ -111,6 +111,11 @@ export function isAllowedKeyCode(code: unknown): code is string {
   return typeof code === "string" && ALLOWED_KEY_CODES.has(code);
 }
 
+/** The remote button a pointer presses: a touch is a right-click while the right-click toggle is on. */
+export function remoteButton(e: { pointerType: string; button: number }, touchRight: boolean): number {
+  return e.pointerType === "touch" && touchRight ? 2 : e.button;
+}
+
 export function isPointerButton(button: unknown): button is PointerButton {
   return button === 0 || button === 1 || button === 2 || button === 3 || button === 4;
 }

@@ -6,6 +6,7 @@ import "@xterm/xterm/css/xterm.css";
 import type { NodeData } from "../graph";
 import { text } from "../i18n";
 import { sessionOffer } from "./terminalSession";
+import { ACCESSORY_KEYS, applyModifiers, keySequence, type AccessoryKey, type Modifiers } from "./terminalKeys";
 
 /**
  * Named fonts first: the bare "monospace" family can resolve to a CJK font such as
@@ -23,6 +24,8 @@ const FONT_SIZE = 13;
  */
 const SCROLLBAR_WIDTH = 14;
 const CARET_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
+const NO_MODIFIERS: Modifiers = { ctrl: false, alt: false };
+const KEY_LABELS: Record<AccessoryKey, string> = { Escape: "Esc", Tab: "Tab", CtrlC: "^C", ArrowLeft: "←", ArrowDown: "↓", ArrowUp: "↑", ArrowRight: "→" };
 
 export function TerminalFace({ data }: { data: NodeData }) {
   const target = sessionOffer(data.session);
@@ -32,6 +35,11 @@ export function TerminalFace({ data }: { data: NodeData }) {
   const container = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal>(null);
   const [status, setStatus] = useState(text.terminalNotStarted);
+  // Ctrl and Alt latch for the next typed character, since a soft keyboard has neither.
+  const [mods, setMods] = useState<Modifiers>(NO_MODIFIERS);
+  const modsRef = useRef(mods);
+  modsRef.current = mods;
+  const sendRef = useRef<(value: string) => void>(() => {});
   // xterm maps the pointer with unscaled cell sizes, so it breaks under the canvas zoom transform.
   // Render at the zoomed font size and undo the transform, so xterm sees a 1:1 layout.
   const zoom = useStore((s) => s.transform[2]);
@@ -83,7 +91,12 @@ export function TerminalFace({ data }: { data: NodeData }) {
       if (socket?.readyState !== WebSocket.OPEN || exited) return;
       for (let offset = 0; offset < bytes.length; offset += 64 * 1024) socket.send(bytes.subarray(offset, offset + 64 * 1024));
     };
-    const input = term.onData((value) => sendInput(new TextEncoder().encode(value)));
+    const input = term.onData((typed) => {
+      const value = applyModifiers(typed, modsRef.current);
+      if (value !== typed) setMods(NO_MODIFIERS);
+      sendInput(new TextEncoder().encode(value));
+    });
+    sendRef.current = (value) => sendInput(new TextEncoder().encode(value));
     const binary = term.onBinary((value) => sendInput(Uint8Array.from(value, (ch) => ch.charCodeAt(0))));
     const connect = () => {
       setStatus(text.connecting);
@@ -128,6 +141,7 @@ export function TerminalFace({ data }: { data: NodeData }) {
       socket.onclose = null;
       socket.close();
       termRef.current = null;
+      sendRef.current = () => {};
       term.dispose();
     };
   }, [machine, sessionId, generation, data.offline]);
@@ -135,6 +149,31 @@ export function TerminalFace({ data }: { data: NodeData }) {
   return <div className="terminal-face nodrag nowheel" onKeyDown={(e) => e.stopPropagation()} onKeyUp={(e) => e.stopPropagation()}>
     <div className="terminal-screen">
       <div className="terminal-host" ref={container} style={{ width: `calc(${zoom * 100}% + ${SCROLLBAR_WIDTH}px)`, height: `${zoom * 100}%`, transform: `scale(${1 / zoom})` }} />
+    </div>
+    <div className="terminal-keys" role="toolbar" aria-label={text.terminalKeys}>
+      {ACCESSORY_KEYS.map((key) => (
+        <button
+          key={key}
+          type="button"
+          aria-label={key === "CtrlC" ? "Ctrl+C" : key}
+          // Keep the focus, and so the soft keyboard, on the terminal.
+          onPointerDown={(e) => e.preventDefault()}
+          onClick={() => { sendRef.current(keySequence(key, termRef.current?.modes.applicationCursorKeysMode ?? false)); setMods(NO_MODIFIERS); }}
+        >
+          {KEY_LABELS[key]}
+        </button>
+      ))}
+      {(["ctrl", "alt"] as const).map((mod) => (
+        <button
+          key={mod}
+          type="button"
+          aria-pressed={mods[mod]}
+          onPointerDown={(e) => e.preventDefault()}
+          onClick={() => { setMods((m) => ({ ...m, [mod]: !m[mod] })); termRef.current?.focus(); }}
+        >
+          {mod === "ctrl" ? "Ctrl" : "Alt"}
+        </button>
+      ))}
     </div>
     <p className="notice" role="status">{status}</p>
   </div>;

@@ -5,6 +5,7 @@ import { fieldLabel, text } from "../i18n";
 import { buildCurlCommand, buildQrPayload, isInsecureRemote, staleDefaultModel, type LlmInfo, type QrMode } from "./llmApi";
 import { QrCode } from "./QrCode";
 import { ActionsContext } from "./Title";
+import { hostControls, useViewer } from "../viewer";
 
 const INFO_DEBOUNCE_MS = 150;
 const COPY_FEEDBACK_MS = 2000;
@@ -163,7 +164,7 @@ export function LlmApiFace({ data }: { data: NodeData }) {
   const { setField } = useContext(ActionsContext);
   const { machine, node, offline } = data;
   // Exposure settings and the key belong to the computer's own canvas; peers may only pick the default model.
-  const own = machine.self && !offline;
+  const own = hostControls(machine, useViewer()) && !offline;
   const defs = data.type?.fields ?? BUILTIN_TYPES["llm-api"].fields ?? [];
   const value = (name: string) => node.fields[name] ?? defs.find((f) => f.name === name)?.default;
   const set = (name: string, next: unknown) => setField(machine.id, node.id, name, next);
