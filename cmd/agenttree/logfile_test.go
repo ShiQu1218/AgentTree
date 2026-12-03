@@ -76,3 +76,28 @@ func TestLogCountsWhatAnEarlierRunLeft(t *testing.T) {
 		t.Fatalf("log = %q, want it started over", got)
 	}
 }
+
+// The elevated helper appends its own line through a second handle; once the daemon's log
+// has started over, both must still write at the end of the file.
+func TestLogAppendsAfterAnotherWriterOnceStartedOver(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agenttree.log")
+	l, err := openLogLimit(path, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	writeLog(t, l, strings.Repeat("a", 60))
+	writeLog(t, l, strings.Repeat("b", 60))
+
+	other, err := openLog(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeLog(t, other, "elevated\n")
+	other.Close()
+	writeLog(t, l, "c")
+
+	if got, want := readLog(t, path), strings.Repeat("b", 60)+"elevated\nc"; got != want {
+		t.Fatalf("log = %q, want %q", got, want)
+	}
+}
