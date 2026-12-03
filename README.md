@@ -4,7 +4,7 @@
 
 A node canvas that wires your computers together. Every computer runs the same small program, they find each other through Tailscale, and each one appears on the others' canvas.
 
-**Status: phase 1.** The canvas shows your computers and their live load (CPU, memory, GPU, VRAM). Engines, agents, terminals and plugins come in later phases; see the [design](docs/superpowers/specs/2026-11-10-agenttree-design.md).
+**What it does today:** every computer shows its live load (CPU, memory, GPU, VRAM); you can view and control a computer's screen, load local LLM engines and share them as an API, run AI agents and terminals in a workspace on any computer, and extend the canvas with [plugins](docs/plugins.md). It also works from a phone. See the [design](docs/superpowers/specs/2026-11-10-agenttree-design.md) for where it is going.
 
 ## Requirements
 
@@ -45,7 +45,9 @@ On Linux the program runs as a systemd user service, so it stops when you sign o
 
 ## Phone (optional)
 
-Open the canvas on a phone signed in to the same Tailscale account: on the computer, open **Connection** and scan the QR code under **Open on your phone**, or type the address shown there (`http://<computer>.<tailnet>.ts.net:<port>/`). Add it to the Home Screen to open it full screen like an app. Nothing is installed on the phone.
+Open the canvas on a phone signed in to the same Tailscale account: on the computer, open **Connection** and scan the QR code under **Open on your phone**, or type the address shown there (`http://<computer>.<tailnet>.ts.net:<port>/`). On iPhone, add it to the Home Screen to open it full screen like an app. Nothing is installed on the phone.
+
+On Android, the address is plain `http`, so Chrome's **Add to Home screen** makes an ordinary shortcut that opens in the browser, not a full-screen app; Chrome installs web apps only over HTTPS. For the same reason, low-latency screen decoding is unavailable on a phone and remote screens use the standard stream.
 
 - **Nodes** in the toolbar lists every computer with its live load; tap a node to go to it.
 - Terminals show a key bar with Esc, Tab, Ctrl+C, arrows and latching Ctrl and Alt.
