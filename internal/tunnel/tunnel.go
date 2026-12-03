@@ -355,7 +355,7 @@ func (m *Manager) Consumer(w http.ResponseWriter, r *http.Request) {
 	}
 	h, online := m.forward(c.machine)
 	if !online {
-		http.Error(w, "The provider computer is offline.", 502)
+		http.Error(w, "The provider computer is offline.", http.StatusBadGateway)
 		return
 	}
 	ctx, cancel := context.WithCancel(r.Context())

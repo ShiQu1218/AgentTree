@@ -31,9 +31,6 @@ type FolderListing struct {
 	Entries []FolderEntry `json:"entries"`
 }
 
-type folderEntry = FolderEntry
-type folderListing = FolderListing
-
 func (w *workspaceRuntime) Resolve(_ context.Context, r Request) (Result, error) {
 	path, _ := r.Node.Fields["path"].(string)
 	if !winpath.Local(path) {

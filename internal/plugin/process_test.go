@@ -399,7 +399,7 @@ func TestProcessValidation(t *testing.T) {
 			t.Fatalf("accepted %s", raw)
 		}
 	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "http://192.0.2.1/", 302) }))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "http://192.0.2.1/", http.StatusFound) }))
 	defer server.Close()
 	p := &processRuntime{}
 	if _, err := p.get(context.Background(), server.URL); err == nil || !strings.Contains(err.Error(), "loopback") {
