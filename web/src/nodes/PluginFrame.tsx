@@ -1,8 +1,8 @@
 import { useStore } from "@xyflow/react";
 import { useContext, useEffect, useRef, useState } from "react";
-import { ApiError, callNode } from "../api";
+import { callNode } from "../api";
 import type { NodeData } from "../graph";
-import { text } from "../i18n";
+import { errorText, text } from "../i18n";
 import { ActionsContext } from "./Title";
 import { frameData, frameMessage, frameUpdate, validFieldValue } from "./pluginUI";
 
@@ -63,7 +63,7 @@ export function PluginFrame({ data }: { data: NodeData }) {
         pending.add(message.requestId);
         void callNode(data.machine.id, data.node.id, message.name, message.args).then(
           (value) => { if (active) send({ type: "result", requestId: message.requestId, ok: true, value }); },
-          (error: unknown) => { if (active) send({ type: "result", requestId: message.requestId, ok: false, error: error instanceof ApiError && error.message ? error.message : text.requestFailed }); },
+          (error: unknown) => { if (active) send({ type: "result", requestId: message.requestId, ok: false, error: errorText(error) }); },
         ).finally(() => pending.delete(message.requestId));
       }
     };

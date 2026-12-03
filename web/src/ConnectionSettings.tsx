@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
-  ApiError,
   getCloudflareSettings,
   saveCloudflareSettings,
   type CloudflareConfig,
@@ -8,7 +7,7 @@ import {
   type CloudflareSettingsResponse,
 } from "./api";
 import { DialogHeader } from "./DialogHeader";
-import { text } from "./i18n";
+import { errorText, text } from "./i18n";
 import { MobileAccess } from "./MobileAccess";
 
 function emptyConfig(): CloudflareConfig {
@@ -28,7 +27,7 @@ function emptyPeer(): CloudflarePeer {
 }
 
 function failureMessage(reason: unknown): string {
-  return reason instanceof ApiError && reason.message ? reason.message : text.requestFailed;
+  return errorText(reason);
 }
 
 /**

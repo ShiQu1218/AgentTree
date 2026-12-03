@@ -63,7 +63,7 @@ func TestDownloadUpdate(t *testing.T) {
 					fmt.Fprintf(w, `{"tag_name":"v2","assets":[{"name":"agenttree-linux-arm64","browser_download_url":%q},{"name":"SHA256SUMS","browser_download_url":%q},{"name":%q,"browser_download_url":%q}]}`, scheme+"/binary", base+"/sums", sigName, base+"/sig")
 				case "/binary":
 					if mode == "redirect" {
-						http.Redirect(w, r, "http://"+r.Host+"/unsafe", 302)
+						http.Redirect(w, r, "http://"+r.Host+"/unsafe", http.StatusFound)
 						return
 					}
 					fmt.Fprint(w, binary)

@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { ApiError, callNode, type FieldDef } from "../api";
+import { callNode, type FieldDef } from "../api";
 import { statusOffer, type NodeData } from "../graph";
-import { fieldHelp, fieldLabel, text } from "../i18n";
+import { errorText, fieldHelp, fieldLabel, text } from "../i18n";
 import { Path } from "./Path";
 import { Box } from "./Box";
 import { ActionsContext } from "./Title";
@@ -47,7 +47,7 @@ function Select(props: WidgetProps) {
       setFailure("");
     } catch (reason) {
       setState(text.optionsFailed);
-      setFailure(reason instanceof ApiError && reason.message ? reason.message : text.optionsFailed);
+      setFailure(errorText(reason, text.optionsFailed));
     } finally {
       busy.current = false;
     }

@@ -1,3 +1,4 @@
+import { ApiError } from "./api";
 import { pickLanguage, savedLanguage } from "./language";
 
 const en = {
@@ -187,6 +188,7 @@ const en = {
   pluginInstalled: "Installed",
   pluginInstalling: "Installing…",
   pluginInstallSkipped: "Skipped because the first computer could not resolve a commit.",
+  pluginCommitMissing: "The install did not report which commit it used.",
   quickAdd: "Add node",
   quickAgent: "Quick AI Agent",
   sharingAccess: "Sharing & access",
@@ -474,6 +476,7 @@ const zhTW: Text = {
   pluginInstalled: "已安裝",
   pluginInstalling: "安裝中…",
   pluginInstallSkipped: "首次安裝無法解析提交，因此略過這台電腦。",
+  pluginCommitMissing: "安裝結果沒有回報使用的提交。",
   quickAdd: "新增節點",
   quickAgent: "一鍵建立 AI 助手",
   sharingAccess: "分享與存取",
@@ -609,4 +612,27 @@ export function fieldLabel(field: { name: string; label?: string }): string {
 export function fieldHelp(field: { name: string; label?: string; help?: string }): string {
   if (!field.help || !isZh) return field.help ?? "";
   return zhFieldHelp[(field.label ?? field.name).toLowerCase()] ?? field.help;
+}
+
+/**
+ * Server errors whose code always carries the same sentence, in Traditional Chinese.
+ * Codes shared by several different messages (such as local_only, node_limit or host) are left out,
+ * so their specific English message still shows.
+ */
+const zhErrorCodes: Record<string, string> = {
+  offline: "那台電腦已離線。",
+  protected: "這個節點不能建立或刪除。",
+  internal: "無法儲存變更。",
+  loopback_only: "請在那台電腦自己的畫布上變更這項設定。",
+  unsupported: "系統管理員模式需要 Windows 與系統管理員帳戶。",
+  remote_plugins_disabled: "請在那台電腦的本機畫布開啟「允許遠端安裝外掛」，才能從遠端安裝或移除插件。",
+  remote_terminal_disabled: "遠端終端機需要那台電腦開啟「允許存取」。",
+  screen_unavailable: "這個系統已停用或不支援螢幕檢視。",
+};
+
+/** The text to show for a failed request: a translated code, else the server's message, else the fallback. */
+export function errorText(reason: unknown, fallback: string = text.requestFailed): string {
+  if (!(reason instanceof ApiError)) return fallback;
+  if (isZh && Object.hasOwn(zhErrorCodes, reason.code)) return zhErrorCodes[reason.code];
+  return reason.message || fallback;
 }

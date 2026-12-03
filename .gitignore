@@ -8,3 +8,4 @@
 !/internal/web/dist/.keep
 /internal/ffmpeg/payload/*.zip
 /scripts/__pycache__/
+/web/coverage/

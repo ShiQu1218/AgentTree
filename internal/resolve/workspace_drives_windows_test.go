@@ -14,7 +14,7 @@ import (
 
 func TestDrives(t *testing.T) {
 	raw, err := (&workspaceRuntime{}).Call(context.Background(), graph.Node{}, "browse", json.RawMessage(`{"path":""}`))
-	var folder folderListing
+	var folder FolderListing
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +38,7 @@ func TestHiddenWindowsFolder(t *testing.T) {
 	}
 	raw, _ := json.Marshal(map[string]string{"path": dir})
 	out, err := (&workspaceRuntime{}).Call(context.Background(), graph.Node{}, "browse", raw)
-	var folder folderListing
+	var folder FolderListing
 	if err != nil {
 		t.Fatal(err)
 	}

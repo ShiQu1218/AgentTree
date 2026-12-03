@@ -14,7 +14,6 @@ type fakeCursorAPI struct {
 	w, h            int
 	ci              cursorInfo
 	ii              iconInfo
-	maskRows        int
 	colorPx, maskPx []byte
 	deleted         []uintptr
 }

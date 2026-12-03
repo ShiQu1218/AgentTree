@@ -114,9 +114,12 @@ export type NodePatch = Partial<Pick<GraphNode, "title" | "position" | "fields" 
 export class ApiError extends Error {
   /** The HTTP status, or 0 when the request never reached the server. */
   readonly status: number;
-  constructor(message: string, status = 0) {
+  /** The server's error code, which the interface translates when it knows it. */
+  readonly code: string;
+  constructor(message: string, status = 0, code = "") {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -155,8 +158,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   }
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
-    const message = (payload as { error?: { message?: unknown } } | null)?.error?.message;
-    throw new ApiError(typeof message === "string" ? message : "", response.status);
+    const error = (payload as { error?: { code?: unknown; message?: unknown } } | null)?.error;
+    throw new ApiError(typeof error?.message === "string" ? error.message : "", response.status, typeof error?.code === "string" ? error.code : "");
   }
   return payload as T;
 }

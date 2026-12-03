@@ -33,7 +33,7 @@ func TestWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var folder folderListing
+	var folder FolderListing
 	if err = json.Unmarshal(out, &folder); err != nil || len(folder.Entries) != 1 || folder.Entries[0].Name != "folder" {
 		t.Fatal(string(out), err)
 	}
