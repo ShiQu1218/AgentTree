@@ -143,7 +143,8 @@ test("screen frames update, release object URLs, resize, and clear on lost signa
   await page.mouse.down();
   await page.mouse.move(box.x + box.width + 80, box.y + box.height + 40, { steps: 5 });
   await page.mouse.up();
-  expect((await panel.boundingBox())!.width).toBeGreaterThan(box.width);
+  // The resizer's drag updates React state outside a React event, so the render can land after mouse.up returns.
+  await expect.poll(async () => (await panel.boundingBox())!.width).toBeGreaterThan(box.width);
   const nodeBox = await page.getByTestId("node-screen").boundingBox();
   expect(nodeBox!.width).toBeGreaterThan((await panel.boundingBox())!.width);
 

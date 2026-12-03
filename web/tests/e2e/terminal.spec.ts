@@ -1,8 +1,33 @@
-import { test, expect, type Page, type WebSocketRoute } from "@playwright/test";
+import { test, expect, type Locator, type Page, type WebSocketRoute } from "@playwright/test";
 
 const machine = { id: "nA", name: "alpha", dnsName: "alpha.ts.net", os: "windows", state: "online", self: true, version: "test", protocol: 2 };
 const terminalType = { name: "terminal", title: "Terminal", face: "terminal", inputs: [{ name: "session", type: "session" }], outputs: [], fields: [] };
 const terminalNode = { id: "term", type: "terminal", title: "Terminal", position: { x: 0, y: 0 }, fields: {}, inputs: { session: [{ machine: "nA", node: "agent", port: "session" }] } };
+
+type Size = { cols: number; rows: number };
+
+/**
+ * Waits until xterm fills its screen to within one cell and the last resize sent matches its rows,
+ * then returns that resize. Layout changes (the "Connecting" status clearing, a zoom) refit on the
+ * next animation frame, so a resize read any earlier can be stale.
+ */
+async function fittedSize(terminal: Locator, lastResize: () => Size | undefined): Promise<Size> {
+  let last: Size | undefined;
+  await expect(async () => {
+    const { width, height, textWidth, textHeight, rows } = await terminal.evaluate((node) => {
+      const screen = node.querySelector(".terminal-screen")!.getBoundingClientRect();
+      const text = node.querySelector(".xterm-screen")!.getBoundingClientRect();
+      return { width: screen.width, height: screen.height, textWidth: text.width, textHeight: text.height, rows: node.querySelector(".xterm-rows")!.childElementCount };
+    });
+    last = lastResize();
+    expect(last?.rows).toBe(rows);
+    expect(width - textWidth).toBeGreaterThanOrEqual(0);
+    expect(width - textWidth).toBeLessThan(textWidth / last!.cols);
+    expect(height - textHeight).toBeGreaterThanOrEqual(0);
+    expect(height - textHeight).toBeLessThan(textHeight / last!.rows);
+  }).toPass();
+  return last!;
+}
 
 async function open(page: Page, started = true) {
   const events = [
@@ -97,10 +122,8 @@ test("mouse clicks map to the cell under the pointer when the canvas is zoomed",
   await expect(terminal.locator(".xterm-accessibility-tree")).toContainText("READY");
   await page.getByRole("button", { name: "Zoom Out" }).click();
   await page.getByRole("button", { name: "Zoom Out" }).click();
-  await page.waitForTimeout(500);
   const resizes = () => received.filter((v): v is string => typeof v === "string").map((v) => JSON.parse(v)).filter((m) => m.type === "resize");
-  await expect.poll(() => resizes().length).toBeGreaterThan(0);
-  const { cols, rows } = resizes().at(-1);
+  const { cols, rows } = await fittedSize(terminal, () => resizes().at(-1));
   const box = (await terminal.locator(".xterm-screen").boundingBox())!;
   const mouseStart = received.length;
   await page.mouse.click(box.x + box.width * 0.75, box.y + box.height * 0.75);
@@ -125,16 +148,8 @@ test("terminal columns and rows fill the node, with room for a full agent header
   });
   await open(page);
   const terminal = page.getByTestId("node-terminal");
-  await expect.poll(() => resizes.length).toBeGreaterThan(0);
-  const size = () => terminal.evaluate((node) => {
-    const screen = node.querySelector(".terminal-screen")!.getBoundingClientRect();
-    const text = node.querySelector(".xterm-screen")!.getBoundingClientRect();
-    return { gap: screen.width - text.width, height: screen.height - text.height };
-  });
-  // xterm's overlay scrollbar used to take a column strip; now at most a part of one 7-8px cell is left.
-  await expect.poll(async () => (await size()).gap).toBeLessThan(8);
-  expect((await size()).height).toBeLessThan(16);
-  const last = resizes.at(-1)!;
+  // xterm's overlay scrollbar used to take a column strip; now at most a part of one cell is left.
+  const last = await fittedSize(terminal, () => resizes.at(-1));
   // Linux CI lacks Consolas, and its fallback font has wider cells.
   expect(last.cols).toBeGreaterThanOrEqual(90);
   expect(last.rows).toBeGreaterThanOrEqual(28);
