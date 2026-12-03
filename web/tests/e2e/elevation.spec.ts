@@ -1,5 +1,11 @@
 import { test, expect, type Page } from "@playwright/test";
 
+// These tests use this computer's own canvas, which the daemon reports as the loopback viewer;
+// a test that serves its own answer registers it later, and later routes take precedence.
+test.beforeEach(async ({ page }) => {
+  await page.route("**/api/v1/local/info", (route) => route.fulfill({ json: { loopback: true } }));
+});
+
 async function openComputer(page: Page) {
   await page.addInitScript(() => {
     Object.assign(window, { EventSource: class {
