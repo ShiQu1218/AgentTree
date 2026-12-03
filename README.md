@@ -19,16 +19,16 @@ Run one command on each computer (or launch `agenttree` directly — double-clic
 Windows (PowerShell):
 
 ```powershell
-irm https://github.com/ShiQu1218/AgentTree/releases/latest/download/install.ps1 | iex
+irm https://raw.githubusercontent.com/ShiQu1218/AgentTree/main/scripts/install.ps1 | iex
 ```
 
 Linux:
 
 ```sh
-curl -fsSL https://github.com/ShiQu1218/AgentTree/releases/latest/download/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/ShiQu1218/AgentTree/main/scripts/install.sh | sh
 ```
 
-The script downloads the program, checks it against the published checksum, installs it for your user, sets it to start when you sign in, and opens the canvas. Run the same command again to update.
+The script downloads the program, checks the release signature on the checksum file and then the checksum (Linux needs `openssl` 3.0 or newer for this), installs it for your user, sets it to start when you sign in, and opens the canvas. Run the same command again to update.
 
 On Linux the program runs as a systemd user service, so it stops when you sign out. On a computer with no screen, run `loginctl enable-linger` once to keep it running.
 
