@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -87,6 +88,11 @@ func checkRollbackRun(t *testing.T, tc rollbackCase, marker string, out []byte, 
 }
 
 func TestInstallShRefusesRollback(t *testing.T) {
+	// install.sh is for Linux only; under Git Bash the script's MSYS temp paths reach a
+	// native openssl the CI runner resolves differently, so run the whole script on Linux.
+	if runtime.GOOS == "windows" {
+		t.Skip("install.sh runs on Linux only")
+	}
 	sh, errSh := exec.LookPath("sh")
 	_, errSSL := exec.LookPath("openssl")
 	_, errSum := exec.LookPath("sha256sum")
