@@ -36,6 +36,9 @@ test("an unknown code keeps the server's message, and other errors use the fallb
   const { errorText, ApiError, text } = await load("zh-TW");
   expect(errorText(new ApiError("Plugin manifest is invalid: x", 400, "invalid"))).toBe("Plugin manifest is invalid: x");
   expect(errorText(new Error("boom"), text.optionsFailed)).toBe(text.optionsFailed);
+  expect(errorText(new ApiError("Odd peer", 500, "constructor"))).toBe("Odd peer");
+  // node_limit carries two different sentences (count and size), so it is not translated.
+  expect(errorText(new ApiError("The nodes on this computer hold too much text.", 400, "node_limit"))).toBe("The nodes on this computer hold too much text.");
 });
 
 test("English keeps the server's message for a known code", async () => {

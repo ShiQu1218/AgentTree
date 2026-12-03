@@ -616,18 +616,16 @@ export function fieldHelp(field: { name: string; label?: string; help?: string }
 
 /**
  * Server errors whose code always carries the same sentence, in Traditional Chinese.
- * Codes shared by several different messages (such as local_only or invalid) are left out,
+ * Codes shared by several different messages (such as local_only, node_limit or host) are left out,
  * so their specific English message still shows.
  */
 const zhErrorCodes: Record<string, string> = {
   offline: "那台電腦已離線。",
-  node_limit: "這台電腦的節點數已達上限，請先刪除一些再新增。",
   protected: "這個節點不能建立或刪除。",
   internal: "無法儲存變更。",
-  host: "不接受這個位址或來源。",
   loopback_only: "請在那台電腦自己的畫布上變更這項設定。",
   unsupported: "系統管理員模式需要 Windows 與系統管理員帳戶。",
-  remote_plugins_disabled: "請在那台電腦的本機畫布開啟「允許遠端安裝外掛」，才能從遠端安裝或移除外掛。",
+  remote_plugins_disabled: "請在那台電腦的本機畫布開啟「允許遠端安裝外掛」，才能從遠端安裝或移除插件。",
   remote_terminal_disabled: "遠端終端機需要那台電腦開啟「允許存取」。",
   screen_unavailable: "這個系統已停用或不支援螢幕檢視。",
 };
@@ -635,5 +633,6 @@ const zhErrorCodes: Record<string, string> = {
 /** The text to show for a failed request: a translated code, else the server's message, else the fallback. */
 export function errorText(reason: unknown, fallback: string = text.requestFailed): string {
   if (!(reason instanceof ApiError)) return fallback;
-  return (isZh ? zhErrorCodes[reason.code] : undefined) ?? (reason.message || fallback);
+  if (isZh && Object.hasOwn(zhErrorCodes, reason.code)) return zhErrorCodes[reason.code];
+  return reason.message || fallback;
 }

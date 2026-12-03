@@ -1,7 +1,7 @@
 import { useContext, useState } from "react";
 import { callNode } from "../api";
 import type { NodeData } from "../graph";
-import { text } from "../i18n";
+import { errorText, text } from "../i18n";
 import { Fields } from "./Fields";
 import { ActionsContext } from "./Title";
 
@@ -13,7 +13,7 @@ export function AgentFace({ data }: { data: NodeData }) {
     setBusy(true);
     setError("");
     try { await callNode(data.machine.id, data.node.id, action); }
-    catch (error) { setError(error instanceof Error && error.message ? error.message : text.requestFailed); }
+    catch (error) { setError(errorText(error)); }
     finally { setBusy(false); }
   }
   async function openTerminal() {
