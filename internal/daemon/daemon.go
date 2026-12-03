@@ -42,7 +42,7 @@ const (
 	DefaultPort = 7717
 
 	defaultRetry      = 5 * time.Second
-	tailnetFailLimit  = 3 // failed Tailscale polls in a row before llm-api nodes drop the tailnet address
+	tailnetFailLimit  = 3 // failed Tailscale polls in a row before the tailnet listener and address are dropped
 	metricsInterval   = time.Second
 	readHeaderTimeout = 10 * time.Second
 )
@@ -535,7 +535,8 @@ func (d *daemon) adopt(self tailnet.Machine) {
 	}
 }
 
-// watch keeps the identity and the tailnet listener in step with Tailscale. networkChanged
+// watch keeps the identity and the tailnet listener in step with Tailscale. The listener and
+// the address stay up until tailnetFailLimit polls in a row fail. networkChanged
 // runs when the address moves to a new one, once after tailnetFailLimit failed polls in a
 // row, and once when polls succeed again after failing (so a listener that died is rebuilt).
 // During a brief flap llm-api keeps its address, so it is not told the address went away.
@@ -561,7 +562,9 @@ func (d *daemon) watch(ctx context.Context, handler http.Handler, networkChanged
 			if ip := d.selfIP(); ip != "" && (d.setLLMIP(ip) || recovered) {
 				networkChanged()
 			}
-		} else {
+		} else if failures++; failures == tailnetFailLimit {
+			// Only a sustained outage drops the address; a brief flap keeps the tailnet
+			// listener and the address its auth checks, so live phone and peer connections survive.
 			d.mu.Lock()
 			d.ip = ""
 			if d.tailnet != nil {
@@ -569,7 +572,7 @@ func (d *daemon) watch(ctx context.Context, handler http.Handler, networkChanged
 				d.tailnet = nil
 			}
 			d.mu.Unlock()
-			if failures++; failures == tailnetFailLimit && d.setLLMIP("") {
+			if d.setLLMIP("") {
 				networkChanged()
 			}
 		}
