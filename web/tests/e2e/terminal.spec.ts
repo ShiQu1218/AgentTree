@@ -7,25 +7,30 @@ const terminalNode = { id: "term", type: "terminal", title: "Terminal", position
 type Size = { cols: number; rows: number };
 
 /**
- * Waits until xterm fills its screen to within one cell and the last resize sent matches its rows,
- * then returns that resize. Layout changes (the "Connecting" status clearing, a zoom) refit on the
- * next animation frame, so a resize read any earlier can be stale.
+ * Waits until the terminal is refit to its screen and the last resize sent matches what xterm
+ * renders, then returns that resize. Layout changes (the "Connecting" status clearing, a zoom)
+ * refit on the next animation frame, so a resize read any earlier can be stale.
  */
 async function fittedSize(terminal: Locator, lastResize: () => Size | undefined): Promise<Size> {
+  await expect(terminal.getByRole("status")).toBeEmpty();
   let last: Size | undefined;
   await expect(async () => {
-    const { width, height, textWidth, textHeight, rows } = await terminal.evaluate((node) => {
+    const view = await terminal.evaluate((node) => {
       const screen = node.querySelector(".terminal-screen")!.getBoundingClientRect();
       const text = node.querySelector(".xterm-screen")!.getBoundingClientRect();
-      return { width: screen.width, height: screen.height, textWidth: text.width, textHeight: text.height, rows: node.querySelector(".xterm-rows")!.childElementCount };
+      // xterm sizes a cell from this span of 32 "W"s, so it gives the rendered column count exactly.
+      const cellWidth = node.querySelector(".xterm-char-measure-element")!.getBoundingClientRect().width / 32;
+      const rows = node.querySelector(".xterm-rows")!.childElementCount;
+      return { gapX: screen.width - text.width, gapY: screen.height - text.height, cellWidth, cellHeight: text.height / rows, cols: Math.round(text.width / cellWidth), rows };
     });
     last = lastResize();
-    expect(last?.rows).toBe(rows);
-    expect(width - textWidth).toBeGreaterThanOrEqual(0);
-    expect(width - textWidth).toBeLessThan(textWidth / last!.cols);
-    expect(height - textHeight).toBeGreaterThanOrEqual(0);
-    expect(height - textHeight).toBeLessThan(textHeight / last!.rows);
-  }).toPass();
+    expect(last).toEqual(expect.objectContaining({ cols: view.cols, rows: view.rows }));
+    // FitAddon truncates the host size to whole pixels, so up to one cell plus a pixel is left over.
+    expect(view.gapX).toBeGreaterThanOrEqual(0);
+    expect(view.gapX).toBeLessThan(view.cellWidth + 1);
+    expect(view.gapY).toBeGreaterThanOrEqual(0);
+    expect(view.gapY).toBeLessThan(view.cellHeight + 1);
+  }).toPass({ timeout: 5_000 });
   return last!;
 }
 
