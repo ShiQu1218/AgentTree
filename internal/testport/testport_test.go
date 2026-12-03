@@ -21,3 +21,12 @@ func TestFreeIsBindableOnEveryAddressAndBelowTheEphemeralRange(t *testing.T) {
 		}
 	}
 }
+
+func TestFreeChecksOnlyTheGivenAddresses(t *testing.T) {
+	port := Free(t, "127.0.0.3")
+	l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.3", strconv.Itoa(port)))
+	if err != nil {
+		t.Fatalf("127.0.0.3:%d: %v", port, err)
+	}
+	l.Close()
+}
