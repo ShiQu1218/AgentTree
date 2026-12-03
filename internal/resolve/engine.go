@@ -81,6 +81,8 @@ type Engine struct {
 
 	mu      sync.Mutex
 	states  map[string]State
+	sizes   map[string]int // stateSize of each state; their sum stays under MaxStatesBytes
+	total   int
 	subs    map[chan Update]struct{}
 	pending []Update // results pushed by runtimes, waiting for the loop
 	refresh []string
@@ -101,6 +103,7 @@ func New(o Options) *Engine {
 	return &Engine{
 		o:      o,
 		states: map[string]State{},
+		sizes:  map[string]int{},
 		subs:   map[chan Update]struct{}{},
 		kick:   make(chan struct{}, 1),
 		nodes:  map[string]graph.Node{},
@@ -278,6 +281,8 @@ func (e *Engine) forget(n graph.Node) {
 	defer e.mu.Unlock()
 	if _, ok := e.states[n.ID]; ok {
 		delete(e.states, n.ID)
+		e.total -= e.sizes[n.ID]
+		delete(e.sizes, n.ID)
 		e.publish(Update{ID: n.ID, Deleted: true})
 	}
 }
@@ -459,13 +464,22 @@ func (e *Engine) store(id string, next State, dirty map[string]bool) {
 	if e.o.Publish != nil {
 		next.Outputs = e.o.Publish(id, next.Outputs)
 	}
+	size := stateSize(id, next)
 	e.mu.Lock()
+	// A state that grows all states past the budget is replaced, not sent:
+	// the snapshot event would exceed the peers' limit.
+	if rest := e.total - e.sizes[id]; rest+size > MaxStatesBytes && size > e.sizes[id] {
+		next = tooLarge()
+		size = stateSize(id, next)
+	}
 	old, had := e.states[id]
 	if had && reflect.DeepEqual(old, next) {
 		e.mu.Unlock()
 		return
 	}
 	e.states[id] = next
+	e.total += size - e.sizes[id]
+	e.sizes[id] = size
 	e.publish(Update{ID: id, State: next})
 	e.mu.Unlock()
 	if !reflect.DeepEqual(old.Outputs, next.Outputs) {

@@ -11,7 +11,8 @@ import (
 	"time"
 )
 
-const maxEventBytes = 4 << 20
+// MaxBytes is the largest event a reader accepts; a larger one ends the stream.
+const MaxBytes = 4 << 20
 
 // ErrIdle means the stream sent nothing, not even a ping, for the idle period.
 var ErrIdle = errors.New("event stream idle")
@@ -58,7 +59,7 @@ func Read(r io.Reader, idle time.Duration, fn func(Event)) error {
 	defer close(done)
 	go func() {
 		sc := bufio.NewScanner(r)
-		sc.Buffer(make([]byte, 0, 64<<10), maxEventBytes+1)
+		sc.Buffer(make([]byte, 0, 64<<10), MaxBytes+1)
 		for sc.Scan() {
 			select {
 			case lines <- line{text: sc.Text()}:
@@ -90,7 +91,7 @@ func Read(r io.Reader, idle time.Duration, fn func(Event)) error {
 			}
 			timer.Reset(idle)
 			size += len(l.text) + 1
-			if size > maxEventBytes {
+			if size > MaxBytes {
 				return errors.New("event exceeds 4 MiB")
 			}
 			switch {

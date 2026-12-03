@@ -31,7 +31,8 @@ const MaxNodes = 1000
 // MaxNodesBytes caps the encoded size of this machine's nodes for the same
 // reason: a node can hold several text fields of up to 4 KiB, so the count
 // alone does not keep the snapshot under the 4 MiB event limit. The other
-// half of the event is left for node types and runtime states.
+// half of the event is left for node types and runtime states, capped by
+// resolve.MaxTypesBytes and resolve.MaxStatesBytes.
 const MaxNodesBytes = 2 << 20
 
 var (
