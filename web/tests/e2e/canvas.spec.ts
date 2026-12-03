@@ -76,6 +76,7 @@ async function open(page: Page, events: unknown[]): Promise<void> {
     w.EventSource = FakeSource;
     w.__emit = (event: { type: string }) => sources.forEach((s) => s.emit(event));
     w.__drop = () => sources.forEach((s) => s.onerror?.());
+    w.__reopen = () => sources.forEach((s) => s.onopen?.());
   }, events);
   await page.goto("/");
 }
@@ -1292,6 +1293,19 @@ test("saved secrets are indicated without putting them in the input", async ({ p
  expect(seen).toHaveLength(0);
 });
 
+
+test("host controls appear once the daemon answers after a failed first request", async ({ page }) => {
+ let reads = 0;
+ let answering = false;
+ await page.route("**/api/v1/local/info", route => { reads++; return answering ? route.fulfill({json: {loopback: true}}) : route.abort(); });
+ await open(page, twoMachines);
+ await expect.poll(() => reads).toBeGreaterThan(0);
+ await expect(page.getByRole("button", {name: "Connection", exact: true})).toHaveCount(0);
+ answering = true;
+ await page.evaluate(() => (window as unknown as {__drop: () => void}).__drop());
+ await page.evaluate(() => (window as unknown as {__reopen: () => void}).__reopen());
+ await expect(page.getByRole("button", {name: "Connection", exact: true})).toBeVisible();
+});
 
 test("store load warnings are shown once", async ({ page }) => {
  let reads = 0;
