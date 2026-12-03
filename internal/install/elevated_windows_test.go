@@ -448,6 +448,9 @@ func TestRemoveAdminCopyRetriesUntilFolderIsFree(t *testing.T) {
 		t.Fatal(err)
 	}
 	attempts := useRemoveAll(t, 5*time.Second, func(n int) error {
+		if !callsContain(f.calls, "kill-admin") {
+			t.Error("the folder was removed before the elevated daemon ended")
+		}
 		if n < 3 {
 			return errors.New("file in use")
 		}
@@ -462,9 +465,6 @@ func TestRemoveAdminCopyRetriesUntilFolderIsFree(t *testing.T) {
 	}
 	if _, err := os.Stat(admin); !os.IsNotExist(err) {
 		t.Fatalf("admin folder still there: %v", err)
-	}
-	if !callsContain(f.calls, "kill-admin") {
-		t.Fatalf("the elevated daemon must end first: %v", f.calls)
 	}
 }
 
@@ -571,7 +571,7 @@ func shortPathName(t *testing.T, long string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	buf := make([]uint16, windows.MAX_PATH)
+	buf := make([]uint16, 32768) // the longest path Windows returns
 	n, err := windows.GetShortPathName(in, &buf[0], uint32(len(buf)))
 	if err != nil {
 		t.Fatal(err)
@@ -593,11 +593,24 @@ func TestRunAsAdminRefusesAStandardAccount(t *testing.T) {
 	}
 }
 
+// spawnHelperEnv makes this test binary, started by SpawnDetached, create the file named by
+// its last argument instead of running tests.
+const spawnHelperEnv = "AGENTTREE_SPAWN_HELPER"
+
+func TestSpawnDetachedHelper(t *testing.T) {
+	if os.Getenv(spawnHelperEnv) == "" {
+		t.Skip("run only as SpawnDetached's child")
+	}
+	if err := os.WriteFile(os.Args[len(os.Args)-1], nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSpawnDetachedStartsTheProgram(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "started")
-	cmd := filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe")
+	t.Setenv(spawnHelperEnv, "1")
 
-	if err := SpawnDetached(cmd, "/c", "type nul > "+marker); err != nil {
+	if err := SpawnDetached(os.Args[0], "-test.run=^TestSpawnDetachedHelper$", "--", marker); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(10 * time.Second)
