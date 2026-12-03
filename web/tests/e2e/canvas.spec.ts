@@ -1,5 +1,11 @@
 import { expect, test, type Locator, type Page, type Request } from "@playwright/test";
 
+// These tests use this computer's own canvas, which the daemon reports as the loopback viewer;
+// a test that serves its own answer registers it later, and later routes take precedence.
+test.beforeEach(async ({ page }) => {
+  await page.route("**/api/v1/local/info", (route) => route.fulfill({ json: { loopback: true } }));
+});
+
 interface Machine {
   id: string;
   name: string;
