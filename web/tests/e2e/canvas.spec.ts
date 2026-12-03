@@ -593,8 +593,12 @@ test("the first fit of the canvas does not close a menu opened before it", async
   await open(page, []);
   await page.locator(".react-flow__pane").click({ button: "right", position: emptySpot });
   await expect(page.getByRole("menu")).toContainText("No computer is online");
+  const viewport = page.locator(".react-flow__viewport");
+  const before = await viewport.evaluate((el) => getComputedStyle(el).transform);
   for (const event of twoMachines) await emit(page, event);
   await expect(page.getByTestId("node-computer")).toHaveCount(2);
+  // The fit has run only once the canvas has moved.
+  await expect.poll(() => viewport.evaluate((el) => getComputedStyle(el).transform)).not.toBe(before);
   await settled(page);
   await expect(page.getByRole("menu")).toBeVisible();
 });
