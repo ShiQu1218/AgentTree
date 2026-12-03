@@ -1,7 +1,10 @@
 name: ci
 on:
   push:
+    # Tags run this workflow through release.yml, which must wait for it.
+    branches: ["**"]
   pull_request:
+  workflow_call:
 jobs:
   go:
     runs-on: ubuntu-latest
@@ -12,7 +15,11 @@ jobs:
           go-version-file: go.mod
       - run: go vet ./...
       - run: GOOS=windows GOARCH=amd64 go vet ./...
-      - run: go test ./...
+      # Most recent fixes were concurrency bugs; catch the next one here.
+      - run: go test -race ./...
+      # Package mode also fails on vulnerable code that is imported but not yet
+      # called, so a dependency bump lands before a new call path reaches it.
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 -scan package ./...
       - run: GOOS=windows GOARCH=amd64 go build ./...
       - run: GOOS=linux GOARCH=amd64 go build ./...
       - run: GOOS=linux GOARCH=arm64 go build ./...
@@ -39,6 +46,7 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci
+      - run: npm audit --audit-level=high
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
