@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hostControls, viewerFrom } from "./viewer";
+import { getViewer, hostControls, viewerFrom } from "./viewer";
 
 describe("viewerFrom", () => {
   it("reads a remote viewer and drops any address it was sent", () => {
@@ -14,10 +14,15 @@ describe("viewerFrom", () => {
     expect(viewerFrom({ loopback: true, mobileUrl: "javascript:alert(1)" })).toEqual({ loopback: true });
   });
 
-  it("defaults to the loopback canvas when the answer is missing or unexpected", () => {
-    expect(viewerFrom(null)).toEqual({ loopback: true });
-    expect(viewerFrom("<!doctype html>")).toEqual({ loopback: true });
-    expect(viewerFrom({})).toEqual({ loopback: true });
+  it("treats a missing or unexpected answer as a remote viewer", () => {
+    expect(viewerFrom(null)).toEqual({ loopback: false });
+    expect(viewerFrom("<!doctype html>")).toEqual({ loopback: false });
+    expect(viewerFrom({})).toEqual({ loopback: false });
+    expect(viewerFrom({ loopback: "true", mobileUrl: "http://alpha.ts.net:7700/" })).toEqual({ loopback: false });
+  });
+
+  it("shows no host controls before the daemon answers", () => {
+    expect(hostControls({ self: true }, getViewer())).toBe(false);
   });
 });
 

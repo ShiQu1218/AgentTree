@@ -298,19 +298,6 @@ func runDaemon() error {
 	})
 }
 
-// openLog appends to the log, starting it over once it grows past the limit.
-func openLog(path string) (*os.File, error) {
-	flags := os.O_CREATE | os.O_WRONLY | os.O_APPEND
-	if info, err := os.Stat(path); err == nil && info.Size() > maxLogBytes {
-		flags = os.O_CREATE | os.O_WRONLY | os.O_TRUNC
-	}
-	f, err := os.OpenFile(path, flags, 0o600)
-	if err != nil {
-		return nil, fmt.Errorf("open log: %w", err)
-	}
-	return f, nil
-}
-
 func canvasURL() (string, error) {
 	dir, err := daemon.DefaultDataDir()
 	if err != nil {

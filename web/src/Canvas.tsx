@@ -180,15 +180,19 @@ function Graph() {
 
   useEffect(() => connect(dispatch, setConnected, setExpired), []);
 
+  // Asked again on every reconnect until the daemon answers: until then host controls stay hidden.
+  const [infoRead, setInfoRead] = useState(false);
   useEffect(() => {
+    if (!connected || infoRead) return;
     let active = true;
     void localInfo().then((info) => {
       if (!active) return;
       setViewer(info);
+      setInfoRead(true);
       if (info.warnings?.length) setError(info.warnings.join("\n"));
     }).catch(() => undefined);
     return () => { active = false; };
-  }, []);
+  }, [connected, infoRead]);
 
   const flow = useMemo(() => toFlow(state), [state]);
   useEffect(() => setNodes((previous) => merge(previous, flow.nodes)), [flow, resync]);
